@@ -1,0 +1,24 @@
+# HarmonyOS / DevEco
+.hvigor/
+.idea/
+build/
+**/build/
+oh_modules/
+**/oh_modules/
+local.properties
+*.har
+*.hsp
+**/.cxx/
+
+# Concord core (fetched at build time by scripts/build-concord-ohos.sh)
+core/concord/
+core/concord-*.log
+
+# Native build outputs
+entry/libs/
+entry/.cxx/
+entry/oh_modules/
+
+# OS
+.DS_Store
+alma-snapshots/
