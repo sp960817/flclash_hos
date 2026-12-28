@@ -121,6 +121,8 @@ export type DelayRunSink = (event: DelayRunEvent) => void;
 export type StreamKind =
   'engineState' | 'traffic' | 'proxies' | 'connections' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
 
+// RpcCoreApi.applyConfig inherits CoreClient's three-minute default.
+const CONFIG_APPLY_TIMEOUT_MS: number = 180000;
 const WATCH_OPEN_TIMEOUT_MS: number = 30000;
 const LOG_DOMAIN: number = 0x0f1c;
 const LOG_TAG: string = 'FlClash';
@@ -1205,7 +1207,7 @@ export class ConcordCore {
       .set('tailscaleInbound', new Params().build())
       .build();
     const source: RpcParams = new Params().set('whole', whole).build();
-    return await this.rpc.call('config.apply', new Params().set('source', source).build(), 30000);
+    return await this.rpc.call('config.apply', new Params().set('source', source).build(), CONFIG_APPLY_TIMEOUT_MS);
   }
 
   /**
@@ -1220,7 +1222,7 @@ export class ConcordCore {
       .set('tailscaleInbound', RecipeHooks.tailscaleInbound())
       .build();
     const source: RpcParams = new Params().set('compose', compose).build();
-    return await this.rpc.call('config.apply', new Params().set('source', source).build(), 30000);
+    return await this.rpc.call('config.apply', new Params().set('source', source).build(), CONFIG_APPLY_TIMEOUT_MS);
   }
 
   /**
