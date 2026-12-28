@@ -19,6 +19,7 @@ import {
   ConnFilter,
   ConnRecord,
   ConnTotals,
+  DnsQueryResult,
   MitmExchangeDetail,
   MitmExchangeSummary,
   MitmQueryAnswer,
@@ -68,6 +69,10 @@ export class RequestsState extends FeatureState {
   dnsStatus: string = 'all';
   dnsWatchRequested: boolean = false;
   selectedDnsId: number = -1;
+  /** dns.query {name, qtype?} result shown by DnsDetail. */
+  dnsQueryLoading: boolean = false;
+  dnsQueryError: string = '';
+  dnsQueryResult: DnsQueryResult | null = null;
 
   // ---- MITM exchanges -----------------------------------------------------
   mitmExchanges: MitmExchangeSummary[] = [];
@@ -79,6 +84,9 @@ export class RequestsState extends FeatureState {
   mitmMatched: number = 0;
   mitmMedianDuration: number = -1;
   mitmText: string = '';
+  /** Picked status-class facet ('1xx'..'5xx', '' = any) + counts from mitm.query facets. */
+  mitmStatus: string = '';
+  mitmStatusFacets: Record<string, number> = {};
   /** True once load-more appended a page: polls then merge instead of replacing. */
   mitmPaged: boolean = false;
 
@@ -302,6 +310,37 @@ export class RequestsState extends FeatureState {
     this.renderNow();
   }
 
+  /**
+   * Closes the active connections the list currently shows. With no filter
+   * and no search this is connection.close {all:true}; otherwise the active
+   * ids of the filtered rows ({ids:[u64]}).
+   */
+  async closeVisibleActive(): Promise<void> {
+    const f = this.connFilter;
+    const unfiltered = f.status === 'all' && f.query.trim() === '' && f.host === '' &&
+      f.process === '' && f.rule === '' && f.chain === '';
+    if (unfiltered) {
+      await this.closeAllConnections();
+      return;
+    }
+    const ids: number[] = [];
+    for (const rec of this.connRows()) {
+      if (rec.status === 'active' && isFinite(rec.info.idNum)) {
+        ids.push(rec.info.idNum);
+      }
+    }
+    if (ids.length === 0) {
+      return;
+    }
+    try {
+      await RequestsApi.closeConnections(ids);
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
   async closeAllConnections(): Promise<void> {
     try {
       await RequestsApi.closeAll();
@@ -384,11 +423,38 @@ export class RequestsState extends FeatureState {
 
   selectDns(id: number): void {
     this.selectedDnsId = id;
+    this.dnsQueryResult = null;
+    this.dnsQueryError = '';
     this.renderNow();
   }
 
   clearDnsSelection(): void {
     this.selectedDnsId = -1;
+    this.dnsQueryResult = null;
+    this.dnsQueryError = '';
+    this.renderNow();
+  }
+
+  /** dns.query {name, qtype?} → DnsQueryResult (DnsDetail live lookup). */
+  async runDnsQuery(name: string, qtype: string): Promise<void> {
+    if (name === '') {
+      return;
+    }
+    this.dnsQueryLoading = true;
+    this.dnsQueryError = '';
+    this.dnsQueryResult = null;
+    this.renderNow();
+    try {
+      const res = await RequestsApi.dnsQuery(name, qtype);
+      if (res === null) {
+        this.dnsQueryError = 'not_found';
+      } else {
+        this.dnsQueryResult = res;
+      }
+    } catch (err) {
+      this.dnsQueryError = requestsErrorText(err as Object);
+    }
+    this.dnsQueryLoading = false;
     this.renderNow();
   }
 
@@ -433,6 +499,9 @@ export class RequestsState extends FeatureState {
     this.mitmCapturing = page.capturing;
     this.mitmHeld = page.held;
     this.mitmMatched = page.matched;
+    if (page.facets !== null) {
+      this.mitmStatusFacets = page.facets.status;
+    }
     this.mitmNext = page.next !== undefined ? page.next : 0;
     this.mitmMedianDuration = page.medianDuration !== undefined ? page.medianDuration : -1;
     if (replace) {
@@ -460,6 +529,9 @@ export class RequestsState extends FeatureState {
   private currentMitmFilter(): MitmQueryFilter {
     const f = emptyMitmFilter();
     f.text = this.mitmText.trim();
+    if (this.mitmStatus !== '') {
+      f.statuses = [this.mitmStatus];
+    }
     return f;
   }
 
@@ -508,6 +580,29 @@ export class RequestsState extends FeatureState {
   setMitmText(text: string): void {
     this.mitmText = text;
     this.renderNow();
+  }
+
+  /** Status-class facet chip: toggles the pick and re-queries the first page. */
+  setMitmStatus(statusClass: string): void {
+    this.mitmStatus = this.mitmStatus === statusClass ? '' : statusClass;
+    this.mitmPaged = false;
+    this.renderNow();
+    this.refreshMitm().catch(() => {
+      // lastError is set by the state
+    });
+  }
+
+  /** Sorted status-class facet keys (1xx..5xx) with a non-zero count. */
+  mitmStatusFacetKeys(): string[] {
+    const out: string[] = [];
+    const keys = Object.keys(this.mitmStatusFacets);
+    for (const k of keys) {
+      if (this.mitmStatusFacets[k] > 0) {
+        out.push(k);
+      }
+    }
+    out.sort();
+    return out;
   }
 
   resetMitmList(): void {

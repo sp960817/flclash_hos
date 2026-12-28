@@ -105,6 +105,9 @@ export struct LogsView {
   }
 
   private rows(): LogItem[] {
+    if (this.rev < 0) {
+      return [];
+    }
     const q = this.query.trim().toLowerCase();
     const out: LogItem[] = [];
     const src = this.store.logs;
@@ -119,6 +122,17 @@ export struct LogsView {
       out.push(l);
     }
     return out;
+  }
+
+  /** '' while connected; otherwise the core session state (rev-tracked). */
+  private coreHint(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    if (this.store.coreState === 'connected') {
+      return '';
+    }
+    return Strings.t(K.logs) + ': ' + this.store.coreState;
   }
 
   private keyOf(item: LogItem): string {
@@ -250,8 +264,8 @@ export struct LogsView {
             .width('100%')
             .padding({ left: 16, right: 16, top: 2, bottom: 2 })
         }
-        if (this.store.coreState !== 'connected') {
-          Text(Strings.t(K.logs) + ': ' + this.store.coreState)
+        if (this.coreHint() !== '') {
+          Text(this.coreHint())
             .fontSize(11)
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)

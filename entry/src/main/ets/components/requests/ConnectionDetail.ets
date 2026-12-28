@@ -84,6 +84,11 @@ export struct ConnectionDetail {
     return this.state.recordById(this.state.selectedConnId);
   }
 
+  /** rev-gated view (registered as a partial-update dependency on `rev`). */
+  private recOrNull(): ConnRecord | null {
+    return this.rev >= 0 ? this.rec() : null;
+  }
+
   private tabOptions(): string[] {
     return [Strings.t(K.connectionInfo), 'HTTP', Strings.t(K.connections)];
   }
@@ -353,7 +358,7 @@ export struct ConnectionDetail {
   build() {
     Column() {
       if (this.rev >= 0) {
-        if (this.rec() === null) {
+        if (this.recOrNull() === null) {
           Column() {
             Text(Strings.t(K.noData))
               .fontSize(this.theme.scaled(14))
@@ -424,13 +429,16 @@ export struct ConnectionDetail {
 
           Scroll() {
             Column() {
-              if (this.tab === 'info') {
-                this.infoTab(this.recordOrEmpty())
-              } else if (this.tab === 'http') {
-                this.httpTab(this.recordOrEmpty())
-              } else {
-                this.relatedTab()
-              }
+              // ForEach([rev]) re-creates the tab body whenever the run log changes.
+              ForEach([this.rev], (rv: number) => {
+                if (this.tab === 'info') {
+                  this.infoTab(this.recordOrEmpty())
+                } else if (this.tab === 'http') {
+                  this.httpTab(this.recordOrEmpty())
+                } else {
+                  this.relatedTab()
+                }
+              }, (rv: number) => 'conn-detail-' + this.tab + '-' + rv.toString())
             }
             .width('100%')
             .padding({ left: 14, right: 14, bottom: 24 })
@@ -449,7 +457,7 @@ export struct ConnectionDetail {
 
   /** Non-null view for builders (rec() is checked before calling them). */
   private recordOrEmpty(): ConnRecord {
-    const r = this.rec();
+    const r = this.rev >= 0 ? this.rec() : null;
     if (r !== null) {
       return r;
     }

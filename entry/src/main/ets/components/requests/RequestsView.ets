@@ -37,10 +37,12 @@ import { clockHms, formatDuration, hostPort } from './Format';
 export class FilterOption {
   value: string = '';
   label: string = '';
+  selected: boolean = false;
 
-  constructor(value: string, label: string) {
+  constructor(value: string, label: string, selected: boolean = false) {
     this.value = value;
     this.label = label;
+    this.selected = selected;
   }
 }
 
@@ -125,6 +127,9 @@ export struct RequestsView {
   // ---- options ------------------------------------------------------------
 
   private segmentLabels(): string[] {
+    if (this.rev < 0) {
+      return [];
+    }
     return [Strings.t(K.connections), 'HTTP', 'DNS'];
   }
 
@@ -133,15 +138,19 @@ export struct RequestsView {
   }
 
   private connStatusOptions(): FilterOption[] {
+    const sel = this.rev >= 0 ? this.state.connFilter.status : '';
     return [
-      new FilterOption('all', Strings.t(K.connectionsAll)),
-      new FilterOption('active', Strings.t(K.connectionsActive)),
-      new FilterOption('closed', Strings.t(K.connectionClosed)),
-      new FilterOption('failed', Strings.t(K.connectionsFailed))
+      new FilterOption('all', Strings.t(K.connectionsAll), sel === 'all'),
+      new FilterOption('active', Strings.t(K.connectionsActive), sel === 'active'),
+      new FilterOption('closed', Strings.t(K.connectionClosed), sel === 'closed'),
+      new FilterOption('failed', Strings.t(K.connectionsFailed), sel === 'failed')
     ];
   }
 
   private connSortLabels(): string[] {
+    if (this.rev < 0) {
+      return [];
+    }
     return [
       Strings.t(K.time) + ' ↓',
       Strings.t(K.time) + ' ↑',
@@ -158,28 +167,41 @@ export struct RequestsView {
   }
 
   private dnsStatusOptions(): FilterOption[] {
+    const sel = this.rev >= 0 ? this.state.dnsStatus : '';
     return [
-      new FilterOption('all', Strings.t(K.connectionsAll)),
-      new FilterOption('cached', Strings.t(K.cache)),
-      new FilterOption('failed', Strings.t(K.connectionsFailed))
+      new FilterOption('all', Strings.t(K.connectionsAll), sel === 'all'),
+      new FilterOption('cached', Strings.t(K.cache), sel === 'cached'),
+      new FilterOption('failed', Strings.t(K.connectionsFailed), sel === 'failed')
     ];
   }
 
   // ---- data selectors -----------------------------------------------------
 
   private connRows(): ConnRecord[] {
+    if (this.rev < 0) {
+      return [];
+    }
     return this.state.connRows();
   }
 
   private facets(): ConnFacets {
+    if (this.rev < 0) {
+      return { hosts: [], processes: [], rules: [], chains: [], apps: [] };
+    }
     return this.state.connFacetsAll();
   }
 
   private totals(): ConnTotals {
+    if (this.rev < 0) {
+      return { active: 0, upload: 0, download: 0, failed: 0 };
+    }
     return this.state.connTotalsAll();
   }
 
   private dnsRows(): DnsEntry[] {
+    if (this.rev < 0) {
+      return [];
+    }
     const q = this.state.dnsQuery.trim().toLowerCase();
     const status = this.state.dnsStatus;
     const out: DnsEntry[] = [];
@@ -206,6 +228,9 @@ export struct RequestsView {
   }
 
   private mitmRows(): MitmExchangeSummary[] {
+    if (this.rev < 0) {
+      return [];
+    }
     return this.state.mitmExchanges;
   }
 
@@ -218,32 +243,125 @@ export struct RequestsView {
   }
 
   private connHeaderText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
     const t = this.totals();
     return Strings.t(K.connectionsActive) + ' ' + t.active.toString() + ' · ↑ ' + formatBytes(t.upload) +
       ' ↓ ' + formatBytes(t.download);
   }
 
   private mitmHeaderText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
     return this.state.mitmMatched.toString() + ' / ' + this.state.mitmHeld.toString() +
       (this.state.mitmCapturing ? '' : ' · ' + Strings.t(K.mitm) + ': ' + Strings.t(K.no)) +
       (this.state.mitmMedianDuration >= 0 ? ' · ' + formatDuration(this.state.mitmMedianDuration) : '');
   }
 
+  /** Live text helpers: each reads `rev` so the element updates on store changes. */
+  private connQueryText(): string {
+    return this.rev >= 0 ? this.state.connFilter.query : '';
+  }
+
+  private mitmTextValue(): string {
+    return this.rev >= 0 ? this.state.mitmText : '';
+  }
+
+  private dnsQueryText(): string {
+    return this.rev >= 0 ? this.state.dnsQuery : '';
+  }
+
+  private lastErrorText(): string {
+    return this.rev >= 0 ? this.state.lastError : '';
+  }
+
+  private noticeText(): string {
+    return this.rev >= 0 ? Strings.t(this.state.notice) : '';
+  }
+
+  private hasConnConditions(): boolean {
+    if (this.rev < 0) {
+      return false;
+    }
+    const f = this.state.connFilter;
+    return f.host !== '' || f.process !== '' || f.rule !== '' || f.chain !== '';
+  }
+
+  private dnsCountText(): string {
+    return this.rev >= 0 ? this.state.dns.length.toString() : '';
+  }
+
+  private mitmEmptyText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return this.state.mitmLoading ? '…' : Strings.t(K.noData);
+  }
+
+  private mitmHintText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    if (this.state.mitmLoaded && !this.state.mitmCapturing) {
+      return Strings.t(K.httpCapture) + ': ' + Strings.t(K.mitm) + ' ' + Strings.t(K.no);
+    }
+    return '';
+  }
+
+  private mitmMoreLabel(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return this.state.mitmLoading ? '…' : Strings.t(K.more);
+  }
+
+  private mitmFacetKeys(): string[] {
+    if (this.rev < 0) {
+      return [];
+    }
+    return this.state.mitmStatusFacetKeys();
+  }
+
+  private mitmHasMore(): boolean {
+    return this.rev >= 0 && this.state.mitmNext !== 0;
+  }
+
+  private mitmFacetLabel(k: string): string {
+    const n = this.state.mitmStatusFacets[k];
+    return k + ' ' + (n !== undefined ? n.toString() : '0');
+  }
+
+  private connEmptyHint(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return this.store.coreState === 'connected' ? '' : Strings.t(K.connection) + ': ' + this.store.coreState;
+  }
+
+  private dnsEmptyText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return this.store.coreState === 'connected' ? Strings.t(K.noData) : Strings.t(K.connection) + ': ' + this.store.coreState;
+  }
+
   // ---- builders: chips ----------------------------------------------------
 
   @Builder
-  statusChipRow(options: FilterOption[], selected: string, kind: string) {
+  statusChipRow(options: FilterOption[], kind: string) {
     Scroll() {
       Row({ space: 6 }) {
         ForEach(options, (opt: FilterOption) => {
           Text(opt.label)
             .fontSize(12)
-            .fontWeight(opt.value === selected ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(opt.value === selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+            .fontWeight(opt.selected ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(16)
-            .backgroundColor(opt.value === selected ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+            .backgroundColor(opt.selected ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
             .onClick(() => {
               if (kind === 'conn') {
                 this.state.setConnStatus(opt.value);
@@ -251,7 +369,7 @@ export struct RequestsView {
                 this.state.setDnsStatus(opt.value);
               }
             })
-        }, (opt: FilterOption) => opt.value)
+        }, (opt: FilterOption) => opt.value + ':' + (opt.selected ? '1' : '0'))
       }
     }
     .scrollable(ScrollDirection.Horizontal)
@@ -328,8 +446,7 @@ export struct RequestsView {
           }
         })
       }
-      if (this.state.connFilter.host !== '' || this.state.connFilter.process !== '' ||
-        this.state.connFilter.rule !== '' || this.state.connFilter.chain !== '') {
+      if (this.hasConnConditions()) {
         Text(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
           .fontSize(12)
           .fontColor(this.theme.colors.primary)
@@ -440,11 +557,11 @@ export struct RequestsView {
   @Builder
   connectionsSegment() {
     Column() {
-      this.statusChipRow(this.connStatusOptions(), this.state.connFilter.status, 'conn')
+      this.statusChipRow(this.connStatusOptions(), 'conn')
       Row({ space: 6 }) {
         Row() {
           SearchField({
-            text: this.state.connFilter.query,
+            text: this.connQueryText(),
             placeholder: Strings.t(K.search),
             onTextChange: (v: string) => {
               this.state.setConnQuery(v);
@@ -471,7 +588,7 @@ export struct RequestsView {
             .borderRadius(16)
             .backgroundColor(this.theme.colors.surfaceContainer)
             .onClick(() => {
-              this.state.closeActiveConnections().catch(() => {
+              this.state.closeVisibleActive().catch(() => {
                 // lastError is set by the state
               });
             })
@@ -503,7 +620,7 @@ export struct RequestsView {
             .fontSize(this.theme.scaled(15))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
-          Text(this.store.coreState === 'connected' ? '' : Strings.t(K.connection) + ': ' + this.store.coreState)
+          Text(this.connEmptyHint())
             .fontSize(12)
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
@@ -538,7 +655,7 @@ export struct RequestsView {
       Row({ space: 6 }) {
         Row() {
           SearchField({
-            text: this.state.mitmText,
+            text: this.mitmTextValue(),
             placeholder: Strings.t(K.search) + ' URL / host',
             onTextChange: (v: string) => {
               this.state.setMitmText(v);
@@ -564,6 +681,30 @@ export struct RequestsView {
       .padding({ left: 14, right: 14, top: 8, bottom: 4 })
       .alignItems(VerticalAlign.Center)
 
+      if (this.mitmFacetKeys().length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.mitmFacetKeys(), (k: string) => {
+              Text(this.mitmFacetLabel(k))
+                .fontSize(11)
+                .fontWeight(this.state.mitmStatus === k ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.state.mitmStatus === k ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 11, right: 11, top: 5, bottom: 5 })
+                .borderRadius(14)
+                .backgroundColor(this.state.mitmStatus === k ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+                .onClick(() => {
+                  this.state.setMitmStatus(k);
+                })
+            }, (k: string) => k + ':' + (this.state.mitmStatus === k ? '1' : '0') + ':' + (this.state.mitmStatusFacets[k] !== undefined ? this.state.mitmStatusFacets[k].toString() : '0') + ':' + this.rev.toString())
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 2, bottom: 2 })
+      }
+
       Text(this.mitmHeaderText())
         .fontSize(11)
         .fontColor(this.theme.colors.onSurfaceVariant)
@@ -573,11 +714,11 @@ export struct RequestsView {
 
       if (this.mitmRows().length === 0) {
         Column({ space: 6 }) {
-          Text(this.state.mitmLoading ? '…' : Strings.t(K.noData))
+          Text(this.mitmEmptyText())
             .fontSize(this.theme.scaled(15))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
-          Text(this.state.mitmLoaded && !this.state.mitmCapturing ? Strings.t(K.httpCapture) + ': ' + Strings.t(K.mitm) + ' ' + Strings.t(K.no) : '')
+          Text(this.mitmHintText())
             .fontSize(12)
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
@@ -593,10 +734,10 @@ export struct RequestsView {
               this.exchangeRow(ex)
             }
           }, (ex: MitmExchangeSummary) => this.mitmRowKey(ex))
-          if (this.state.mitmNext !== 0) {
+          if (this.mitmHasMore()) {
             ListItem() {
               Row() {
-                Text(this.state.mitmLoading ? '…' : Strings.t(K.more))
+                Text(this.mitmMoreLabel())
                   .fontSize(13)
                   .fontColor(this.theme.colors.primary)
                   .fontFamily(this.theme.fontFamily)
@@ -683,11 +824,11 @@ export struct RequestsView {
   @Builder
   dnsSegment() {
     Column() {
-      this.statusChipRow(this.dnsStatusOptions(), this.state.dnsStatus, 'dns')
+      this.statusChipRow(this.dnsStatusOptions(), 'dns')
       Row({ space: 6 }) {
         Row() {
           SearchField({
-            text: this.state.dnsQuery,
+            text: this.dnsQueryText(),
             placeholder: Strings.t(K.search),
             onTextChange: (v: string) => {
               this.state.setDnsQuery(v);
@@ -739,7 +880,7 @@ export struct RequestsView {
             });
           })
         Blank()
-        Text(this.state.dns.length.toString())
+        Text(this.dnsCountText())
           .fontSize(11)
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
@@ -750,7 +891,7 @@ export struct RequestsView {
 
       if (this.dnsRows().length === 0) {
         Column({ space: 6 }) {
-          Text(this.store.coreState === 'connected' ? Strings.t(K.noData) : Strings.t(K.connection) + ': ' + this.store.coreState)
+          Text(this.dnsEmptyText())
             .fontSize(this.theme.scaled(15))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
@@ -875,16 +1016,16 @@ export struct RequestsView {
           .padding({ left: 14, right: 14, top: 8, bottom: 4 })
           .alignItems(VerticalAlign.Center)
 
-          if (this.state.lastError !== '') {
-            Text(this.state.lastError)
+          if (this.lastErrorText() !== '') {
+            Text(this.lastErrorText())
               .fontSize(11)
               .fontColor(this.theme.colors.error)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
               .padding({ left: 16, right: 16, top: 2, bottom: 2 })
           }
-          if (this.state.notice !== '') {
-            Text(Strings.t(this.state.notice))
+          if (this.noticeText() !== '') {
+            Text(this.noticeText())
               .fontSize(11)
               .fontColor(this.theme.colors.success)
               .fontFamily(this.theme.fontFamily)

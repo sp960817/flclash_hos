@@ -3,6 +3,9 @@
  * the dns.watch entry (record type, initiator, upstream, cache, rcode, error,
  * answers, delay) plus a live lookup through `dns.query {name, qtype?}` →
  * DnsQueryResult (rcode, questions, answers, authorities, additionals).
+ *
+ * All data lives in RequestsState (rev-driven); the whole body is rebuilt
+ * from `rev` via ForEach([rev]) so every field reflects the latest state.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -15,7 +18,6 @@ import {
   dnsRcodeName,
   dnsTypeName
 } from '../../services/models/RequestsModels';
-import { RequestsApi, requestsErrorText } from '../../services/RequestsApi';
 import { RequestsState } from '../../services/state/RequestsState';
 import { Glyph } from '../common/Glyph';
 import { clockHms, formatDuration } from './Format';
@@ -30,13 +32,12 @@ export struct DnsDetail {
   @Prop domain: string = '';
   onClose: () => void = () => {
   };
-  @State queryLoading: boolean = false;
-  @State queryError: string = '';
-  @State queryResult: DnsQueryResult | null = null;
   private state: RequestsState = RequestsState.get();
 
   aboutToAppear(): void {
-    this.runQuery(this.entryType());
+    this.state.runDnsQuery(this.entryDomain(), this.entryType()).catch(() => {
+      // dnsQueryError is set by the state
+    });
   }
 
   private entry(): DnsEntry | null {
@@ -54,6 +55,27 @@ export struct DnsDetail {
   private entryType(): string {
     const e = this.entry();
     return e !== null ? e.type : '';
+  }
+
+  private entryOrEmpty(): DnsEntry {
+    const e = this.entry();
+    if (e !== null) {
+      return e;
+    }
+    const empty: DnsEntry = {
+      id: 0,
+      domain: this.domain,
+      type: '',
+      initiator: '',
+      upstream: '',
+      cached: false,
+      answers: [],
+      rcode: '',
+      error: '',
+      delay: 0,
+      time: 0
+    };
+    return empty;
   }
 
   private failureTitle(e: DnsEntry): string {
@@ -74,26 +96,6 @@ export struct DnsDetail {
       return Strings.t(K.dnsRefused);
     }
     return Strings.t(K.failureDns);
-  }
-
-  private async runQuery(qtype: string): Promise<void> {
-    const name = this.entryDomain();
-    if (name === '') {
-      return;
-    }
-    this.queryLoading = true;
-    this.queryError = '';
-    this.queryResult = null;
-    try {
-      const res = await RequestsApi.dnsQuery(name, qtype);
-      this.queryResult = res;
-      if (res === null) {
-        this.queryError = Strings.t(K.noData);
-      }
-    } catch (err) {
-      this.queryError = requestsErrorText(err as Object);
-    }
-    this.queryLoading = false;
   }
 
   @Builder
@@ -137,7 +139,7 @@ export struct DnsDetail {
         .backgroundColor(this.theme.colors.primary)
         .padding({ left: 6, right: 6, top: 2, bottom: 2 })
         .borderRadius(6)
-        .width(52)
+        .width(56)
         .textAlign(TextAlign.Center)
       Text(rec.data)
         .fontSize(this.theme.scaled(13))
@@ -153,6 +155,34 @@ export struct DnsDetail {
     .width('100%')
     .padding({ top: 4, bottom: 4 })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  queryBody(r: DnsQueryResult) {
+    Column() {
+      this.row(Strings.t(K.responseCode), dnsRcodeName(r.rcode) + ' (' + r.rcode.toString() + ')', r.rcode !== 0)
+      ForEach(r.questions, (q: DnsQuestion, index: number) => {
+        this.row(dnsTypeName(q.qtype), q.name, false)
+      }, (q: DnsQuestion, index: number) => 'q' + index.toString() + q.name)
+      if (r.answers.length > 0) {
+        this.sectionTitle(Strings.t(K.answers))
+        ForEach(r.answers, (rec: DnsRecord) => {
+          this.recordLine(rec)
+        }, (rec: DnsRecord, index: number) => 'a' + index.toString() + rec.data)
+      }
+      if (r.authorities.length > 0) {
+        ForEach(r.authorities, (rec: DnsRecord) => {
+          this.recordLine(rec)
+        }, (rec: DnsRecord, index: number) => 'au' + index.toString() + rec.data)
+      }
+      if (r.additionals.length > 0) {
+        ForEach(r.additionals, (rec: DnsRecord) => {
+          this.recordLine(rec)
+        }, (rec: DnsRecord, index: number) => 'ad' + index.toString() + rec.data)
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -176,14 +206,8 @@ export struct DnsDetail {
         this.row(this.failureTitle(e), e.error !== '' ? e.error : e.rcode, true)
       }
 
-      this.sectionTitle(Strings.t(K.answers))
-      if (e.answers.length === 0) {
-        Text(Strings.t(K.noData))
-          .fontSize(this.theme.scaled(13))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ top: 4, bottom: 4 })
-      } else {
+      if (e.answers.length > 0) {
+        this.sectionTitle(Strings.t(K.answers))
         ForEach(e.answers, (ans: string, index: number) => {
           Text(ans)
             .fontSize(this.theme.scaled(13))
@@ -194,7 +218,14 @@ export struct DnsDetail {
             .padding({ top: 4, bottom: 4 })
         }, (ans: string, index: number) => index.toString() + ':' + ans)
       }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
 
+  @Builder
+  lookupBody() {
+    Column() {
       this.sectionTitle(Strings.t(K.dnsQueryFields))
       Row({ space: 8 }) {
         Text('A')
@@ -204,8 +235,8 @@ export struct DnsDetail {
           .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
-            this.runQuery('A').catch(() => {
-              // queryError set by runQuery
+            this.state.runDnsQuery(this.entryDomain(), 'A').catch(() => {
+              // dnsQueryError is set by the state
             });
           })
         Text('AAAA')
@@ -215,8 +246,8 @@ export struct DnsDetail {
           .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
-            this.runQuery('AAAA').catch(() => {
-              // queryError set by runQuery
+            this.state.runDnsQuery(this.entryDomain(), 'AAAA').catch(() => {
+              // dnsQueryError is set by the state
             });
           })
         Text('TXT')
@@ -226,12 +257,12 @@ export struct DnsDetail {
           .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
-            this.runQuery('TXT').catch(() => {
-              // queryError set by runQuery
+            this.state.runDnsQuery(this.entryDomain(), 'TXT').catch(() => {
+              // dnsQueryError is set by the state
             });
           })
         Blank()
-        if (this.queryLoading) {
+        if (this.state.dnsQueryLoading) {
           Text('…')
             .fontSize(13)
             .fontColor(this.theme.colors.onSurfaceVariant)
@@ -239,40 +270,13 @@ export struct DnsDetail {
       }
       .width('100%')
       .padding({ top: 4, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
 
-      if (this.queryError !== '') {
-        this.row(Strings.t(K.error), this.queryError, true)
+      if (this.state.dnsQueryError !== '') {
+        this.row(Strings.t(K.error), this.state.dnsQueryError, true)
       }
-      if (this.queryResult !== null) {
-        this.queryBody(this.queryResult as DnsQueryResult)
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  queryBody(r: DnsQueryResult) {
-    Column() {
-      this.row(Strings.t(K.responseCode), dnsRcodeName(r.rcode) + ' (' + r.rcode.toString() + ')', r.rcode !== 0)
-      ForEach(r.questions, (q: DnsQuestion, index: number) => {
-        this.row(dnsTypeName(q.qtype), q.name, false)
-      }, (q: DnsQuestion, index: number) => 'q' + index.toString())
-      if (r.answers.length > 0) {
-        this.sectionTitle(Strings.t(K.answers))
-        ForEach(r.answers, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'a' + index.toString() + rec.data)
-      }
-      if (r.authorities.length > 0) {
-        ForEach(r.authorities, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'au' + index.toString() + rec.data)
-      }
-      if (r.additionals.length > 0) {
-        ForEach(r.additionals, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'ad' + index.toString() + rec.data)
+      if (this.state.dnsQueryResult !== null) {
+        this.queryBody(this.state.dnsQueryResult as DnsQueryResult)
       }
     }
     .width('100%')
@@ -281,42 +285,43 @@ export struct DnsDetail {
 
   build() {
     Column() {
-      if (this.rev >= 0) {
-        Row({ space: 6 }) {
-          Row() {
-            Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
-          }
-          .width(40)
-          .height(40)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(20)
-          .onClick(() => {
-            this.onClose();
-          })
-          Column({ space: 2 }) {
-            Text(this.entryDomain() === '' ? 'DNS' : this.entryDomain())
-              .fontSize(this.theme.scaled(16))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(Strings.t(K.details) + ' · DNS' + (this.entryType() !== '' ? ' · ' + this.entryType() : ''))
-              .fontSize(11)
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
+      Row({ space: 6 }) {
+        Row() {
+          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
         }
-        .width('100%')
-        .padding({ left: 8, right: 14, top: 6, bottom: 6 })
-        .alignItems(VerticalAlign.Center)
+        .width(40)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(20)
+        .onClick(() => {
+          this.onClose();
+        })
+        Column({ space: 2 }) {
+          Text(this.entryDomain() === '' ? 'DNS' : this.entryDomain())
+            .fontSize(this.theme.scaled(16))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(Strings.t(K.details) + ' · DNS' + (this.entryType() !== '' ? ' · ' + this.entryType() : ''))
+            .fontSize(11)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 8, right: 14, top: 6, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
 
-        Scroll() {
-          Column() {
-            if (this.entry() !== null) {
-              this.entryBody(this.entry() as DnsEntry)
+      Scroll() {
+        Column() {
+          ForEach([this.rev], (rv: number) => {
+            if (this.entry() !== null || this.domain !== '') {
+              this.entryBody(this.entryOrEmpty())
+              this.lookupBody()
             } else {
               Text(Strings.t(K.noData))
                 .fontSize(this.theme.scaled(14))
@@ -324,14 +329,14 @@ export struct DnsDetail {
                 .fontFamily(this.theme.fontFamily)
                 .padding({ top: 24, bottom: 24 })
             }
-          }
-          .width('100%')
-          .padding({ left: 14, right: 14, bottom: 24 })
+          }, (rv: number) => 'dns-detail-' + rv.toString())
         }
-        .layoutWeight(1)
-        .scrollBar(BarState.Auto)
-        .align(Alignment.TopStart)
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: 24 })
       }
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .align(Alignment.TopStart)
     }
     .width('100%')
     .height('100%')

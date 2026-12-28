@@ -22,6 +22,8 @@ export struct MemoryDetailPage {
   };
   @State stats: CoreStats | null = null;
   @State errorText: string = '';
+  /** Bumped on every poll so the body re-renders with the new CoreStats snapshot. */
+  @State tick: number = 0;
   private timer: number = -1;
 
   aboutToAppear(): void {
@@ -43,6 +45,7 @@ export struct MemoryDetailPage {
       const s = await RequestsApi.statsDetail();
       if (s !== null) {
         this.stats = s;
+        this.tick++;
         this.errorText = '';
       } else if (this.stats === null) {
         this.errorText = 'unavailable';
@@ -282,7 +285,9 @@ export struct MemoryDetailPage {
       Scroll() {
         Column() {
           if (this.stats !== null) {
-            this.body(this.stats as CoreStats)
+            ForEach([this.tick], (t: number) => {
+              this.body(this.stats as CoreStats)
+            }, (t: number) => 'mem-' + t.toString())
           } else {
             Text(this.errorText !== '' ? this.errorText : '…')
               .fontSize(this.theme.scaled(14))

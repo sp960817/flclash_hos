@@ -25,7 +25,7 @@ export struct ExchangeDetail {
   private state: RequestsState = RequestsState.get();
 
   private detail(): MitmExchangeDetail | null {
-    return this.state.exchangeDetail;
+    return this.rev >= 0 ? this.state.exchangeDetail : null;
   }
 
   private headerTitle(): string {
@@ -309,20 +309,23 @@ export struct ExchangeDetail {
 
         Scroll() {
           Column() {
-            if (this.state.exchangeLoading) {
-              Text('…')
-                .fontSize(this.theme.scaled(14))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .padding({ top: 24, bottom: 24 })
-            } else if (this.detail() !== null) {
-              this.detailBody(this.detail() as MitmExchangeDetail)
-            } else {
-              Text(this.state.exchangeError !== '' ? this.state.exchangeError : Strings.t(K.noData))
-                .fontSize(this.theme.scaled(14))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .fontFamily(this.theme.fontFamily)
-                .padding({ top: 24, bottom: 24 })
-            }
+            // ForEach([rev]) re-creates the body whenever RequestsState changes.
+            ForEach([this.rev], (rv: number) => {
+              if (this.state.exchangeLoading) {
+                Text('…')
+                  .fontSize(this.theme.scaled(14))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .padding({ top: 24, bottom: 24 })
+              } else if (this.detail() !== null) {
+                this.detailBody(this.detail() as MitmExchangeDetail)
+              } else {
+                Text(this.state.exchangeError !== '' ? this.state.exchangeError : Strings.t(K.noData))
+                  .fontSize(this.theme.scaled(14))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .padding({ top: 24, bottom: 24 })
+              }
+            }, (rv: number) => 'exchange-detail-' + rv.toString())
           }
           .width('100%')
           .padding({ left: 14, right: 14, bottom: 24 })
