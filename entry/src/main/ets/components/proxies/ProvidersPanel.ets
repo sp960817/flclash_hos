@@ -152,11 +152,17 @@ export struct ProvidersPanel {
   @State rev: number = 0;
   private store: AppStore = AppStore.get();
   private ps: ProxiesState = ensureProxiesState();
+  private listRequest: number = 0;
+  private detailRequest: number = 0;
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
     this.rev = this.ps.revision;
     this.unsub = this.store.subscribe(() => {
+      if (this.connected !== this.store.core.isConnected()) {
+        this.closeDetail();
+        this.refresh();
+      }
       if (this.rev !== this.ps.revision) {
         this.rev = this.ps.revision;
       }
@@ -165,29 +171,52 @@ export struct ProvidersPanel {
   }
 
   aboutToDisappear(): void {
+    this.listRequest++;
+    this.detailRequest++;
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
     }
   }
 
-  private async refresh(): Promise<void> {
-    this.connected = AppStore.get().core.isConnected();
+  private async refresh(update: boolean = false): Promise<void> {
+    this.listRequest++;
+    const request = this.listRequest;
+    this.connected = this.store.core.isConnected();
+    this.message = '';
     if (!this.connected) {
       this.providers = [];
+      this.loading = false;
       return;
     }
     this.loading = true;
+    let failures: string[] = [];
     try {
-      this.providers = await ProxyApi.get().listProviders();
-      this.message = '';
+      if (update) {
+        failures = await ProxyApi.get().updateProviders(this.providers);
+        if (request !== this.listRequest) {
+          return;
+        }
+      }
+      const providers = await ProxyApi.get().listProviders();
+      if (request === this.listRequest) {
+        this.providers = providers;
+      }
     } catch (err) {
-      this.message = rpcErrorMessage(err, 'provider.list failed');
+      failures.push(rpcErrorMessage(err, 'provider.list failed'));
     }
-    this.loading = false;
+    if (request === this.listRequest) {
+      this.message = failures.join('\n');
+      this.loading = false;
+    }
   }
 
   private async openDetail(name: string): Promise<void> {
+    if (this.loading || this.busy !== '') {
+      return;
+    }
+    this.detailRequest++;
+    const request = this.detailRequest;
     this.detailName = name;
     this.detail = null;
     this.message = '';
@@ -196,14 +225,22 @@ export struct ProvidersPanel {
     this.sideLoadText = '';
     this.detailLoading = true;
     try {
-      this.detail = await ProxyApi.get().getProvider(name);
+      const detail = await ProxyApi.get().getProvider(name);
+      if (request !== this.detailRequest) {
+        return;
+      }
+      this.detail = detail;
     } catch (err) {
+      if (request !== this.detailRequest) {
+        return;
+      }
       this.message = rpcErrorMessage(err, 'provider.get failed');
     }
     this.detailLoading = false;
   }
 
   private closeDetail(): void {
+    this.detailRequest++;
     this.detailName = '';
     this.detail = null;
     this.info = '';
@@ -362,7 +399,9 @@ export struct ProvidersPanel {
             .fontFamily(this.theme.fontFamily)
             .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             .onClick(() => {
-              this.refresh();
+              if (!this.loading && this.busy === '') {
+                this.refresh(true);
+              }
             })
         }
         .width('100%')
@@ -416,7 +455,7 @@ export struct ProvidersPanel {
           .onClick(() => {
             this.openDetail(p.name);
           })
-        }, (p: ProviderInfo) => p.name)
+        }, (p: ProviderInfo) => p.raw)
       }
     }
     .width('100%')

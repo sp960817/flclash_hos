@@ -6,7 +6,7 @@
  * Subscribes to AppStore itself and mirrors `ProxiesState.revision` into
  * `@State rev`. Every getter below reads `rev` first, so both the parent's
  * build and the ForEach item closures are re-evaluated on each ProxiesState
- * render (proxy.watch delta, delay.test result, delay.run event, style
+ * render (proxy.watch delta, delay.test result, style
  * change) while the group objects in `groups` stay plain (non-observed) data.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
@@ -22,6 +22,7 @@ import { GroupIcon } from './GroupIcon';
 export struct ProxiesTabView {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @State refreshing: boolean = false;
   @State rev: number = 0;
   /** Bubbles long-press → proxy.definition up to ProxiesView's sheet. */
   onDefinition: (name: string) => void = () => {
@@ -54,6 +55,10 @@ export struct ProxiesTabView {
 
   private activeName(): string {
     return this.rev >= 0 ? this.ps.activeGroup : '';
+  }
+
+  private pinned(group: string, node: string): boolean {
+    return this.rev >= 0 && this.ps.groupInfo(group)?.fixed === node;
   }
 
   private groupNow(name: string): string {
@@ -92,16 +97,16 @@ export struct ProxiesTabView {
     return this.rev >= 0 && this.activeName() !== '';
   }
 
-  private delayOf(name: string): number {
-    return this.rev >= 0 ? this.ps.delayOf(name) : 0;
+  private delayOf(name: string, group: string): number {
+    return this.rev >= 0 ? this.ps.delayOf(name, group) : 0;
   }
 
-  private hasDelay(name: string): boolean {
-    return this.rev >= 0 ? this.ps.hasDelay(name) : false;
+  private hasDelay(name: string, group: string): boolean {
+    return this.rev >= 0 ? this.ps.hasDelay(name, group) : false;
   }
 
-  private isTesting(name: string): boolean {
-    return this.rev >= 0 ? this.ps.isTesting(name) : false;
+  private isTesting(name: string, group: string): boolean {
+    return this.rev >= 0 ? this.ps.isTesting(name, group) : false;
   }
 
   private isGroupTesting(name: string): boolean {
@@ -218,40 +223,57 @@ export struct ProxiesTabView {
       this.tabStrip()
       if (this.hasActive()) {
         this.groupHeader(this.activeName())
-        Scroll() {
-          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Start }) {
-            ForEach(this.currentNodes(), (node: ProxyNode) => {
-              ProxyNodeCard({
-                name: node.name,
-                nodeType: node.type,
-                groupName: this.activeName(),
-                selected: this.groupNow(this.activeName()) === node.name,
-                cardType: this.cardType(),
-                iconStyle: this.iconStyle(),
-                layout: this.layout(),
-                delay: this.delayOf(node.name),
-                hasDelay: this.hasDelay(node.name),
-                testing: this.isTesting(node.name),
-                onSelect: (name: string) => {
-                  this.ps.select(this.activeName(), name);
-                },
-                onTest: (name: string) => {
-                  this.ps.testNode(name, this.activeName());
-                },
-                onDefinition: (name: string) => {
-                  this.onDefinition(name);
-                }
-              })
-            }, (node: ProxyNode) => node.name)
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Start }) {
+              if (this.currentNodes().length === 0) {
+                Text(Strings.t(K.noData))
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .padding(16)
+              }
+              ForEach(this.currentNodes(), (node: ProxyNode) => {
+                ProxyNodeCard({
+                  name: node.name,
+                  nodeType: node.type,
+                  groupName: this.activeName(),
+                  pinned: this.pinned(this.activeName(), node.name),
+                  selected: this.groupNow(this.activeName()) === node.name,
+                  cardType: this.cardType(),
+                  iconStyle: this.iconStyle(),
+                  layout: this.layout(),
+                  delay: this.delayOf(node.name, this.activeName()),
+                  hasDelay: this.hasDelay(node.name, this.activeName()),
+                  testing: this.isTesting(node.name, this.activeName()),
+                  onSelect: (name: string) => {
+                    this.ps.select(this.activeName(), name);
+                  },
+                  onTest: (name: string) => {
+                    this.ps.testNode(name, this.activeName());
+                  },
+                  onDefinition: (name: string) => {
+                    this.onDefinition(name);
+                  }
+                })
+              }, (node: ProxyNode) => JSON.stringify([node.name, node.type]))
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 4, bottom: 16 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 16 })
+          .height('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .width('100%')
         .layoutWeight(1)
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
+        .width('100%')
+        .onRefreshing(() => {
+          this.ps.testGroup(this.activeName()).finally(() => {
+            this.refreshing = false;
+          });
+        })
       } else {
         EmptyState({
           title: Strings.t(K.proxies),

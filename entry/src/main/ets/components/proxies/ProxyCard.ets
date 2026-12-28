@@ -24,6 +24,7 @@ export struct ProxyNodeCard {
   @Prop name: string = '';
   @Prop nodeType: string = '';
   @Prop groupName: string = '';
+  @Prop pinned: boolean = false;
   @Prop selected: boolean = false;
   @Prop cardType: string = 'standard';
   @Prop iconStyle: string = 'filled';
@@ -184,7 +185,9 @@ export struct ProxyNodeCard {
               .padding({ left: 5, right: 5, top: 1, bottom: 1 })
               .borderRadius(5)
               .backgroundColor(this.selected ? '#33000000' : this.theme.colors.surfaceContainerHigh)
-            if (this.selected) {
+            if (this.pinned) {
+              Text('📌').fontSize(this.theme.scaled(12))
+            } else if (this.selected) {
               Image($r('app.media.ic_check'))
                 .width(14)
                 .height(14)

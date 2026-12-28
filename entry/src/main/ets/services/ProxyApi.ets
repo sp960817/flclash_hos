@@ -177,6 +177,19 @@ export class ProxyApi {
     await this.core().request('provider.update', params, PROVIDER_TIMEOUT_MS);
   }
 
+  /** Attempt every provider and retain errors for the list's summary. */
+  async updateProviders(providers: ProviderInfo[]): Promise<string[]> {
+    const failures: string[] = [];
+    await Promise.all(providers.map(async (provider: ProviderInfo): Promise<void> => {
+      try {
+        await this.updateProvider(provider.name);
+      } catch (err) {
+        failures.push(provider.name + ': ' + rpcErrorMessage(err, 'provider.update failed'));
+      }
+    }));
+    return failures;
+  }
+
   /** provider.healthCheck {name}: tests every node of a proxy provider. */
   async healthCheckProvider(name: string): Promise<void> {
     const params = new Params().set('name', name).build();
