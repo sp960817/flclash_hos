@@ -20,6 +20,7 @@ EntryAbility (UI process)                       FlClashVpnExtension (extension p
        native.startCore()  ── concord_start()          (same, in-process core)
        native.listenStart(path, token)  ── concord_listen()
        JsonRpc.connectUnix(path, token) ── HMAC handshake (concord-ipc/1)
+       core.hello {protocol:{min:1,max:1}, client:{name,version}}
        core.init {home, sdkInt:26}
        engine.start / config.apply / proxy.watch ...    vpnExtension.createVpnConnection(ctx)
                                                          conn.create(VpnConfig) -> TUN fd
@@ -51,7 +52,11 @@ HMAC is computed with `@ohos.security.cryptoFramework` (`SymKeyGenerator('HMAC')
 `Mac('SHA256')`). Frames are processed sequentially through a promise chain so the async HMAC
 verification stays ordered.
 
-## 4. RPC methods called (FlClash v0.9.7 names, `lib/core/api/rpc_core_api.dart`)
+## 4. RPC methods called (FlClash v0.9.7 names, `lib/core/api/rpc_core_api.dart` + Concord `schema/api.json`)
+
+Session order per concord `.agents/embedding.md`: `core.hello` (protocol range 1..1 + client info) →
+`core.init` → `config.apply` → `engine.start`; streams via `*.watch`.
+Only the extension's core should apply configs (two cores over one home would fight over MITM files).
 
 `core.init`, `core.capabilities`, `core.stats`, `engine.start`, `engine.stop`, `engine.state`,
 `config.general`, `config.apply`, `config.patch`, `config.decrypt`, `profile.preview`,
@@ -108,7 +113,7 @@ NAPI import needs a file named after its module (`libconcordbridge.so`). The bri
 
 ## 7. Verification boundary
 
-- `hvigorw assembleHap` → `entry/build/default/outputs/default/entry-default-unsigned.hap`.
-- `cargo build --release -p concord-ohos --target aarch64-unknown-linux-ohos` (see `core-build-status.md`).
+- `hvigorw assembleHap` → `entry/build/default/outputs/default/entry-default-unsigned.hap` (34.5 MB, contains real `libs/arm64-v8a/libconcord.so`).
+- `cargo build --release -p concord-ohos --target aarch64-unknown-linux-ohos` → OK, `libconcord.so` 32,465,808 B ELF aarch64, 10 exported `concord_*` symbols (see `core-build-status.md`).
 - Not verified: any runtime behaviour on device (VPN permission prompt, LocalSocket connect,
   handshake against the real core, TUN fd adoption, protect callbacks, UI rendering).

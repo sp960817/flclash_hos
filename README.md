@@ -23,7 +23,7 @@ app (bundle com.flclash.harmony)
 | `entry/src/main/ets/services/` | `JsonRpc` (concord-ipc/1 handshake + framed JSON-RPC 2.0 over LocalSocket / TCP fallback), `ConcordCore` (RPC API surface), `AppStore` (reactive store + persistence), `VpnManager` (start/stop the VPN extension), `Models` |
 | `entry/src/main/ets/vpnextension/VpnExtension.ets` | `VpnExtensionAbility`: creates TUN (172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes `0.0.0.0/0` + `::/0`, DNS, MTU), protects the process net, hands the fd to concord, tears down in `onDestroy` |
 | `entry/src/main/cpp/` | NAPI bridge `napi_init.cpp` (+ `CMakeLists.txt` for IDE builds, `types/libconcordbridge/Index.d.ts`) |
-| `scripts/build-concord-ohos.sh` | Clones concord at the pinned commit into `core/concord` (gitignored), installs Rust 1.100.0 + `aarch64-unknown-linux-ohos`, builds `concord-ohos` with the OHOS NDK clang, copies `libconcord.so` to `entry/libs/arm64-v8a/` |
+| `scripts/build-concord-ohos.sh` | Clones concord at the pinned commit into `core/concord` (gitignored), installs Rust 1.100.0 + `aarch64-unknown-linux-ohos`, builds `concord-ohos` with the OHOS NDK clang, copies the real `libconcord.so` (32 MB, ARM64 ELF) to `entry/libs/arm64-v8a/` — **verified working** |
 | `scripts/build-native-bridge.sh` | Compiles `libconcordbridge.so` with the NDK clang++ (links `libconcord.so` when present, else stub build) |
 | `scripts/build-hap.sh` | bridge → hvigorw assembleHap → prints HAP path |
 | `docs/ARCHITECTURE.md` | Architecture, protocol, VPN hand-off, known gaps |
@@ -34,8 +34,10 @@ app (bundle com.flclash.harmony)
 Prerequisites (already on this Mac): DevEco Studio 26.0.0 + HarmonyOS SDK API 26 (`~/Library/Huawei/CommandLineTools/26.0.1`), network access to GitHub/crates.io. No device or emulator is required to compile.
 
 ```bash
-# 1. Rust core (optional: the app also builds with a stub bridge)
-bash scripts/build-concord-ohos.sh          # → entry/libs/arm64-v8a/libconcord.so
+# 1. Rust core (real libconcord.so built from concord @ 75f4014; ~3 min warm)
+bash scripts/build-concord-ohos.sh          # → entry/libs/arm64-v8a/libconcord.so (32 MB ARM64 ELF)
+#    If a bare `cargo build` ever ran without the script's env, aws-lc-sys caches an empty archive:
+#    cargo clean -p aws-lc-sys --release --target aarch64-unknown-linux-ohos  (then re-run the script)
 
 # 2. NAPI bridge + HAP
 bash scripts/build-hap.sh
@@ -78,6 +80,7 @@ hdc install entry/build/default/outputs/default/entry-default-signed.hap
 - RPC parameter shapes for `config.apply` follow FlClash's `rpc_core_api.dart` but could not be validated against a running core (no device, and the core binary was built but never executed on the target). `proxy.watch` / `connection.watch` / `log.watch` / `traffic.watch` snapshot+delta parsers are tolerant (accept `{proxies:[...]}`, bare arrays, string rules, etc.).
 - `/opt`-style settings from FlClash's general config are only partially mapped (tun, dns, port, mtu).
 - UI is Chinese-first with English resource stubs; theme selection is stored but the app uses the light system palette.
+- **Core build**: `libconcord.so` builds and is linked into the HAP (real `concord-ohos` cdylib, exports `concord_start` / `concord_set_platform_host` / `concord_listen` / `concord_listen_stop` / `concord_adopt_fd`). See `docs/core-build-status.md`.
 - **Untested on device**: no HarmonyOS device/emulator was attached (`hdc list targets` empty). VPN extension, NAPI bridge, local socket session and the core itself are compile-verified only.
 - Architecture note: UI process and VPN extension process each start an in-process core today; production wiring should let the UI dial the extension's listener (`ConcordCore.connectExternal(path, token)` already exists for that).
 

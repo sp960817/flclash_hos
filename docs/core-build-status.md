@@ -1,31 +1,51 @@
 # Concord core build status (libconcord.so for HarmonyOS NEXT)
 
-**Target:** `concord-ohos` (`bins/ohos`, cdylib, soname `libconcord.so`) from
-`concord-net/concord` @ `75f4014f32e149732979cf167485820199263400` (the commit FlClash v0.9.7 pins,
-stored in `core/concord.pin`), triple `aarch64-unknown-linux-ohos`, Rust 1.100.0 (concord's
-`rust-toolchain.toml`).
+**STATUS: BUILT ✅** — the real Concord core is compiled, linked and packaged in the HAP.
 
-**Result: NOT built in this timebox.** Every Cargo crate compiles; the final link of
-`libconcord.so` fails on missing `aws_lc_0_47_0_*` symbols (see below). The script is kept as-is
-and the app builds/packages with the stub NAPI bridge (no `libconcord.so` in the HAP).
+## Result
 
-## What was run
+| Item | Value |
+| --- | --- |
+| Source | `concord-net/concord` @ `75f4014f32e149732979cf167485820199263400` (FlClash v0.9.7 pin, `core/concord.pin`) |
+| Crate / target | `concord-ohos` (cdylib, soname `libconcord.so`) / `aarch64-unknown-linux-ohos` |
+| Toolchain | Rust 1.100.0 (concord `rust-toolchain.toml`), OHOS NDK `aarch64-unknown-linux-ohos-clang` (15.0.4) |
+| Artifact | `entry/libs/arm64-v8a/libconcord.so` — 32,465,808 bytes, `ELF 64-bit LSB shared object, ARM aarch64, stripped` |
+| sha256 | `35ecf0a8017972b20a8c8473d8fc373ecba0d2d20ce20fcf07bb263b6327d0d3` |
+| SONAME / NEEDED | `libconcord.so` / `libhilog_ndk.z.so`, `libc++_shared.so`, `libc.so` |
+| Exported ABI (`llvm-nm -D --defined-only`) | 10 `T concord_*`: `concord_start`, `concord_set_platform_host`, `concord_listen`, `concord_listen_stop`, `concord_adopt_fd`, `concord_open`, `concord_open_callback`, `concord_send`, `concord_close`, `concord_init_dart_api` |
+| Bridge | `entry/libs/arm64-v8a/libconcordbridge.so` — 27,904 bytes, `NEEDED libconcord.so` (linked with `FLCLASH_HAVE_CONCORD=1`), sha256 `ead9a7a1…` before the core.hello edit (rebuilt with the HAP) |
+| HAP | `entry/build/default/outputs/default/entry-default-unsigned.hap` — 34,476,839 bytes, contains `libs/arm64-v8a/libconcord.so` (32,465,576 B stripped copy), `libconcordbridge.so`, `libc++_shared.so`, `ets/modules.abc` |
+
+## One command
 
 ```bash
-# 1. clone pinned commit (skipped by the script when core/concord exists)
-git init core/concord && git -C core/concord remote add origin https://github.com/concord-net/concord.git
-git -C core/concord fetch --depth 1 origin 75f4014f32e149732979cf167485820199263400
-git -C core/concord checkout FETCH_HEAD
+bash scripts/build-concord-ohos.sh   # clone @ pin if needed, rustup toolchain/target, cargo build, copy .so
+bash scripts/build-hap.sh            # bridge (auto real-core mode) + ohpm install + hvigorw assembleHap
+```
 
-# 2. toolchain
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-rustup toolchain install 1.100.0 --profile minimal
-rustup target add aarch64-unknown-linux-ohos --toolchain 1.100.0
+## Root cause of the earlier link failure (now fixed)
 
-# 3. core build (scripts/build-concord-ohos.sh)
-cd core/concord
+The failed link (`undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_new`, ~100 more) was **not** an
+OHOS/aws-lc incompatibility — it was a poisoned build cache:
+
+- A one-off manual `cargo build` run **without** the `CC_aarch64_unknown_linux_ohos` /
+  `CFLAGS_aarch64_unknown_linux_ohos` env made `aws-lc-sys`'s CMake configure with
+  `CMAKE_C_COMPILER=/usr/bin/cc` (host macOS clang) and produce an **empty** archive
+  (96 bytes, `ar t` → only `__.SYMDEF SORTED`; `nm --defined-only` → 0 symbols). Cargo then kept
+  that unit fresh (`build/aws-lc-sys/<hash>/out/build/artifacts/libaws_lc_0_47_0_crypto.a`) and the
+  final link used it.
+- Fix: `cargo clean -p aws-lc-sys --release --target aarch64-unknown-linux-ohos`, then run
+  `scripts/build-concord-ohos.sh` (which exports the NDK clang as `CC_<target>`/`CXX_<target>`/linker).
+  The rebuilt cache shows `CMAKE_ASM_COMPILER=…/native/llvm/bin/clang` and a 5.7 MB
+  `libaws_lc_0_47_0_crypto.a`, and the link succeeds.
+- The script now carries a warning comment about this pitfall. **Always build through
+  `scripts/build-concord-ohos.sh`, never a bare `cargo build`.**
+
+### Env the script exports (all needed)
+
+```bash
 SDK_NATIVE=~/Library/Huawei/CommandLineTools/26.0.1/command-line-tools/sdk/default/openharmony/native
-export PATH="$SDK_NATIVE/build-tools/cmake/bin:$PATH"
+export PATH="$SDK_NATIVE/build-tools/cmake/bin:$PATH"            # cmake + ninja for BoringSSL/AWS-LC
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$SDK_NATIVE/llvm/bin/aarch64-unknown-linux-ohos-clang"
 export CC_aarch64_unknown_linux_ohos="$SDK_NATIVE/llvm/bin/aarch64-unknown-linux-ohos-clang"
 export CXX_aarch64_unknown_linux_ohos="$SDK_NATIVE/llvm/bin/aarch64-unknown-linux-ohos-clang++"
@@ -37,58 +57,46 @@ export BORING_BSSL_SYSROOT="$SDK_NATIVE/sysroot"
 export CFLAGS_aarch64_unknown_linux_ohos="--sysroot=$SDK_NATIVE/sysroot"
 export CXXFLAGS_aarch64_unknown_linux_ohos="--sysroot=$SDK_NATIVE/sysroot"
 export AWS_LC_SYS_NO_JITTER_ENTROPY=1
-# OHOS NDK has libc++ only; symlink shim for -lstdc++
+# OHOS NDK ships libc++ only; some C++ dependents emit -lstdc++:
 ln -sf "$SDK_NATIVE/llvm/lib/aarch64-linux-ohos/libc++_shared.so" core/linklibs/libstdc++.so
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS="-L native=$SDK_NATIVE/llvm/lib/aarch64-linux-ohos -L native=$PWD/core/linklibs"
-cargo build --release -p concord-ohos --target aarch64-unknown-linux-ohos
+cargo build --release -p concord-ohos --target aarch64-unknown-linux-ohos   # ~3 min after warm deps
 ```
 
-Full output of the last run: `docs/core-build.log`.
+Notes:
+- `cmake`/`ninja` are not on PATH by default; the NDK ships them under `native/build-tools/cmake/bin`.
+- Concord's `.agents/embedding.md` notes upstream also builds OHOS with
+  `BORING_BSSL_RUST_CPPLIB=c++_static` ("links BoringSSL against the SDK's static C++ runtime").
+  We did not need it: the `-lstdc++` → `libc++_shared.so` shim resolved the link, and the
+  packaged HAP carries `libc++_shared.so` next to the core and the bridge.
+- Full cargo output of the successful build: `docs/core-build.log`.
 
-## Errors hit and what fixed them
+## Verification steps performed
 
-| # | Error | Fix (in `scripts/build-concord-ohos.sh`) |
-| --- | --- | --- |
-| 1 | `rquickjs-sys` bindgen: `quickjs.h:31:10: fatal error: 'stdio.h' file not found` | `BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_ohos` with NDK `--sysroot` + `-I.../sysroot/usr/include` |
-| 2 | `boring-sys` bindgen: `openssl/base.h:25:10: fatal error: 'stdlib.h' file not found` | `BORING_BSSL_SYSROOT=$SDK_NATIVE/sysroot` (adds `--sysroot` to boring-sys bindgen and `CMAKE_SYSROOT` to its cmake), plus global `BINDGEN_EXTRA_CLANG_ARGS` |
-| 3 | final link `ld.lld: error: unable to find library -lstdc++` | `core/linklibs/libstdc++.so -> $SDK_NATIVE/llvm/lib/aarch64-linux-ohos/libc++_shared.so` and `-L native=core/linklibs` in `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS` |
-| 4 | final link `ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_new` (and ~100 more `aws_lc_0_47_0_*`) | **NOT fixed** — see below |
+```bash
+file entry/libs/arm64-v8a/libconcord.so
+#   ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, stripped
+llvm-nm -D --defined-only entry/libs/arm64-v8a/libconcord.so | grep ' T concord_'
+#   concord_adopt_fd, concord_close, concord_init_dart_api, concord_listen, concord_listen_stop,
+#   concord_open, concord_open_callback, concord_send, concord_set_platform_host, concord_start
+llvm-readelf -d entry/libs/arm64-v8a/libconcord.so | grep -E 'NEEDED|SONAME'
+#   NEEDED libhilog_ndk.z.so, libc++_shared.so, libc.so; SONAME libconcord.so
+llvm-readelf -d entry/libs/arm64-v8a/libconcordbridge.so | grep NEEDED
+#   NEEDED libconcord.so, libace_napi.z.so, libhilog_ndk.z.so, libc++_shared.so, libc.so
+unzip -l entry/build/default/outputs/default/entry-default-unsigned.hap | grep libs
+#   libs/arm64-v8a/libconcord.so (32,465,576 B), libconcordbridge.so (15,520 B), libc++_shared.so
+bash scripts/build-hap.sh   # -> hvigor BUILD SUCCESSFUL
+```
 
-## Remaining failure (#4)
+## Remaining unknowns (device-side; no HarmonyOS device/emulator attached)
 
-- All crates compile: `concord-embed`, `concord-engine`, `concord-ohos` … `Finished` is never reached
-  because the final cdylib link (`-Wl,-z,defs`) fails on `aws_lc_0_47_0_*` symbols referenced from
-  `aws_lc_rs` (used by `rustls`/`quinn`/`russh`/`rcgen`).
-- `aws-lc-sys 0.47.0`'s build script does emit
-  `cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto` and produces
-  `target/aarch64-unknown-linux-ohos/release/build/aws-lc-sys/<hash>/out/build/artifacts/libaws_lc_0_47_0_crypto.a`
-  (367 members), but `nm -g --defined-only` on that archive reports **0 defined `aws_lc_0_47_0_*`
-  symbols** (only undefined `U aws_lc_0_47_0_*` references inside members), i.e. the aws-lc C build
-  for `aarch64-unknown-linux-ohos` completed without producing the compiled objects (likely the
-  CMake build for this target needs extra flags, e.g. `-DOPENSSL_NO_ASM`/`AWS_LC_SYS_NO_ASM=1`
-  and/or `CMAKE_SYSTEM_PROCESSOR=aarch64` pointing at the OHOS toolchain). Untouched: the
-  timebox for the core build (10 min) ran out.
-- Note `rustc` did not even pass `-laws_lc_0_47_0_crypto` to the linker in the failed line, which
-  is consistent with an empty/arch-incompatible archive being rejected.
-
-### Next steps (for whoever picks this up)
-
-1. Re-run `cargo build --release -p concord-ohos --target aarch64-unknown-linux-ohos -vv` and check
-   the `aws-lc-sys` CMake step: try `AWS_LC_SYS_NO_ASM=1` (pure C fallback avoids the aarch64
-   perlasm path), or pass `CMAKE_SYSTEM_NAME=Linux`/`CMAKE_SYSTEM_PROCESSOR=aarch64` via
-   `CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos` so CMake does not treat OHOS as the host.
-2. Alternatively enable `boring-sys` as the provider if a feature flag exists, or check
-   `core/concord/vendor/` for the patched `aws-lc` that upstream builds on its CI.
-3. Verify the result: `file entry/libs/arm64-v8a/libconcord.so` must say
-   `ELF 64-bit LSB shared object, ARM aarch64` and `llvm-nm -D --defined-only` must export
-   `concord_start`, `concord_set_platform_host`, `concord_listen`, `concord_listen_stop`,
-   `concord_adopt_fd`.
-4. Then re-run `bash scripts/build-native-bridge.sh` (it auto-detects `libconcord.so` and defines
-   `FLCLASH_HAVE_CONCORD=1`) and `bash scripts/build-hap.sh`.
-
-## Artifacts produced in this timebox
-
-- `entry/libs/arm64-v8a/libconcordbridge.so` (22 KB, ARM aarch64 ELF, **stub** build: no core linked)
-- `entry/libs/arm64-v8a/libc++_shared.so` (from the OHOS NDK, 1.2 MB)
-- `entry/build/default/outputs/default/entry-default-unsigned.hap` (signed: none — no signing profile)
-- No `entry/libs/arm64-v8a/libconcord.so`.
+- The core has never been executed: `dlopen` of libconcord.so on OHOS, `concord_start()`,
+  `concord_listen()` on a LocalSocket path, the `concord-ipc/1` handshake from ArkTS, `core.hello`
+  and the RPC method parameter shapes (written from FlClash's `rpc_core_api.dart` and Concord's
+  `schema/api.json`) are compile-verified only.
+- TUN creation, `concord_adopt_fd` hand-off, protect callback plumbing and VPN permission
+  behaviour are untested on device.
+- The HAP is unsigned (no signing profile in `build-profile.json5`); installation needs a signing
+  config from the user's DevEco Studio.
+- Note from concord `.agents/embedding.md`: the extension's core should be the one applying configs
+  (only one core may apply); today UI and extension each start their own in-process core.

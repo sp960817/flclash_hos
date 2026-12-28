@@ -78,6 +78,10 @@ ln -sf "$SDK_NATIVE/llvm/lib/aarch64-linux-ohos/libc++_shared.so" "$LINKSTUB/lib
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS="-L native=$SDK_NATIVE/llvm/lib/aarch64-linux-ohos -L native=$LINKSTUB"
 export AWS_LC_SYS_NO_JITTER_ENTROPY=1
 
+# NOTE: never build aws-lc-sys without the env above (a bare `cargo build` from a shell
+# without CC_<target>/CFLAGS_<target> caches an EMPTY libaws_lc_0_47_0_crypto.a and the final
+# link then fails with `undefined symbol: aws_lc_0_47_0_*`). If that happened, clean it:
+#   cargo clean -p aws-lc-sys --release --target aarch64-unknown-linux-ohos
 # ---- 3. Build --------------------------------------------------------------
 cd "$CORE_DIR"
 LOG="$ROOT/docs/core-build.log"

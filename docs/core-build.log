@@ -1,27 +1,4 @@
    Compiling aws-lc-sys v0.47.0
-   Compiling bindgen v0.72.1
-   Compiling concord-tsnet v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tsnet)
-warning: concord-tsnet@0.1.0: the Tailscale library was not built: it is not built for aarch64-unknown-linux-ohos
-warning: concord-tsnet@0.1.0: once that is fixed, `touch crates/tsnet/build.rs`
-   Compiling boring-sys v5.4.0
-   Compiling rquickjs-sys v0.14.0
-   Compiling aws-lc-rs v1.19.0
-   Compiling rustls v0.23.46 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/rustls)
-   Compiling rustls-webpki v0.103.16
-   Compiling x509-parser v0.18.1
-   Compiling shadowsocks-crypto v0.8.0
-   Compiling russh v0.65.1
-   Compiling shadowsocks v1.25.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/shadowsocks)
-   Compiling rcgen v0.14.10
-   Compiling gotatun v0.10.2 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/gotatun)
-   Compiling tokio-rustls v0.26.6
-   Compiling quinn-proto v0.11.19 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn-proto)
-   Compiling quinn v0.11.12 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn)
-   Compiling rquickjs-core v0.14.0
-   Compiling h3-quinn v0.0.10 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/h3-quinn)
-   Compiling concord-quic v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/quic)
-   Compiling rquickjs v0.14.0
-   Compiling boring v5.4.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/boring)
 warning: use of deprecated type alias `libc::time_t`: This type is changed to 64-bit in musl 1.2.0, we'll follow that change in the future release. See #1848 for more info.
   --> vendor/boring/src/asn1.rs:29:27
    |
@@ -48,13 +25,29 @@ warning: use of deprecated type alias `libc::time_t`: This type is changed to 64
 177 |     pub fn set_time(&mut self, time: time_t) {
     |                                      ^^^^^^
 
-   Compiling tokio-boring v5.3.0
-   Compiling concord-tls v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tls)
 warning: `boring` (lib) generated 4 warnings
-   Compiling concord-transport v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/transport)
+   Compiling concord-tsnet v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tsnet)
+warning: concord-tsnet@0.1.0: the Tailscale library was not built: it is not built for aarch64-unknown-linux-ohos
+warning: concord-tsnet@0.1.0: once that is fixed, `touch crates/tsnet/build.rs`
+   Compiling aws-lc-rs v1.19.0
+   Compiling rustls v0.23.46 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/rustls)
+   Compiling rustls-webpki v0.103.16
+   Compiling x509-parser v0.18.1
+   Compiling shadowsocks-crypto v0.8.0
+   Compiling russh v0.65.1
+   Compiling shadowsocks v1.25.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/shadowsocks)
+   Compiling rcgen v0.14.10
+   Compiling gotatun v0.10.2 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/gotatun)
+   Compiling quinn-proto v0.11.19 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn-proto)
+   Compiling tokio-rustls v0.26.6
+   Compiling concord-tls v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tls)
+   Compiling quinn v0.11.12 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn)
    Compiling concord-download v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/download)
-   Compiling concord-dns v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/dns)
    Compiling concord-mitm v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/mitm)
+   Compiling h3-quinn v0.0.10 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/h3-quinn)
+   Compiling concord-quic v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/quic)
+   Compiling concord-transport v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/transport)
+   Compiling concord-dns v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/dns)
    Compiling concord-proxy v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/proxy)
    Compiling concord-group v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/group)
    Compiling concord-mesh v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/mesh)
@@ -67,127 +60,4 @@ warning: `boring` (lib) generated 4 warnings
    Compiling concord-ffi v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/ffi)
    Compiling concord-embed v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/embed)
    Compiling concord-ohos v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/bins/ohos)
-error: linking with `/Users/siiloo/Library/Huawei/CommandLineTools/26.0.1/command-line-tools/sdk/default/openharmony/native/llvm/bin/aarch64-unknown-linux-ohos-clang` failed: exit status: 1
-  |
-  = note:  "/Users/siiloo/Library/Huawei/CommandLineTools/26.0.1/command-line-tools/sdk/default/openharmony/native/llvm/bin/aarch64-unknown-linux-ohos-clang" "-Wl,--version-script=/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/rustcf1MoME/list" "-Wl,--no-undefined-version" "<1 object files omitted>" "-Wl,--as-needed" "-Wl,-Bdynamic" "-lhilog_ndk.z" "-lc++abi" "-Wl,-Bstatic" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/rustcf1MoME/{libblake3-21df049cc3eeaa05,librquickjs_sys-3297ef0ad4cff70e,libboring_sys-93696e8370ae4af2}.rlib" "<sysroot>/lib/rustlib/aarch64-unknown-linux-ohos/lib/libcompiler_builtins-*.rlib" "-Wl,-Bdynamic" "-ldl" "-lstdc++" "-lunwind" "-lc" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/rustcf1MoME/raw-dylibs" "-Wl,--eh-frame-hdr" "-Wl,-z,noexecstack" "-L" "/Users/siiloo/Library/Huawei/CommandLineTools/26.0.1/command-line-tools/sdk/default/openharmony/native/llvm/lib/aarch64-linux-ohos" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/linklibs" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/aws-lc-sys/e1065cdd3f979202/out/build/artifacts" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/boring-sys/3321772732c02f1c/out/build/lib" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/boring-sys/3321772732c02f1c/out/build/crypto" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/boring-sys/3321772732c02f1c/out/build/ssl" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/boring-sys/3321772732c02f1c/out/build/" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/blake3/05704399ef3617d9/out" "-L" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/rquickjs-sys/54dab5ab43190e59/out" "-L" "<sysroot>/lib/rustlib/aarch64-unknown-linux-ohos/lib" "-o" "/Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/libconcord_ohos.so" "-Wl,--gc-sections" "-shared" "-Wl,-z,relro,-z,now" "-Wl,--strip-all" "-nodefaultlibs" "-Wl,-soname,libconcord.so" "-Wl,-z,defs"
-  = note: some arguments are omitted. use `--verbose` to show all linker arguments
-  = note: ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_new
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::create_EVP_PKEY_CTX)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::kem::DecapsulationKey>::decapsulate)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::kem::EncapsulationKey>::encapsulate)
-          >>> referenced 3 more times
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha1
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha512
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha256
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha384
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha3_384
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha224
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha512_256
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha3_256
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_sha3_512
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::digest::match_digest_type)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_set_rsa_padding
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::rsa::signature::configure_rsa_pkcs1_pss_padding)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_set_rsa_pss_saltlen
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(aws_lc_rs::rsa::signature::configure_rsa_pkcs1_pss_padding)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_bits
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ConstPointer<aws_lc_sys::universal_crypto::evp_pkey_st>>::key_size_bits)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ConstPointer<aws_lc_sys::universal_crypto::evp_pkey_st>>::marshal_rfc5208_private_key)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_MD_CTX_init
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::verify::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::digest::Context>::new)
-          >>> referenced 6 more times
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_DigestSignInit
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::rsa::key::KeyPair>::sign)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_DigestSign
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::rsa::key::KeyPair>::sign)
-          >>> referenced 3 more times
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_MD_CTX_cleanup
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::sign::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::verify::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::digest::Context>::new)
-          >>> referenced 21 more times
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_DigestVerifyInit
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::verify::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::rsa::signature::RsaParameters as aws_lc_rs::signature::VerificationAlgorithm>::verify_sig)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_DigestVerify
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::verify::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::rsa::signature::RsaParameters as aws_lc_rs::signature::VerificationAlgorithm>::verify_sig)
-          
-          ld.lld: error: undefined symbol: aws_lc_0_47_0_EVP_PKEY_CTX_new_id
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::generate::<fn(*mut aws_lc_sys::universal_crypto::evp_pkey_ctx_st) -> core::result::Result<(), ()>>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<aws_lc_rs::ptr::ManagedPointer<*mut aws_lc_sys::universal_crypto::evp_pkey_st>>::generate::<aws_lc_rs::ec::evp_key_generate::{closure#0}>)
-          >>> referenced by concord_ohos.f3e5453ab240b6b8-cgu.0
-          >>>               /Users/siiloo/Documents/flclash_hos-charlie/core/concord/target/aarch64-unknown-linux-ohos/release/build/concord-ohos/35e0432eda34aff2/out/concord_ohos.concord_ohos.f3e5453ab240b6b8-cgu.0.rcgu.o:(<concord_proxy::vless::Vless>::stream::{closure#0})
-          >>> referenced 5 more times
-          
-          ld.lld: error: too many errors emitted, stopping now (use --error-limit=0 to see all errors)
-          clang-15: error: linker command failed with exit code 1 (use -v to see invocation)
-          
-
-error: could not compile `concord-ohos` (lib) due to 1 previous error
+    Finished `release` profile [optimized] target(s) in 3m 08s

@@ -196,6 +196,7 @@ export class ConcordCore {
   private token: string = '';
   private usingNative: boolean = false;
   private connectedOnce: boolean = false;
+  private helloInfo: Object | null = null;
 
   getState(): CoreState {
     return this.state;
@@ -353,6 +354,15 @@ export class ConcordCore {
   }
 
   private async afterHandshake(filesDir: string): Promise<boolean> {
+    // Session flow (concord .agents/embedding.md): core.hello first, then core.init.
+    try {
+      const range: RpcParams = new Params().set('min', 1).set('max', 1).build();
+      const client: RpcParams = new Params().set('name', 'FlClash-HarmonyOS').set('version', '0.9.7').build();
+      this.helloInfo = await this.rpc.call('core.hello',
+        new Params().set('protocol', range).set('client', client).build());
+    } catch (err) {
+      // A core that rejects hello cannot serve this client; core.init below gates usability.
+    }
     try {
       await this.rpc.call('core.init', new Params().set('home', filesDir).set('sdkInt', 26).build());
     } catch (err) {
