@@ -54,6 +54,7 @@ import {
 } from './dashboard/DashboardEditPage';
 import { IpQualityPage } from './dashboard/IpQualityPage';
 import { registerWs6Pages } from './dashboard/register';
+import { dashPage } from './dashboard/DashboardStyle';
 import { BottomSheet } from './common/Sheet';
 
 /**
@@ -221,49 +222,59 @@ export struct DashboardView {
   build() {
     Stack() {
       Scroll() {
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
-            Text(Strings.t(K.dashboard))
-              .fontSize(this.theme.scaled(24))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.theme.colors.onBackground)
-              .fontFamily(this.theme.fontFamily)
-              .layoutWeight(1)
-            Text(Strings.t(K.edit))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.primary)
-              .fontFamily(this.theme.fontFamily)
-              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-              .borderRadius(14)
-              .backgroundColor(this.theme.colors.surface)
+        Row() {
+          Column({ space: 8 }) {
+            Row({ space: 4 }) {
+              Text(Strings.t(K.dashboard))
+                .fontSize(this.theme.scaled(26))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.theme.colors.onBackground)
+                .fontFamily(this.theme.fontFamily)
+                .layoutWeight(1)
+              Row() {
+                Image($r('app.media.ic_edit'))
+                  .width(22)
+                  .height(22)
+                  .fillColor(this.theme.colors.onSurfaceVariant)
+                  .objectFit(ImageFit.Contain)
+              }
+              .width(40)
+              .height(40)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(20)
+              .accessibilityText(Strings.t(K.edit))
               .onClick(() => {
                 this.editVisible = true;
               })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .padding({ top: 4, bottom: 2 })
-
-          ForEach(this.slots, (id: string) => {
-            Column() {
-              this.widgetCard(id)
             }
             .width('100%')
-          }, (id: string) => id)
+            .alignItems(VerticalAlign.Center)
+            .padding({ top: 4, bottom: 4, right: 4 })
 
-          if (this.footerVisible()) {
-            Text(this.footerText())
-              .fontSize(this.theme.scaled(11))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
+            ForEach(this.slots, (id: string) => {
+              Column() {
+                this.widgetCard(id)
+              }
               .width('100%')
-              .textAlign(TextAlign.Center)
-              .padding({ top: 4, bottom: 8 })
+            }, (id: string) => id)
+
+            if (this.footerVisible()) {
+              Text(this.footerText())
+                .fontSize(this.theme.scaled(11))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ top: 4, bottom: 8 })
+            }
           }
+          .width('100%')
+          .constraintSize({ maxWidth: 560 })
+          .padding({ left: 16, right: 16, top: 6, bottom: 28 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 10, bottom: 28 })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Top)
       }
       .width('100%')
       .height('100%')
@@ -305,6 +316,6 @@ export struct DashboardView {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.theme.colors.background)
+    .backgroundColor(dashPage(this.theme))
   }
 }

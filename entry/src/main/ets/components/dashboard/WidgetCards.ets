@@ -8,6 +8,10 @@
  *
  * Cards are pure projections: the parent passes `rev` (bumped on every
  * AppStore / feature notification) so a rebuild reads the latest state.
+ *
+ * Visual tokens follow views/dashboard/style.dart via ./DashboardStyle:
+ * card radius 34, padding 20/18, glyph + title header, tone blocks radius 22,
+ * e1 card shadow, onSurface / onSurfaceVariant text roles.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -19,6 +23,19 @@ import { ProfileItem, ProxyGroup, ProxyNode } from '../../services/Models';
 import { isEngineRunning } from '../../services/models/CoreModels';
 import { VpnManager } from '../../services/VpnManager';
 import { GroupIcon } from '../proxies/GroupIcon';
+import {
+  DASH_BLOCK_RADIUS,
+  DASH_CARD_RADIUS,
+  DASH_TAB_RADIUS,
+  dashAlpha,
+  dashBlend,
+  dashCard,
+  dashCardShadow,
+  dashOnColor,
+  dashSeries2,
+  dashTone,
+  dashTone2
+} from './DashboardStyle';
 
 @Component
 export struct StatusCard {
@@ -144,153 +161,243 @@ export struct StatusCard {
   }
 
   private chipBg(): string {
-    return this.running() ? '#19107647' : this.theme.colors.surfaceContainerHigh;
+    return this.running() ? this.theme.colors.success : this.theme.colors.surfaceContainerHigh;
   }
 
   build() {
-    Column({ space: 0 }) {
-      // header: title + status chip + settings badge
-      Row({ space: 8 }) {
-        Text(Strings.t(K.status))
-          .fontSize(this.theme.scaled(13))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.cardStyle === 'bloom' ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .layoutWeight(1)
-        Row({ space: 5 }) {
-          Circle()
-            .width(7)
-            .height(7)
-            .fill(this.chipColor())
-          Text(this.statusLabel())
-            .fontSize(this.theme.scaled(12))
+    Stack({ alignContent: Alignment.TopEnd }) {
+      // style backdrop: classic = cookie tile behind the button, bloom = soft primary halo
+      if (this.cardStyle === 'classic') {
+        Row()
+          .width(96)
+          .height(96)
+          .borderRadius(30)
+          .backgroundColor(this.running()
+            ? dashBlend(this.theme.colors.primary, dashCard(this.theme), 0.18)
+            : dashTone(this.theme))
+          .rotate({ angle: 18 })
+          .offset({ x: 34, y: -40 })
+      } else {
+        Circle()
+          .width(104)
+          .height(104)
+          .fill(this.theme.colors.primary)
+          .opacity(0.12)
+          .offset({ x: 24, y: -24 })
+      }
+
+      Column({ space: 0 }) {
+        // header: glyph + title + status chip + settings
+        Row({ space: 8 }) {
+          Image($r('app.media.ic_tab_dashboard'))
+            .width(18)
+            .height(18)
+            .fillColor(this.theme.colors.onSurfaceVariant)
+            .objectFit(ImageFit.Contain)
+          Text(Strings.t(K.status))
+            .fontSize(this.theme.scaled(15))
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.chipColor())
+            .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
-        }
-        .padding({ left: 8, right: 9, top: 4, bottom: 4 })
-        .borderRadius(12)
-        .backgroundColor(this.cardStyle === 'bloom' ? '#33FFFFFF' : this.chipBg())
-        if (!this.preview) {
-          Text('⚙')
-            .fontSize(15)
-            .fontColor(this.cardStyle === 'bloom' ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
-            .padding({ left: 8, right: 4, top: 4, bottom: 4 })
+            .maxLines(1)
+          Row({ space: 6 }) {
+            if (this.running() || this.canStop()) {
+              Circle()
+                .width(6)
+                .height(6)
+                .fill(this.chipFg())
+            }
+            Text(this.statusLabel())
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.chipFg())
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+          }
+          .height(24)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(12)
+          .backgroundColor(this.chipBg())
+          .alignItems(VerticalAlign.Center)
+          Blank()
+          if (!this.preview) {
+            Row() {
+              Image($r('app.media.ic_settings'))
+                .width(18)
+                .height(18)
+                .fillColor(this.theme.colors.onSurfaceVariant)
+                .objectFit(ImageFit.Contain)
+            }
+            .width(32)
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .accessibilityText(Strings.t(K.statusCardSettings))
             .onClick(() => {
               this.onOpenStatusSettings();
             })
+          }
         }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
 
-      // body: exit address / runtime info + start button
-      Row({ space: 12 }) {
-        Column({ space: 6 }) {
+        // body: exit address / runtime info + start button
+        Row({ space: 12 }) {
           if (this.hasExitAddress()) {
-            Row({ space: 8 }) {
-              if (this.flag() !== '') {
-                Text(this.flag()).fontSize(26)
+            Row({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                Circle()
+                  .width(48)
+                  .height(48)
+                  .fill(dashTone2(this.theme))
+                Text(this.flag() !== '' ? this.flag() : '🌐')
+                  .fontSize(this.flag() !== '' ? 28 : 22)
+                if (!this.preview && DashboardState.peek(this.rev)?.outboundLoading) {
+                  LoadingProgress()
+                    .width(28)
+                    .height(28)
+                    .color(this.theme.colors.primary)
+                }
               }
-              Text(this.ipText())
-                .fontSize(this.theme.scaled(19))
+              .width(48)
+              .height(48)
+              .borderRadius(24)
+              .shadow({ radius: 6, color: '#26000000', offsetY: 2 })
+              .accessibilityText(Strings.t(K.retry))
+              .onClick(() => {
+                if (!this.preview) {
+                  DashboardState.ensure().refreshOutbound(true);
+                }
+              })
+
+              Column({ space: 4 }) {
+                Text(this.ipText())
+                  .fontSize(this.theme.scaled(22))
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.outboundFailed() ? this.theme.colors.error
+                    : (this.running() ? this.theme.colors.onSurface : this.theme.colors.onSurfaceVariant))
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                  .onClick(() => {
+                    if (!this.preview && DashboardState.peek(this.rev)?.outboundInfo !== null) {
+                      this.onOpenIpQuality();
+                    }
+                  })
+                Text(this.exitDetail())
+                  .fontSize(this.theme.scaled(12))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Center)
+          } else {
+            Column({ space: 8 }) {
+              Text(this.profileName())
+                .fontSize(this.theme.scaled(22))
                 .fontWeight(FontWeight.Bold)
-                .fontColor(this.outboundFailed() ? this.theme.colors.error : this.theme.colors.onPrimaryContainer)
+                .fontColor(this.theme.colors.onSurface)
                 .fontFamily(this.theme.fontFamily)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-                .onClick(() => {
-                  if (!this.preview && DashboardState.ensure().outboundInfo !== null) {
-                    this.onOpenIpQuality();
-                  }
-                })
-              if (!this.preview) {
-                if (DashboardState.peek(this.rev)?.outboundLoading) {
-                  LoadingProgress().width(24).height(24).color(this.theme.colors.primary)
-                } else {
-                  Text('↻')
-                    .fontSize(22)
-                    .fontColor(this.theme.colors.primary)
-                    .textAlign(TextAlign.Center)
-                    .width(36)
-                    .height(36)
-                    .accessibilityText(Strings.t(K.retry))
-                    .onClick(() => {
-                      DashboardState.ensure().refreshOutbound(true);
-                    })
+                .width('100%')
+              Row({ space: 24 }) {
+                Column({ space: 2 }) {
+                  Text(Strings.t(K.profile))
+                    .fontSize(this.theme.scaled(12))
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                  Text(this.profileName())
+                    .fontSize(this.theme.scaled(14))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
+                .alignItems(HorizontalAlign.Start)
+                .constraintSize({ maxWidth: '55%' })
+                Column({ space: 2 }) {
+                  Text(Strings.t(K.outboundMode))
+                    .fontSize(this.theme.scaled(12))
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                  Text(this.modeLabel())
+                    .fontSize(this.theme.scaled(14))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                }
+                .alignItems(HorizontalAlign.Start)
               }
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
-            Text(this.exitDetail())
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onPrimaryContainer)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-              .opacity(0.8)
-          } else {
-            Text(Strings.t(K.status))
-              .fontSize(this.theme.scaled(20))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.theme.colors.onPrimaryContainer)
-              .fontFamily(this.theme.fontFamily)
-            Text(this.summaryLine())
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onPrimaryContainer)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .opacity(0.8)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
           }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
 
-        // start / stop button
-        Stack() {
-          if (this.busy) {
-            LoadingProgress()
-              .width(26)
-              .height(26)
-              .color(this.cardStyle === 'bloom' ? this.theme.colors.primary : this.theme.colors.onPrimary)
-          } else {
-            Text(this.canStop() ? '■' : '▶')
-              .fontSize(this.canStop() ? 24 : 26)
-              .fontColor(this.cardStyle === 'bloom' ? this.theme.colors.onPrimary : this.theme.colors.onPrimary)
+          // start / stop button
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.busy) {
+              LoadingProgress()
+                .width(28)
+                .height(28)
+                .color(this.theme.colors.onPrimary)
+            } else {
+              Text(this.canStop() ? '■' : '▶')
+                .fontSize(this.cardStyle === 'bloom' ? 28 : 26)
+                .fontColor(this.theme.colors.onPrimary)
+                .fontFamily(this.theme.fontFamily)
+            }
           }
+          .width(this.cardStyle === 'bloom' ? 100 : 88)
+          .height(this.cardStyle === 'bloom' ? 100 : 88)
+          .borderRadius(this.cardStyle === 'bloom' ? 34 : 44)
+          .backgroundColor(this.theme.colors.primary)
+          .shadow({ radius: 14, color: dashAlpha(this.theme.colors.primary, 0.3), offsetY: 6 })
+          .onClick(() => {
+            this.toggle();
+          })
         }
-        .width(this.cardStyle === 'bloom' ? 64 : 56)
-        .height(this.cardStyle === 'bloom' ? 64 : 56)
-        .borderRadius(this.cardStyle === 'bloom' ? 32 : 28)
-        .backgroundColor(this.canStop() ? this.theme.colors.error : this.theme.colors.primary)
-        .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
-        .onClick(() => {
-          this.toggle();
-        })
+        .width('100%')
+        .margin({ top: 12 })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.errorText !== '') {
+          Text(this.errorText)
+            .fontSize(this.theme.scaled(11))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .margin({ top: 8 })
+            .width('100%')
+        }
       }
       .width('100%')
-      .margin({ top: 14 })
-      .alignItems(VerticalAlign.Center)
-
-      if (this.errorText !== '') {
-        Text(this.errorText)
-          .fontSize(this.theme.scaled(11))
-          .fontColor(this.theme.colors.error)
-          .fontFamily(this.theme.fontFamily)
-          .margin({ top: 8 })
-          .width('100%')
-      }
     }
     .width('100%')
-    .padding({ left: 18, right: 16, top: 16, bottom: 18 })
-    .borderRadius(28)
-    .backgroundColor(this.cardStyle === 'bloom' ? this.theme.colors.primaryContainer : this.theme.colors.surface)
-    .border({ width: this.cardStyle === 'bloom' ? 0 : 1, color: this.theme.colors.outlineVariant })
+    .padding({ left: 20, right: 18, top: 18, bottom: 18 })
+    .borderRadius(DASH_CARD_RADIUS)
+    .backgroundColor(dashCard(this.theme))
+    .clip(true)
+    .shadow({
+      radius: this.theme.isDark ? 16 : 18,
+      color: dashCardShadow(this.theme),
+      offsetY: this.theme.isDark ? 4 : 6
+    })
+  }
+
+  private chipFg(): string {
+    return this.running() ? dashOnColor(this.chipColor()) : this.chipColor();
   }
 
   private outboundFailed(): boolean {
@@ -348,8 +455,20 @@ export struct TrafficCard {
   }
 
   private barHeight(v: number, max: number): number {
-    const h: number = v / max * 44;
+    const h: number = v / max * 40;
     return h < 1.5 ? 1.5 : h;
+  }
+
+  private speedValue(v: number): string {
+    const text: string = speedText(v);
+    const idx: number = text.indexOf(' ');
+    return idx > 0 ? text.substring(0, idx) : text;
+  }
+
+  private speedUnit(v: number): string {
+    const text: string = speedText(v);
+    const idx: number = text.indexOf(' ');
+    return idx > 0 ? text.substring(idx + 1) : '';
   }
 
   private reset(): void {
@@ -359,122 +478,137 @@ export struct TrafficCard {
     }
   }
 
-  build() {
-    Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        Text(Strings.t(K.networkSpeed))
-          .fontSize(this.theme.scaled(13))
+  @Builder
+  speedTile(up: boolean, speed: number, total: number, history: number[]) {
+    Column({ space: 0 }) {
+      Row({ space: 4 }) {
+        Text(up ? '↑' : '↓')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(up ? this.theme.colors.onSurfaceVariant : this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+        Text(Strings.t(up ? K.upload : K.download))
+          .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-          .layoutWeight(1)
-        Text(Strings.t(K.reset))
-          .fontSize(this.theme.scaled(12))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .borderRadius(10)
-          .backgroundColor(this.theme.colors.surfaceContainerHigh)
-          .onClick(() => {
-            this.reset();
-          })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Row() {
-        Column({ space: 2 }) {
-          Text(Strings.t(K.upload))
-            .fontSize(this.theme.scaled(11))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-          Text(speedText(cardStore(this.rev).traffic.up))
-            .fontSize(this.theme.scaled(18))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme.colors.primary)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .alignItems(HorizontalAlign.Start)
-
-        Blank()
-
-        Column({ space: 2 }) {
-          Text(Strings.t(K.download))
-            .fontSize(this.theme.scaled(11))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-          Text(speedText(cardStore(this.rev).traffic.down))
-            .fontSize(this.theme.scaled(18))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme.colors.success)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .alignItems(HorizontalAlign.End)
-      }
-      .width('100%')
-
-      // 60-sample history: download bars (row A) + upload bars (row B), aligned to the same max
-      Column({ space: 3 }) {
-        Row() {
-          ForEach(cardStore(this.rev).trafficHistoryDown, (v: number, i: number) => {
-            Column() {
-              Blank()
-              Rect()
-                .width('100%')
-                .height(this.barHeight(v, this.maxOf(cardStore(this.rev).trafficHistoryDown)))
-                .fill(this.theme.colors.success)
-                .radius(1)
-                .opacity(0.85)
-            }
-            .height(44)
-            .layoutWeight(1)
-            .margin({ left: 0.5, right: 0.5 })
-          }, (v: number, i: number) => 'd' + i.toString() + ':' + v.toString())
-        }
-        .width('100%')
-        .height(44)
-        .alignItems(VerticalAlign.Bottom)
-
-        Row() {
-          ForEach(cardStore(this.rev).trafficHistoryUp, (v: number, i: number) => {
-            Column() {
-              Blank()
-              Rect()
-                .width('100%')
-                .height(this.barHeight(v, this.maxOf(cardStore(this.rev).trafficHistoryUp)))
-                .fill(this.theme.colors.primary)
-                .radius(1)
-                .opacity(0.85)
-            }
-            .height(24)
-            .layoutWeight(1)
-            .margin({ left: 0.5, right: 0.5 })
-          }, (v: number, i: number) => 'u' + i.toString() + ':' + v.toString())
-        }
-        .width('100%')
-        .height(24)
-        .alignItems(VerticalAlign.Bottom)
-      }
-      .width('100%')
-
-      Row() {
-        Text(Strings.t(K.upload) + ' ' + trafficText(cardStore(this.rev).traffic.totalUp))
-          .fontSize(this.theme.scaled(12))
+      Row({ space: 4 }) {
+        Text(this.speedValue(speed))
+          .fontSize(this.theme.scaled(26))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+        Text(this.speedUnit(speed))
+          .fontSize(this.theme.scaled(11))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-        Blank()
-        Text(Strings.t(K.download) + ' ' + trafficText(cardStore(this.rev).traffic.totalDown))
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .margin({ bottom: 4 })
       }
       .width('100%')
+      .margin({ top: 2 })
+      .alignItems(VerticalAlign.Bottom)
+
+      Text(Strings.t(K.trafficTotal, [trafficText(total)]))
+        .fontSize(this.theme.scaled(11))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .margin({ top: 2 })
+
+      Row() {
+        ForEach(history, (v: number, i: number) => {
+          Column() {
+            Blank()
+            Rect()
+              .width('100%')
+              .height(this.barHeight(v, this.maxOf(history)))
+              .fill(up ? dashSeries2(this.theme) : this.theme.colors.primary)
+              .radius(1)
+              .opacity(0.9)
+          }
+          .height(40)
+          .layoutWeight(1)
+          .margin({ left: 0.5, right: 0.5 })
+        }, (v: number, i: number) => (up ? 'u' : 'd') + i.toString() + ':' + v.toString())
+      }
+      .width('100%')
+      .height(40)
+      .alignItems(VerticalAlign.Bottom)
+      .margin({ top: 8 })
     }
     .width('100%')
-    .padding(16)
-    .borderRadius(24)
-    .backgroundColor(this.theme.colors.surface)
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+    .borderRadius(DASH_BLOCK_RADIUS)
+    .backgroundColor(dashTone(this.theme))
+    .layoutWeight(1)
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        Image($r('app.media.ic_requests'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.onSurfaceVariant)
+          .objectFit(ImageFit.Contain)
+        Text(Strings.t(K.networkSpeed))
+          .fontSize(this.theme.scaled(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row() {
+          Image($r('app.media.ic_reset'))
+            .width(18)
+            .height(18)
+            .fillColor(this.theme.colors.primary)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(32)
+        .height(32)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(16)
+        .accessibilityText(Strings.t(K.reset))
+        .onClick(() => {
+          this.reset();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 10 }) {
+        this.speedTile(true, cardStore(this.rev).traffic.up, cardStore(this.rev).traffic.totalUp,
+          cardStore(this.rev).trafficHistoryUp)
+        this.speedTile(false, cardStore(this.rev).traffic.down, cardStore(this.rev).traffic.totalDown,
+          cardStore(this.rev).trafficHistoryDown)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+      .margin({ top: 12 })
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 18, bottom: 18 })
+    .borderRadius(DASH_CARD_RADIUS)
+    .backgroundColor(dashCard(this.theme))
+    .shadow({
+      radius: this.theme.isDark ? 16 : 18,
+      color: dashCardShadow(this.theme),
+      offsetY: this.theme.isDark ? 4 : 6
+    })
   }
 }
 
@@ -500,6 +634,16 @@ export struct OutboundModeCard {
     return this.pending !== '' ? this.pending : mode;
   }
 
+  private glyphOf(mode: string): Resource {
+    if (mode === 'global') {
+      return $r('app.media.ic_language');
+    }
+    if (mode === 'direct') {
+      return $r('app.media.ic_tab_proxies');
+    }
+    return $r('app.media.ic_logs');
+  }
+
   private pick(mode: string): void {
     if (this.pending !== '' || mode === this.current()) {
       return;
@@ -521,36 +665,56 @@ export struct OutboundModeCard {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Text(Strings.t(K.outboundMode))
-        .fontSize(this.theme.scaled(13))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .width('100%')
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        Image($r('app.media.ic_tab_proxies'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.onSurfaceVariant)
+          .objectFit(ImageFit.Contain)
+        Text(Strings.t(K.outbound))
+          .fontSize(this.theme.scaled(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
 
-      Row() {
+      Row({ space: 3 }) {
         ForEach(this.modes(), (mode: string, index: number) => {
-          Text(this.labels()[index])
-            .fontSize(this.theme.scaled(14))
-            .fontWeight(this.current() === mode ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .textAlign(TextAlign.Center)
-            .maxLines(1)
-            .layoutWeight(1)
-            .padding({ top: 10, bottom: 10 })
-            .borderRadius(16)
-            .backgroundColor(this.current() === mode ? this.theme.colors.primary : '#00000000')
-            .onClick(() => {
-              this.pick(mode);
-            })
+          Column({ space: 2 }) {
+            Image(this.glyphOf(mode))
+              .width(18)
+              .height(18)
+              .fillColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+              .objectFit(ImageFit.Contain)
+            Text(this.labels()[index])
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .textAlign(TextAlign.Center)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .height(48)
+          .justifyContent(FlexAlign.Center)
+          .layoutWeight(1)
+          .borderRadius(22)
+          .backgroundColor(this.current() === mode ? this.theme.colors.primary : '#00000000')
+          .onClick(() => {
+            this.pick(mode);
+          })
         }, (mode: string) => mode)
       }
       .width('100%')
-      .padding(4)
-      .borderRadius(20)
-      .backgroundColor(this.theme.colors.surfaceContainer)
+      .padding(3)
+      .margin({ top: 12 })
+      .borderRadius(26)
+      .backgroundColor(dashTone(this.theme))
+      .alignItems(VerticalAlign.Center)
 
       if (this.errorText !== '') {
         Text(this.errorText)
@@ -558,12 +722,18 @@ export struct OutboundModeCard {
           .fontColor(this.theme.colors.error)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
+          .margin({ top: 8 })
       }
     }
     .width('100%')
-    .padding(16)
-    .borderRadius(24)
-    .backgroundColor(this.theme.colors.surface)
+    .padding({ left: 20, right: 20, top: 18, bottom: 18 })
+    .borderRadius(DASH_CARD_RADIUS)
+    .backgroundColor(dashCard(this.theme))
+    .shadow({
+      radius: this.theme.isDark ? 16 : 18,
+      color: dashCardShadow(this.theme),
+      offsetY: this.theme.isDark ? 4 : 6
+    })
   }
 }
 
@@ -642,12 +812,17 @@ export struct ProfilesCard {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Row() {
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        Image($r('app.media.ic_tab_profiles'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.onSurfaceVariant)
+          .objectFit(ImageFit.Contain)
         Text(Strings.t(K.profile))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(15))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
         Text(cardStore(this.rev).profiles.length.toString())
@@ -656,63 +831,82 @@ export struct ProfilesCard {
           .fontFamily(this.theme.fontFamily)
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       if (cardStore(this.rev).profiles.length === 0) {
         Text(Strings.t(K.noProfileDirect))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
+          .margin({ top: 12 })
       } else {
         Text(this.selectedName() !== '' ? this.selectedName() : Strings.t(K.noProfileDirect))
-          .fontSize(this.theme.scaled(17))
-          .fontWeight(FontWeight.Medium)
+          .fontSize(this.theme.scaled(20))
+          .fontWeight(FontWeight.Bold)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+          .margin({ top: 10 })
 
-        ForEach(this.shownProfiles(), (item: ProfileItem) => {
-          Row({ space: 8 }) {
-            Circle()
-              .width(7)
-              .height(7)
-              .fill(item.id === cardStore(this.rev).selectedProfileId ? this.theme.colors.primary : this.theme.colors.outlineVariant)
-            Text(item.name)
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(item.id === cardStore(this.rev).selectedProfileId ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            if (item.id === cardStore(this.rev).selectedProfileId || item.id === this.applyingId) {
-              Text(this.selectionLabel(item.id))
-                .fontSize(this.theme.scaled(11))
-                .fontColor(this.theme.colors.primary)
+        Column({ space: 2 }) {
+          ForEach(this.shownProfiles(), (item: ProfileItem) => {
+            Row({ space: 10 }) {
+              Circle()
+                .width(7)
+                .height(7)
+                .fill(item.id === cardStore(this.rev).selectedProfileId
+                  ? this.theme.colors.primary
+                  : this.theme.colors.outlineVariant)
+              Text(item.name)
+                .fontSize(this.theme.scaled(14))
+                .fontWeight(item.id === cardStore(this.rev).selectedProfileId ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.theme.colors.onSurface)
                 .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              if (item.id === cardStore(this.rev).selectedProfileId || item.id === this.applyingId) {
+                Text(this.selectionLabel(item.id))
+                  .fontSize(this.theme.scaled(12))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.theme.colors.primary)
+                  .fontFamily(this.theme.fontFamily)
+              }
             }
-          }
-          .width('100%')
-          .padding({ top: 6, bottom: 6 })
-          .onClick(() => {
-            this.pick(item);
-          })
-        }, (item: ProfileItem) => JSON.stringify([item.id, item.name]))
+            .width('100%')
+            .padding({ left: 2, right: 2, top: 8, bottom: 8 })
+            .borderRadius(DASH_TAB_RADIUS)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.pick(item);
+            })
+          }, (item: ProfileItem) => JSON.stringify([item.id, item.name]))
+        }
+        .width('100%')
+        .margin({ top: 8 })
+
         if (this.failureText() !== '') {
           Text(this.failureText())
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.error)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
+            .margin({ top: 6 })
         }
       }
     }
     .width('100%')
-    .padding(16)
-    .borderRadius(24)
-    .backgroundColor(this.theme.colors.surface)
+    .padding({ left: 20, right: 20, top: 18, bottom: 18 })
+    .borderRadius(DASH_CARD_RADIUS)
+    .backgroundColor(dashCard(this.theme))
+    .shadow({
+      radius: this.theme.isDark ? 16 : 18,
+      color: dashCardShadow(this.theme),
+      offsetY: this.theme.isDark ? 4 : 6
+    })
   }
 }
 
@@ -768,77 +962,127 @@ export struct ProxyGroupsCard {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Row() {
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        Image($r('app.media.ic_resources'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.onSurfaceVariant)
+          .objectFit(ImageFit.Contain)
         Text(Strings.t(K.proxyGroup))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(15))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
-        Text(groupCount(cardStore(this.rev).groups.length))
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
+        if (cardStore(this.rev).groups.length > 0) {
+          Row() {
+            Text(groupCount(cardStore(this.rev).groups.length))
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+          }
+          .height(24)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(12)
+          .backgroundColor(dashTone(this.theme))
+          .alignItems(VerticalAlign.Center)
+        }
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       if (cardStore(this.rev).groups.length === 0) {
-        Text(Strings.t(K.proxyGroupEmpty))
-          .fontSize(this.theme.scaled(13))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .width('100%')
+        Column({ space: 8 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Image($r('app.media.ic_resources'))
+              .width(26)
+              .height(26)
+              .fillColor(this.theme.colors.onSurfaceVariant)
+              .objectFit(ImageFit.Contain)
+          }
+          .width(64)
+          .height(64)
+          .borderRadius(22)
+          .backgroundColor(dashTone(this.theme))
+
+          Text(Strings.t(K.proxyGroupEmpty))
+            .fontSize(this.theme.scaled(14))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .padding({ top: 16, bottom: 8 })
+        .alignItems(HorizontalAlign.Center)
       } else {
-        ForEach(this.shownGroups(), (group: ProxyGroup) => {
-          Row({ space: 8 }) {
-            GroupIcon({
-              src: group.icon !== undefined ? group.icon : '',
-              groupName: group.name,
-              iconStyle: 'filled',
-              boxSize: 28
-            })
-            Column({ space: 2 }) {
-              Text(group.name)
-                .fontSize(this.theme.scaled(12))
+        Column({ space: 2 }) {
+          ForEach(this.shownGroups(), (group: ProxyGroup) => {
+            Row({ space: 10 }) {
+              GroupIcon({
+                src: group.icon !== undefined ? group.icon : '',
+                groupName: group.name,
+                iconStyle: 'filled',
+                boxSize: 36
+              })
+              Column({ space: 2 }) {
+                Text(group.name)
+                  .fontSize(this.theme.scaled(12))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(group.now !== undefined && group.now !== '' ? group.now : Strings.t(K.direct))
+                  .fontSize(this.theme.scaled(14))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.theme.colors.onSurface)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text(group.type + ' · ' + this.nodeCount(group).toString())
+                .fontSize(this.theme.scaled(11))
                 .fontColor(this.theme.colors.onSurfaceVariant)
                 .fontFamily(this.theme.fontFamily)
                 .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(group.now !== undefined && group.now !== '' ? group.now : Strings.t(K.direct))
-                .fontSize(this.theme.scaled(14))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Row() {
+                Image($r('app.media.ic_reset'))
+                  .width(15)
+                  .height(15)
+                  .fillColor(this.theme.colors.primary)
+                  .objectFit(ImageFit.Contain)
+              }
+              .width(28)
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor(dashTone(this.theme))
             }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-
-            Text(group.type + ' · ' + this.nodeCount(group).toString())
-              .fontSize(this.theme.scaled(11))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-            Text('⇄')
-              .fontSize(16)
-              .fontColor(this.theme.colors.primary)
-              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-              .borderRadius(8)
-              .backgroundColor(this.theme.colors.surfaceContainerHigh)
-          }
-          .width('100%')
-          .padding({ top: 6, bottom: 6 })
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.cycle(group);
-          })
-        }, (group: ProxyGroup) => this.groupKey(group))
+            .width('100%')
+            .padding({ left: 2, right: 2, top: 8, bottom: 8 })
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.cycle(group);
+            })
+          }, (group: ProxyGroup) => this.groupKey(group))
+        }
+        .width('100%')
+        .margin({ top: 8 })
       }
     }
     .width('100%')
-    .padding(16)
-    .borderRadius(24)
-    .backgroundColor(this.theme.colors.surface)
+    .padding({ left: 20, right: 20, top: 18, bottom: 18 })
+    .borderRadius(DASH_CARD_RADIUS)
+    .backgroundColor(dashCard(this.theme))
+    .shadow({
+      radius: this.theme.isDark ? 16 : 18,
+      color: dashCardShadow(this.theme),
+      offsetY: this.theme.isDark ? 4 : 6
+    })
   }
 }
