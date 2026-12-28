@@ -1,0 +1,698 @@
+/**
+ * WS5 Requests state — connections run log, DNS entries, MITM exchanges,
+ * selections and filters. Attaches through AppStore.registerFeature (§6.2)
+ * and re-renders the views through FeatureHost.requestRender().
+ *
+ * Streams:
+ *  - connection.watch: consumed via ConcordCore.onConnections (snapshot + deltas)
+ *    and folded into a run log of ConnRecord (open + closed, newest first).
+ *  - dns.watch: consumed via ConcordCore.onDns; the watch itself is opened
+ *    on demand by the DNS segment (ensureDnsWatch) and kept while viewing.
+ *  - log.watch: LogsView owns the level chip (RequestsApi.watchLogs).
+ *
+ * RPCs go through services/RequestsApi.ets.
+ */
+import { AppStore } from '../AppStore';
+import { ConnectionDelta, ConnectionInfo, ConnectionSnapshot, DnsEntry, RuleEntry } from '../models/CoreModels';
+import {
+  ConnFacets,
+  ConnFilter,
+  ConnRecord,
+  ConnTotals,
+  DnsQueryResult,
+  MitmExchangeDetail,
+  MitmExchangeSummary,
+  MitmQueryAnswer,
+  MitmQueryFilter,
+  applyConnDelta,
+  applyConnSnapshot,
+  buildConnFacets,
+  connTotals,
+  emptyConnFilter,
+  emptyMitmFilter,
+  filterConnRecords
+} from '../models/RequestsModels';
+import { RequestsApi, requestsErrorText } from '../RequestsApi';
+import { FeatureHost, FeatureState } from './FeatureState';
+
+export const MAX_DNS_ENTRIES: number = 500;
+
+export class RequestsState extends FeatureState {
+  readonly key: string = 'requests';
+
+  private static instance: RequestsState | null = null;
+
+  /** Registers this feature with AppStore once and returns the singleton. */
+  static get(): RequestsState {
+    if (RequestsState.instance === null) {
+      RequestsState.instance = new RequestsState();
+      AppStore.get().registerFeature(RequestsState.instance);
+    }
+    return RequestsState.instance;
+  }
+
+  private host: FeatureHost | null = null;
+  private renderScheduled: boolean = false;
+
+  // ---- connections --------------------------------------------------------
+  records: ConnRecord[] = [];
+  connFilter: ConnFilter = emptyConnFilter();
+  selectedConnId: string = '';
+
+  // ---- rule lookup (connection detail) -----------------------------------
+  rules: RuleEntry[] = [];
+  rulesLoaded: boolean = false;
+
+  // ---- DNS ----------------------------------------------------------------
+  dns: DnsEntry[] = [];
+  dnsQuery: string = '';
+  dnsStatus: string = 'all';
+  dnsWatchRequested: boolean = false;
+  selectedDnsId: number = -1;
+  /** dns.query {name, qtype?} result shown by DnsDetail. */
+  dnsQueryLoading: boolean = false;
+  dnsQueryError: string = '';
+  dnsQueryResult: DnsQueryResult | null = null;
+
+  // ---- MITM exchanges -----------------------------------------------------
+  mitmExchanges: MitmExchangeSummary[] = [];
+  mitmCapturing: boolean = false;
+  mitmLoaded: boolean = false;
+  mitmLoading: boolean = false;
+  mitmNext: number = 0;
+  mitmHeld: number = 0;
+  mitmMatched: number = 0;
+  mitmMedianDuration: number = -1;
+  mitmText: string = '';
+  /** Picked status-class facet ('1xx'..'5xx', '' = any) + counts from mitm.query facets. */
+  mitmStatus: string = '';
+  mitmStatusFacets: Record<string, number> = {};
+  /** True once load-more appended a page: polls then merge instead of replacing. */
+  mitmPaged: boolean = false;
+
+  // ---- exchange detail ----------------------------------------------------
+  exchangeId: number = 0;
+  exchangeDetail: MitmExchangeDetail | null = null;
+  exchangeLoading: boolean = false;
+  exchangeError: string = '';
+  bodyResponse: boolean = false;
+  bodyText: string = '';
+  bodyLoaded: boolean = false;
+  bodyLoading: boolean = false;
+  bodyTruncated: boolean = false;
+  bodyError: string = '';
+
+  // ---- connection detail HTTP tab -----------------------------------------
+  connExchanges: MitmExchangeSummary[] = [];
+  connExchangesFor: string = '';
+  connExchangesLoading: boolean = false;
+  connExchangesCapturing: boolean = false;
+  connExchangesLoaded: boolean = false;
+
+  /** Last error shown by the Requests screens ('' = none). */
+  lastError: string = '';
+  /** Transient confirmation text (e.g. "DNS cache cleared"); '' = none. */
+  notice: string = '';
+
+  // ---- FeatureState -------------------------------------------------------
+
+  attach(host: FeatureHost): void {
+    this.host = host;
+    host.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
+      this.onConnections(snapshot, delta);
+    });
+    host.core.onDns((entry: DnsEntry) => {
+      this.onDnsEntry(entry);
+    });
+  }
+
+  onCoreConnected(): void {
+    this.lastError = '';
+    this.rulesLoaded = false;
+    if (this.dnsWatchRequested) {
+      RequestsApi.watchDns().catch(() => {
+        // the stream layer retries on the next connection
+      });
+    }
+  }
+
+  onCoreDisconnected(): void {
+    this.mitmLoading = false;
+    this.exchangeLoading = false;
+    this.bodyLoading = false;
+    this.connExchangesLoading = false;
+  }
+
+  dispose(): void {
+    this.host = null;
+  }
+
+  private render(): void {
+    if (this.renderScheduled) {
+      return;
+    }
+    this.renderScheduled = true;
+    setTimeout(() => {
+      this.renderScheduled = false;
+      if (this.host !== null) {
+        this.host.requestRender();
+      }
+    }, 60);
+  }
+
+  private renderNow(): void {
+    if (this.host !== null) {
+      this.host.requestRender();
+    }
+  }
+
+  // ---- stream handlers ----------------------------------------------------
+
+  private onConnections(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
+    if (snapshot !== null) {
+      const snap: ConnectionSnapshot = { connections: snapshot };
+      this.records = applyConnSnapshot(this.records, snap);
+    }
+    if (delta !== null) {
+      this.records = applyConnDelta(this.records, delta);
+    }
+    this.render();
+  }
+
+  private onDnsEntry(entry: DnsEntry): void {
+    this.dns.unshift(entry);
+    if (this.dns.length > MAX_DNS_ENTRIES) {
+      this.dns.splice(MAX_DNS_ENTRIES);
+    }
+    this.render();
+  }
+
+  // ---- connection selectors ------------------------------------------------
+
+  connRows(): ConnRecord[] {
+    return filterConnRecords(this.records, this.connFilter);
+  }
+
+  connFacetsAll(): ConnFacets {
+    return buildConnFacets(this.records);
+  }
+
+  connTotalsAll(): ConnTotals {
+    return connTotals(this.records);
+  }
+
+  recordById(id: string): ConnRecord | null {
+    for (const rec of this.records) {
+      if (rec.info.id === id) {
+        return rec;
+      }
+    }
+    return null;
+  }
+
+  ruleEntryAt(index: number | undefined): RuleEntry | null {
+    if (index === undefined || index < 0 || index >= this.rules.length) {
+      return null;
+    }
+    return this.rules[index];
+  }
+
+  // ---- connection filter setters ------------------------------------------
+
+  setConnStatus(status: string): void {
+    this.connFilter.status = status;
+    this.renderNow();
+  }
+
+  setConnQuery(query: string): void {
+    this.connFilter.query = query;
+    this.renderNow();
+  }
+
+  setConnSort(sort: string): void {
+    this.connFilter.sort = sort;
+    this.renderNow();
+  }
+
+  setConnFacet(kind: string, value: string): void {
+    if (kind === 'host') {
+      this.connFilter.host = this.connFilter.host === value ? '' : value;
+    } else if (kind === 'process') {
+      this.connFilter.process = this.connFilter.process === value ? '' : value;
+    } else if (kind === 'rule') {
+      this.connFilter.rule = this.connFilter.rule === value ? '' : value;
+    } else if (kind === 'chain') {
+      this.connFilter.chain = this.connFilter.chain === value ? '' : value;
+    }
+    this.renderNow();
+  }
+
+  clearConnFilter(): void {
+    this.connFilter = emptyConnFilter();
+    this.renderNow();
+  }
+
+  /** Resets everything but sort (sort is a view preference). */
+  clearConnConditions(): void {
+    const sort = this.connFilter.sort;
+    this.connFilter = emptyConnFilter();
+    this.connFilter.sort = sort;
+    this.renderNow();
+  }
+
+  // ---- connection actions -------------------------------------------------
+
+  selectConnection(id: string): void {
+    this.selectedConnId = id;
+    this.connExchanges = [];
+    this.connExchangesFor = '';
+    this.connExchangesLoaded = false;
+    this.renderNow();
+  }
+
+  clearConnectionSelection(): void {
+    this.selectedConnId = '';
+    this.renderNow();
+  }
+
+  async closeConnection(id: string): Promise<void> {
+    const n = Number(id);
+    if (!isFinite(n)) {
+      this.lastError = 'invalid connection id';
+      this.renderNow();
+      return;
+    }
+    try {
+      await RequestsApi.closeConnections([n]);
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  async closeActiveConnections(): Promise<void> {
+    const ids: number[] = [];
+    for (const rec of this.records) {
+      if (rec.status === 'active' && isFinite(rec.info.idNum)) {
+        ids.push(rec.info.idNum);
+      }
+    }
+    if (ids.length === 0) {
+      return;
+    }
+    try {
+      await RequestsApi.closeConnections(ids);
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  /**
+   * Closes the active connections the list currently shows. With no filter
+   * and no search this is connection.close {all:true}; otherwise the active
+   * ids of the filtered rows ({ids:[u64]}).
+   */
+  async closeVisibleActive(): Promise<void> {
+    const f = this.connFilter;
+    const unfiltered = f.status === 'all' && f.query.trim() === '' && f.host === '' &&
+      f.process === '' && f.rule === '' && f.chain === '';
+    if (unfiltered) {
+      await this.closeAllConnections();
+      return;
+    }
+    const ids: number[] = [];
+    for (const rec of this.connRows()) {
+      if (rec.status === 'active' && isFinite(rec.info.idNum)) {
+        ids.push(rec.info.idNum);
+      }
+    }
+    if (ids.length === 0) {
+      return;
+    }
+    try {
+      await RequestsApi.closeConnections(ids);
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  async closeAllConnections(): Promise<void> {
+    try {
+      await RequestsApi.closeAll();
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  /** rule.list lookup for the connection detail (cached after first success). */
+  async ensureRules(force: boolean = false): Promise<void> {
+    if (this.rulesLoaded && !force) {
+      return;
+    }
+    const list = await RequestsApi.ruleList();
+    this.rules = list;
+    if (list.length > 0) {
+      this.rulesLoaded = true;
+    }
+    this.renderNow();
+  }
+
+  /** mitm.exchanges {connection} for the connection detail HTTP tab. */
+  async loadConnExchanges(connId: string): Promise<void> {
+    const n = Number(connId);
+    if (!isFinite(n)) {
+      return;
+    }
+    if (this.connExchangesLoaded && this.connExchangesFor === connId) {
+      return;
+    }
+    this.connExchangesLoading = true;
+    this.connExchangesFor = connId;
+    this.renderNow();
+    const list = await RequestsApi.mitmExchanges(n);
+    if (this.connExchangesFor === connId) {
+      this.connExchanges = list.exchanges;
+      this.connExchangesCapturing = list.capturing;
+      this.connExchangesLoaded = true;
+      this.connExchangesLoading = false;
+      this.renderNow();
+    }
+  }
+
+  // ---- DNS ----------------------------------------------------------------
+
+  /** Opens dns.watch once (kept for the page's lifetime). */
+  ensureDnsWatch(): void {
+    if (this.dnsWatchRequested) {
+      return;
+    }
+    this.dnsWatchRequested = true;
+    RequestsApi.watchDns().catch(() => {
+      // stream layer retries after reconnect; keep the flag
+    });
+  }
+
+  stopDnsWatch(): void {
+    if (!this.dnsWatchRequested) {
+      return;
+    }
+    this.dnsWatchRequested = false;
+    RequestsApi.unwatchDns();
+  }
+
+  setDnsQuery(query: string): void {
+    this.dnsQuery = query;
+    this.renderNow();
+  }
+
+  setDnsStatus(status: string): void {
+    this.dnsStatus = status;
+    this.renderNow();
+  }
+
+  dnsRows(): DnsEntry[] {
+    return this.dns;
+  }
+
+  selectDns(id: number): void {
+    this.selectedDnsId = id;
+    this.dnsQueryResult = null;
+    this.dnsQueryError = '';
+    this.renderNow();
+  }
+
+  clearDnsSelection(): void {
+    this.selectedDnsId = -1;
+    this.dnsQueryResult = null;
+    this.dnsQueryError = '';
+    this.renderNow();
+  }
+
+  /** dns.query {name, qtype?} → DnsQueryResult (DnsDetail live lookup). */
+  async runDnsQuery(name: string, qtype: string): Promise<void> {
+    if (name === '') {
+      return;
+    }
+    this.dnsQueryLoading = true;
+    this.dnsQueryError = '';
+    this.dnsQueryResult = null;
+    this.renderNow();
+    try {
+      const res = await RequestsApi.dnsQuery(name, qtype);
+      if (res === null) {
+        this.dnsQueryError = 'not_found';
+      } else {
+        this.dnsQueryResult = res;
+      }
+    } catch (err) {
+      this.dnsQueryError = requestsErrorText(err as Object);
+    }
+    this.dnsQueryLoading = false;
+    this.renderNow();
+  }
+
+  dnsEntryById(id: number): DnsEntry | null {
+    for (const e of this.dns) {
+      if (e.id === id) {
+        return e;
+      }
+    }
+    return null;
+  }
+
+  async flushFakeIp(): Promise<void> {
+    try {
+      await RequestsApi.flushFakeIp();
+      this.notice = 'dnsFakeIpFlushed';
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  async clearDnsCache(): Promise<void> {
+    try {
+      await RequestsApi.clearDnsCache();
+      this.notice = 'dnsCacheCleared';
+      this.lastError = '';
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.renderNow();
+  }
+
+  clearNotice(): void {
+    this.notice = '';
+  }
+
+  // ---- MITM aggregate (HTTP segment) -------------------------------------
+
+  private applyMitmPage(page: MitmQueryAnswer, replace: boolean): void {
+    this.mitmCapturing = page.capturing;
+    this.mitmHeld = page.held;
+    this.mitmMatched = page.matched;
+    if (page.facets !== null) {
+      this.mitmStatusFacets = page.facets.status;
+    }
+    this.mitmNext = page.next !== undefined ? page.next : 0;
+    this.mitmMedianDuration = page.medianDuration !== undefined ? page.medianDuration : -1;
+    if (replace) {
+      this.mitmExchanges = page.exchanges.slice();
+      return;
+    }
+    // Merge: new page first, then the held rows not in it (keeps paged rows).
+    const seen: Set<number> = new Set<number>();
+    const out: MitmExchangeSummary[] = [];
+    for (const ex of page.exchanges) {
+      if (!seen.has(ex.id)) {
+        seen.add(ex.id);
+        out.push(ex);
+      }
+    }
+    for (const old of this.mitmExchanges) {
+      if (!seen.has(old.id)) {
+        seen.add(old.id);
+        out.push(old);
+      }
+    }
+    this.mitmExchanges = out;
+  }
+
+  private currentMitmFilter(): MitmQueryFilter {
+    const f = emptyMitmFilter();
+    f.text = this.mitmText.trim();
+    if (this.mitmStatus !== '') {
+      f.statuses = [this.mitmStatus];
+    }
+    return f;
+  }
+
+  /** First page of mitm.query (HTTP segment refresh/poll). */
+  async refreshMitm(): Promise<void> {
+    if (this.mitmLoading) {
+      return;
+    }
+    this.mitmLoading = true;
+    this.render();
+    try {
+      const page = await RequestsApi.mitmQuery(this.currentMitmFilter(), 0, 64, true);
+      if (page !== null) {
+        this.applyMitmPage(page, !this.mitmPaged);
+        this.mitmLoaded = true;
+        this.lastError = '';
+      }
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.mitmLoading = false;
+    this.render();
+  }
+
+  /** Load-more: the `next` cursor of the last page as `before`. */
+  async loadMoreMitm(): Promise<void> {
+    if (this.mitmLoading || this.mitmNext === 0) {
+      return;
+    }
+    this.mitmLoading = true;
+    this.render();
+    try {
+      const page = await RequestsApi.mitmQuery(this.currentMitmFilter(), this.mitmNext, 64, false);
+      if (page !== null) {
+        this.applyMitmPage(page, false);
+        this.mitmPaged = true;
+        this.lastError = '';
+      }
+    } catch (err) {
+      this.lastError = requestsErrorText(err as Object);
+    }
+    this.mitmLoading = false;
+    this.render();
+  }
+
+  setMitmText(text: string): void {
+    this.mitmText = text;
+    this.renderNow();
+  }
+
+  /** Status-class facet chip: toggles the pick and re-queries the first page. */
+  setMitmStatus(statusClass: string): void {
+    this.mitmStatus = this.mitmStatus === statusClass ? '' : statusClass;
+    this.mitmPaged = false;
+    this.renderNow();
+    this.refreshMitm().catch(() => {
+      // lastError is set by the state
+    });
+  }
+
+  /** Sorted status-class facet keys (1xx..5xx) with a non-zero count. */
+  mitmStatusFacetKeys(): string[] {
+    const out: string[] = [];
+    const keys = Object.keys(this.mitmStatusFacets);
+    for (const k of keys) {
+      if (this.mitmStatusFacets[k] > 0) {
+        out.push(k);
+      }
+    }
+    out.sort();
+    return out;
+  }
+
+  resetMitmList(): void {
+    this.mitmExchanges = [];
+    this.mitmLoaded = false;
+    this.mitmPaged = false;
+    this.mitmNext = 0;
+    this.mitmMatched = 0;
+    this.mitmHeld = 0;
+    this.mitmCapturing = false;
+    this.renderNow();
+  }
+
+  // ---- exchange detail ----------------------------------------------------
+
+  async openExchange(id: number): Promise<void> {
+    this.exchangeId = id;
+    this.exchangeDetail = null;
+    this.exchangeError = '';
+    this.exchangeLoading = true;
+    this.bodyResponse = false;
+    this.bodyText = '';
+    this.bodyLoaded = false;
+    this.bodyLoading = false;
+    this.bodyTruncated = false;
+    this.bodyError = '';
+    this.renderNow();
+    try {
+      const detail = await RequestsApi.mitmExchange(id);
+      if (this.exchangeId !== id) {
+        return;
+      }
+      if (detail === null) {
+        this.exchangeError = 'not_found';
+      } else {
+        this.exchangeDetail = detail;
+      }
+    } catch (err) {
+      if (this.exchangeId === id) {
+        this.exchangeError = requestsErrorText(err as Object);
+      }
+    }
+    if (this.exchangeId === id) {
+      this.exchangeLoading = false;
+      this.renderNow();
+    }
+  }
+
+  closeExchange(): void {
+    this.exchangeId = 0;
+    this.exchangeDetail = null;
+    this.exchangeError = '';
+    this.exchangeLoading = false;
+    this.bodyText = '';
+    this.bodyLoaded = false;
+    this.bodyError = '';
+    this.renderNow();
+  }
+
+  /** mitm.body {id, response} — decoded text (base64 → UTF-8). */
+  async loadExchangeBody(response: boolean): Promise<void> {
+    const id = this.exchangeId;
+    if (id === 0 || this.bodyLoading) {
+      return;
+    }
+    this.bodyResponse = response;
+    this.bodyLoading = true;
+    this.bodyLoaded = false;
+    this.bodyError = '';
+    this.bodyText = '';
+    this.bodyTruncated = false;
+    this.renderNow();
+    try {
+      const body = await RequestsApi.mitmBody(id, response);
+      if (this.exchangeId !== id || this.bodyResponse !== response) {
+        return;
+      }
+      if (body === null) {
+        this.bodyError = 'not_found';
+      } else {
+        this.bodyText = RequestsApi.decodeBodyText(body.data);
+        this.bodyTruncated = body.truncated;
+        this.bodyLoaded = true;
+      }
+    } catch (err) {
+      if (this.exchangeId === id) {
+        this.bodyError = requestsErrorText(err as Object);
+      }
+    }
+    this.bodyLoading = false;
+    this.renderNow();
+  }
+}
