@@ -31,6 +31,10 @@ export type UsageDimension = 'app' | 'domain' | 'host' | 'node';
 export class UsageSum {
   up: number = 0;
   down: number = 0;
+  /** Bytes carried through a proxy node (FlClash UsageSum.proxy). */
+  proxy: number = 0;
+  /** Bytes carried directly (FlClash UsageSum.direct). */
+  direct: number = 0;
 
   total(): number {
     return this.up + this.down;
@@ -39,7 +43,27 @@ export class UsageSum {
   add(other: UsageSum): void {
     this.up += other.up;
     this.down += other.down;
+    this.proxy += other.proxy;
+    this.direct += other.direct;
   }
+
+  /** Share of the total carried through a proxy, rounded 0..100. */
+  proxyPercent(): number {
+    const t: number = this.total();
+    if (t <= 0) {
+      return 0;
+    }
+    return Math.round(this.proxy / t * 100);
+  }
+}
+
+/** Sum of a list of per-bar sums (FlClash usageSumOf). */
+export function usageSumOf(list: UsageSum[]): UsageSum {
+  const sum = new UsageSum();
+  for (const item of list) {
+    sum.add(item);
+  }
+  return sum;
 }
 
 export class UsageRank {
@@ -416,12 +440,22 @@ export class UsageState extends FeatureState {
     return this.buckets.size > 0;
   }
 
+  private addBucket(s: UsageSum, b: UsageBucket): void {
+    s.up += b.up;
+    s.down += b.down;
+    const bytes: number = b.up + b.down;
+    if (b.direct) {
+      s.direct += bytes;
+    } else {
+      s.proxy += bytes;
+    }
+  }
+
   private sumWhere(pred: (b: UsageBucket) => boolean): UsageSum {
     const sum = new UsageSum();
     this.buckets.forEach((b: UsageBucket) => {
       if (pred(b)) {
-        sum.up += b.up;
-        sum.down += b.down;
+        this.addBucket(sum, b);
       }
     });
     return sum;
@@ -439,8 +473,7 @@ export class UsageState extends FeatureState {
         s = new UsageSum();
         out.set(b.hour, s);
       }
-      s.up += b.up;
-      s.down += b.down;
+      this.addBucket(s, b);
     });
     return out;
   }
@@ -457,8 +490,7 @@ export class UsageState extends FeatureState {
         s = new UsageSum();
         out.set(b.day, s);
       }
-      s.up += b.up;
-      s.down += b.down;
+      this.addBucket(s, b);
     });
     return out;
   }
@@ -476,8 +508,7 @@ export class UsageState extends FeatureState {
         const s: UsageSum | undefined = hours.get(hour);
         const item = new UsageSum();
         if (s !== undefined) {
-          item.up = s.up;
-          item.down = s.down;
+          item.add(s);
         }
         out.push(item);
       }
@@ -489,8 +520,7 @@ export class UsageState extends FeatureState {
       const s: UsageSum | undefined = days.get(key);
       const item = new UsageSum();
       if (s !== undefined) {
-        item.up = s.up;
-        item.down = s.down;
+        item.add(s);
       }
       out.push(item);
     }
@@ -604,8 +634,7 @@ export class UsageState extends FeatureState {
         s = new UsageSum();
         out.set(b.day, s);
       }
-      s.up += b.up;
-      s.down += b.down;
+      this.addBucket(s, b);
     });
     return out;
   }
@@ -621,8 +650,7 @@ export class UsageState extends FeatureState {
       const s: UsageSum | undefined = map.get(key);
       const item = new UsageSum();
       if (s !== undefined) {
-        item.up = s.up;
-        item.down = s.down;
+        item.add(s);
       }
       out.push(item);
     }
@@ -635,8 +663,7 @@ export class UsageState extends FeatureState {
     const s: UsageSum | undefined = this.days(key, key).get(key);
     const out = new UsageSum();
     if (s !== undefined) {
-      out.up = s.up;
-      out.down = s.down;
+      out.add(s);
     }
     return out;
   }
