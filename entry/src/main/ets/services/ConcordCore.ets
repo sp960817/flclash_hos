@@ -446,10 +446,11 @@ export class ConcordCore {
       if (rec === null) {
         return null;
       }
+      const tunObj = rec['tun'] !== undefined && rec['tun'] !== null ? asRecord(rec['tun'] as Object) : null;
       return {
-        tun: rec['tun'] === true,
-        dns: str(rec['dns'], ''),
-        port: num(rec['port'], num(rec['mixedPort'], 0)),
+        tun: tunObj !== null && tunObj['enable'] === true,
+        dns: '',
+        port: num(rec['mixedPort'], num(rec['port'], 0)),
         mode: str(rec['mode'], ''),
         raw: JSON.stringify(rec)
       };
@@ -458,17 +459,36 @@ export class ConcordCore {
     }
   }
 
-  /** Applies a profile file as the active config (`config.apply`). */
+  /**
+   * Applies a profile file as the active config (`config.apply`).
+   * Params: {source: {whole: {path, selection, options, host?, tailscaleInbound?}}}
+   * (concord schema/api.json ApplySource.whole; host absent keeps current host settings).
+   * Result: {warnings, compose?, digest}.
+   */
   async applyConfig(profilePath: string, selection: Record<string, Object>): Promise<Object | null> {
-    const kind: RpcParams = new Params().set('file', profilePath).build();
-    const source: RpcParams = new Params()
-      .set('kind', kind)
+    const whole: RpcParams = new Params()
+      .set('path', profilePath)
       .set('selection', selection)
       .set('options', new Params().build())
-      .set('host', new Params().build())
       .set('tailscaleInbound', new Params().build())
       .build();
+    const source: RpcParams = new Params().set('whole', whole).build();
     return await this.rpc.call('config.apply', new Params().set('source', source).build(), 30000);
+  }
+
+  /**
+   * Hand an inherited TUN descriptor to the core.
+   * Params: {source: {kind: 'inherited', handle: u64}, mtu?, address?: string[], dns?: string[]}.
+   * `handle` is the u64 returned by concord_adopt_fd (native.adoptFd).
+   */
+  async tunStart(handle: number, mtu: number, addresses: string[], dns: string[]): Promise<void> {
+    const source: RpcParams = new Params().set('kind', 'inherited').set('handle', handle).build();
+    await this.rpc.call('tun.start', new Params()
+      .set('source', source)
+      .set('mtu', mtu)
+      .set('address', addresses)
+      .set('dns', dns)
+      .build(), 30000);
   }
 
   async patchConfig(patch: RpcParams): Promise<Object | null> {
@@ -536,7 +556,8 @@ export class ConcordCore {
     if (rec === null) {
       return -1;
     }
-    const delay = num(rec['delay'], num(rec['ms'], -1));
+    // DelayResult: {name, url, value} — value is ms when positive, -1 timeout, -2 failure.
+    const delay = num(rec['value'], -2);
     if (delay > 0) {
       this.updateNodeDelay(proxy, delay);
     }
@@ -567,8 +588,14 @@ export class ConcordCore {
     await this.rpc.call('connection.watch', new Params().set('counters', true).build());
   }
 
-  async closeConnection(id: string): Promise<void> {
-    await this.rpc.call('connection.close', new Params().set('id', id).build());
+  /** Closes connections by id: {ids:[u64]} (concord ConnectionCloseParams). */
+  async closeConnections(ids: number[]): Promise<void> {
+    await this.rpc.call('connection.close', new Params().set('ids', ids).build());
+  }
+
+  /** Closes every connection: {all:true}. */
+  async closeAllConnections(): Promise<void> {
+    await this.rpc.call('connection.close', new Params().set('all', true).build());
   }
 
   async watchLogs(): Promise<void> {

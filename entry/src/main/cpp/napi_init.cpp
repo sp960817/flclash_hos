@@ -265,7 +265,7 @@ napi_value ClearProtectCallback(napi_env env, napi_callback_info) {
 
 napi_value BridgeVersion(napi_env env, napi_callback_info) {
 #ifdef FLCLASH_HAVE_CONCORD
-  return MakeString(env, "concord-ohos b9e7 (pin 75f4014)");
+  return MakeString(env, "concord-ohos bridge @ 75f4014");
 #else
   return MakeString(env, "stub (libconcord.so absent)");
 #endif

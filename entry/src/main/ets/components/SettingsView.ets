@@ -63,7 +63,7 @@ export struct SettingsView {
       ipv6Enabled: this.ipv6Enabled
     };
     this.store.updateSettings(next);
-    this.message = '设置已保存（VPN 配置将在下次连接时生效）';
+    this.message = '设置已保存（TUN 地址/MTU/DNS 于下次连接时生效）';
   }
 
   private async patchGeneral(): Promise<void> {
@@ -72,12 +72,17 @@ export struct SettingsView {
       return;
     }
     try {
-      const tun: Record<string, Object> = { 'enabled': this.tunEnabled, 'mtu': Number(this.mtu) };
-      const nameservers: string[] = [this.dnsServer];
-      const dns: Record<string, Object> = { 'listen': '127.0.0.1:' + this.mixedPort, 'nameserver': nameservers };
-      const patch: Record<string, Object> = { 'tun': tun, 'dns': dns };
+      // ConfigPatchParams (concord schema/api.json): tun:{enable}, mixedPort (u16), ipv6.
+      // DNS servers are not patchable; the DNS field is used as the TUN DNS handed to tun.start.
+      const tun: Record<string, Object> = { 'enable': this.tunEnabled };
+      const portNum = Number(this.mixedPort);
+      const patch: Record<string, Object> = {
+        'tun': tun,
+        'mixedPort': isFinite(portNum) && portNum >= 0 && portNum <= 65535 ? Math.floor(portNum) : 7890,
+        'ipv6': this.ipv6Enabled
+      };
       await this.store.core.patchConfig(patch);
-      this.message = '已下发到内核';
+      this.message = '已下发到内核（TUN 开关 / 混合端口 / IPv6）';
     } catch (err) {
       this.message = err instanceof Error ? err.message : '下发失败';
     }

@@ -5,7 +5,7 @@
  *  1. start the Concord core in-process (libconcord.so NAPI) and connect the
  *     JSON-RPC session (ConcordCore/AppStore),
  *  2. create the TUN device through @ohos.net.vpnExtension.VpnConnection
- *     (addresses 172.19.0.1/30 + fd00::1/126, default routes 0.0.0.0/0 + ::/0),
+ *     (addresses 172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes 0.0.0.0/0 + ::/0),
  *  3. hand the TUN fd to the core (concord_adopt_fd) and start the engine,
  *  4. let concord's sockets bypass the tunnel: process-level protection via
  *     VpnConnection.protectProcessNet() (API 22+) plus the per-fd protect
@@ -131,15 +131,36 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'setProtectCallback failed');
     }
 
-    // 5. Hand the TUN fd to concord (adopts it as an inherited TUN device) and
-    //    start the engine with the selected profile.
+    // 5. Hand the TUN fd to concord (concord_adopt_fd registers the descriptor and
+    //    returns its u64 handle), apply the selected profile, then attach the TUN
+    //    with tun.start {source:{kind:'inherited', handle}} and start the engine.
     const session = native.adoptFd(fd);
     this.adoptedSession = session;
-    hilog.info(DOMAIN, TAG, 'adoptFd session=%{public}s', session);
+    const handle = Number(session);
+    if (session === '' || !isFinite(handle) || handle <= 0) {
+      throw new Error('concord_adopt_fd failed: ' + native.lastError());
+    }
+    hilog.info(DOMAIN, TAG, 'adoptFd handle=%{public}d', handle);
 
     const selected = this.store.profiles.find((p: ProfileItem) => p.id === this.store.selectedProfileId);
     if (selected !== undefined) {
       await this.store.applyProfile(selected.id);
+    }
+    const s = this.store.settings;
+    // TunStartParams.address entries are CIDR prefixes (concord crates/engine/src/tun.rs
+    // parses each with Prefix::parse); dns entries are DNS server addresses.
+    const addrs: string[] = [s.ipv4Address + '/30'];
+    const dnsList: string[] = [s.dnsServer, '172.19.0.2'];
+    if (s.ipv6Enabled) {
+      addrs.push('fdfe:dcba:9876::1/126');
+      dnsList.push('fdfe:dcba:9876::2');
+    }
+    try {
+      await this.core.tunStart(handle, s.mtu, addrs, dnsList);
+      hilog.info(DOMAIN, TAG, 'tun.start accepted handle=%{public}d', handle);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'tun.start failed';
+      throw new Error('tun.start rejected: ' + message);
     }
     this.store.vpnActive = true;
     this.store.notify();

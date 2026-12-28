@@ -64,13 +64,13 @@ hdc install entry/build/default/outputs/default/entry-default-signed.hap
 | Area | FlClash v0.9.7 | HarmonyOS port |
 | --- | --- | --- |
 | Dashboard (概览) | status, traffic chart, current profile/node, quick actions | ✅ status card, connect/disconnect via VPN extension, live traffic up/down + history bars, current profile/node/delay, stats, core bridge version |
-| Proxies (代理) | group tabs, node list, latency, select, delay test | ⚠️ group chips, node list, selected marker, `proxy.select` ok; `delay.test` called per node but result is parsed from `delay`/`ms` while core returns `{name,url,value}` → latency always shows failed |
-| Profiles (配置) | import URL/file, select/apply, update subscription, delete | ✅ import from URL (http) or pasted content, select & apply (`config.apply` ⚠️ sends `{source:{kind:{file}}}`; core expects `{source:{whole:{path,selection,options,host,tailscaleInbound}}}` → rejected), re-update (re-download/rewrite), delete; persisted in `filesDir/profiles.json` |
+| Proxies (代理) | group tabs, node list, latency, select, delay test | ✅ group chips, node list, selected marker, `proxy.select`; `delay.test` reads `{name,url,value}` (ms, -1 timeout, -2 failure) per node |
+| Profiles (配置) | import URL/file, select/apply, update subscription, delete | ✅ import from URL (http) or pasted content, select & apply (`config.apply` with `{source:{whole:{path,selection,options,tailscaleInbound}}}`), re-update (re-download/rewrite), delete; persisted in `filesDir/profiles.json` |
 | Rules (规则) | list + search | ✅ `rule.list`, search over type/payload/proxy |
-| Connections (连接) | live list, close one/all | ⚠️ live upsert via `connection.watch` notifications ok; `connection.close` sends `{id}` but core expects `{ids:[u64]}` or `{all:true}` |
+| Connections (连接) | live list, close one/all | ✅ live upsert/close via `connection.watch` notifications; `connection.close` with `{ids:[u64]}` (row) / `{all:true}` (全部关闭) |
 | Logs (日志) | streaming log view + level filter | ✅ `log.watch` stream, level chips, clear |
-| Settings (设置) | TUN, DNS, port, theme, language, about, engine/DNS actions | ⚠️ TUN/IPv6/address/MTU stored locally; `config.patch` sends `{tun:{enabled,mtu},dns:{...}}` but core `ConfigPatchParams` has `tun:{enable}`, `mixedPort`, `ipv6`… no `enabled`/`mtu`/`dns` → rejected; engine start/stop, clear DNS cache, theme/language selection, about |
-| VPN | TUN + protect | ✅ `VpnExtensionAbility`: TUN create, default routes v4/v6, `protectProcessNet()` + protect callback, `concord_adopt_fd`; ⚠️ adopted handle is never passed to the core via `tun.start` `{source:{kind:"inherited",handle}}` → fd not attached |
+| Settings (设置) | TUN, DNS, port, theme, language, about, engine/DNS actions | ✅ TUN 开关 / IPv6 / 混合端口 写入内核（`config.patch` 的 `tun.enable`, `ipv6`, `mixedPort`）；TUN 地址 / MTU / DNS 服务器 本机保存并在连接时用于 TUN 创建与 `tun.start`（`config.patch` 无 dns 字段）；engine start/stop、清除 DNS 缓存、主题/语言、关于 |
+| VPN | TUN + protect | ✅ `VpnExtensionAbility`: TUN create (172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes v4/v6), `protectProcessNet()` + per-fd protect callback, `concord_adopt_fd` → `tun.start {source:{kind:"inherited",handle}, mtu, address(CI), dns}` → `config.apply` → teardown（真机未验证） |
 | Core protocol | JSON-RPC 2.0 to Concord | ✅ full `concord-ipc/1` HMAC-SHA256 handshake + `u32le`-framed JSON-RPC over LocalSocket, TCP fallback, notification dispatch |
 
 ### Not ported yet (known gaps vs FlClash v0.9.7)

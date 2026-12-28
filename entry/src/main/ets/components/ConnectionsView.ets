@@ -29,8 +29,13 @@ export struct ConnectionsView {
   }
 
   private async closeOne(item: ConnectionItem): Promise<void> {
+    const idNum = Number(item.id);
+    if (!isFinite(idNum) || item.id === '') {
+      this.message = '连接缺少数字 id，无法关闭';
+      return;
+    }
     try {
-      await this.store.core.closeConnection(item.id);
+      await this.store.core.closeConnections([idNum]);
       this.store.connections = this.store.connections.filter((c: ConnectionItem) => c.id !== item.id);
       this.store.notify();
     } catch (err) {
@@ -39,15 +44,13 @@ export struct ConnectionsView {
   }
 
   private async closeAll(): Promise<void> {
-    for (const c of this.connections) {
-      try {
-        await this.store.core.closeConnection(c.id);
-      } catch (err) {
-        // keep going; the next snapshot reconciles
-      }
+    try {
+      await this.store.core.closeAllConnections();
+      this.store.connections = [];
+      this.store.notify();
+    } catch (err) {
+      this.message = err instanceof Error ? err.message : '关闭全部失败';
     }
-    this.store.connections = [];
-    this.store.notify();
   }
 
   private totalDown(): number {
