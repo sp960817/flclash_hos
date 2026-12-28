@@ -12,6 +12,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { AppStore } from '../AppStore';
+import { providerDirectory } from '../ProviderDirectory';
 import { FeatureHost, FeatureState } from './FeatureState';
 import { ProfileItem } from '../Models';
 import { Strings, K } from '../Strings';
@@ -319,7 +320,7 @@ export class ProfilesState extends FeatureState {
     this.store.notify();
   }
 
-  private currentSelection(): Record<string, Object> {
+  currentSelection(): Record<string, Object> {
     const selection: Record<string, Object> = {};
     const general = this.store.general;
     if (general !== null) {
@@ -360,7 +361,7 @@ export class ProfilesState extends FeatureState {
     const options: RecipeOptions = new RecipeOptions();
     options.trustInbounds = meta.trustInbounds;
     options.scriptPath = this.resolvedScriptPath(meta);
-    options.providersPath = meta.providersPath;
+    options.providersPath = providerDirectory(this.store.filesDir, item.id);
     options.addedRules = meta.addedRules.slice();
     return options;
   }
@@ -450,10 +451,12 @@ export class ProfilesState extends FeatureState {
   }
 
   /** Re-applies the currently selected profile (used after edits keep it current). */
-  async reapplyIfSelected(id: string): Promise<void> {
+  async reapplyIfSelected(id: string): Promise<boolean> {
     if (this.store.selectedProfileId === id && this.store.core.isConnected()) {
-      await this.applyProfile(id);
+      return await this.applyProfile(id);
     }
+    // Inactive or offline edits take effect at the next apply.
+    return true;
   }
 
   // ---- import --------------------------------------------------------------
