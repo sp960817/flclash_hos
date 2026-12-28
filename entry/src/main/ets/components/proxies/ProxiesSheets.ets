@@ -75,12 +75,12 @@ export struct ProxiesStyleSheet {
   @Builder
   groupTitle(text: string) {
     Text(text)
-      .fontSize(this.theme.scaled(13))
+      .fontSize(this.theme.scaled(12))
       .fontWeight(FontWeight.Medium)
       .fontColor(this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
       .width('100%')
-      .padding({ top: 10, bottom: 6 })
+      .padding({ top: 14, bottom: 6 })
   }
 
   build() {
@@ -186,10 +186,11 @@ export struct ProxyDefinitionSheet {
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily('monospace')
+            .lineHeight(this.theme.scaled(18))
             .copyOption(CopyOptions.LocalDevice)
             .width('100%')
-            .padding(12)
-            .borderRadius(12)
+            .padding(14)
+            .borderRadius(16)
             .backgroundColor(this.theme.colors.surfaceContainer)
         }
       }

@@ -79,7 +79,9 @@ export struct GroupIcon {
 
   private innerSize(): number {
     if (this.iconStyle === 'filled') {
-      return Math.round(this.boxSize * 0.6);
+      // FlClash pads the 36-40dp tile by 6dp a side inside the header height.
+      const inner: number = this.boxSize - 12;
+      return inner > 0 ? inner : this.boxSize;
     }
     if (this.iconStyle === 'plain') {
       return Math.round(this.boxSize * 0.86);
@@ -87,19 +89,24 @@ export struct GroupIcon {
     return this.boxSize;
   }
 
+  private tileRadius(): number {
+    // AppCorner.xl minus the header inset, scaled with the tile.
+    return Math.round(this.boxSize * 0.34);
+  }
+
   private glyphColor(): string {
     return this.iconStyle === 'plain' ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant;
   }
 
   private monoFont(): number {
-    return Math.round(this.innerSize() * 0.74);
+    return Math.round(this.innerSize() * 0.62);
   }
 
   @Builder
   monogram() {
     Text(groupMonogram(this.groupName))
       .fontSize(this.monoFont())
-      .fontWeight(FontWeight.Bold)
+      .fontWeight(FontWeight.Medium)
       .fontColor(this.glyphColor())
       .fontFamily(this.theme.fontFamily)
       .maxLines(1)
@@ -129,6 +136,8 @@ export struct GroupIcon {
       } else if (this.resolved().kind === 'text') {
         Text(this.resolved().text)
           .fontSize(Math.round(this.innerSize() * 0.82))
+          .fontColor(this.glyphColor())
+          .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textAlign(TextAlign.Center)
       } else {
@@ -137,7 +146,9 @@ export struct GroupIcon {
     }
     .width(this.boxSize)
     .height(this.boxSize)
-    .borderRadius(this.iconStyle === 'filled' ? Math.round(this.boxSize * 0.28) : 0)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(this.iconStyle === 'filled' ? this.tileRadius() : 0)
     .backgroundColor(this.iconStyle === 'filled' ? this.theme.colors.surfaceContainerHigh : '#00000000')
   }
 }
