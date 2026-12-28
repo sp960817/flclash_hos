@@ -375,7 +375,8 @@ export struct TailscaleStatusPanel {
       if (!this.loginPending) {
         Row() {
           ActionButton({
-            label: this.loginUrl === '' ? Strings.t(K.signIn) : Strings.t(K.tailnetNewLink),
+            label: this.loginState === 'failed' || this.actionError !== '' ? Strings.t(K.retry) :
+              (this.loginUrl === '' ? Strings.t(K.signIn) : Strings.t(K.tailnetNewLink)),
             variant: 'tonal',
             onTap: () => {
               this.mesh().signIn();

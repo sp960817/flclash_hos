@@ -9,14 +9,16 @@ const coreSource = body('ConcordCore');
 const code = [
   body('models/MeshModels'), body('MeshApi'), body('ActiveRecipe'), body('state/MeshState'),
   coreSource.slice(coreSource.indexOf('class Params {'), coreSource.indexOf('const PROTOCOL_MIN')),
-  'return { MeshState, TailscaleSettings };'
+  'return { MeshState, TailscaleSettings, dialerTargets };'
 ].join('\n');
 const values = new Map();
 const get = (key, fallback) => values.get(key) ?? fallback;
 const set = (key, value) => values.set(key, value);
 const prefs = { isReady: () => true, getString: get, getBoolean: get, setString: set, setBoolean: set };
-const store = {};
-const item = { path: '/test' };
+const store = { selectedProfileId: 'a', profiles: [{ id: 'a' }, { id: 'b' }] };
+const timers = new Map();
+let timerId = 0;
+const item = { id: 'a', path: '/test' };
 let selected = item;
 const profiles = { selected: () => selected, ensureDecrypted: async () => '', recipeOptionsFor: () => ({}),
   currentSelection: () => ({ group: 'node' }) };
@@ -41,16 +43,18 @@ const core = {
   }
 };
 const mock = {
+  setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
+  clearTimeout: id => timers.delete(id),
   FeatureState: class {}, AppStore: { get: () => store }, ConcordCore: { get: () => core },
   SettingsStore: { get: () => prefs }, ProfilesState: { ensure: () => profiles },
   Strings: { t: key => key }, K: new Proxy({}, { get: (_, key) => key }),
-  buildRecipeForProfile: () => ({ toJson: () => ({}) }), parseMeshStatus: value => value,
-  RecipeHooks: { applyOptions: () => ({}), forApply: () => {
+  profileApplyPending: () => false, buildRecipeForProfile: () => ({ toJson: () => ({}) }), parseMeshStatus: value => value,
+  RecipeHooks: { forProfile: (r, id) => ({ id }), applyOptions: () => ({}), forApply: r => {
     const s = TailscaleSettings.load();
-    return s.enable ? s.toCoreParams() : null;
+    return s.enable ? s.toCoreParams(r.id) : null;
   } }
 };
-const { MeshState, TailscaleSettings } = Function(...Object.keys(mock),
+const { MeshState, TailscaleSettings, dialerTargets } = Function(...Object.keys(mock),
   'return ' + stripTypeScriptTypes('(function(){' + code + '})()'))(...Object.values(mock));
 const mesh = new MeshState();
 mesh.attach({ core, requestRender() {} });
@@ -167,6 +171,36 @@ emit(status('needsLogin', { state: 'fetching' }));
 assert.equal(mesh.loginPending, true);
 emit(status('needsLogin', { state: 'failed' }));
 assert.equal(mesh.loginPending, false);
+assert.equal(timers.size, 0);
+query = async () => status('needsLogin', { state: 'failed', error: 'no login link' });
+login = async () => {};
+await mesh.signIn();
+emit(status('needsLogin', { state: 'fetching' }));
+const poll = [...timers.values()].find(t => t.ms === 2000);
+await poll.fn();
+assert.equal(mesh.status.login.state, 'failed');
+assert.equal(mesh.loginPending, false);
+assert.equal(timers.size, 0);
+await mesh.signIn();
+assert.equal(mesh.loginPending, true);
+emit(status('needsLogin', { state: 'ready', url: 'https://test.invalid' }));
+assert.equal(timers.size, 0);
+
+const targets = { groups: ['GLOBAL','A','A','DIRECT'].map(name => ({ name })),
+  nodes: ['node','REJECT','PASS','REJECT-DROP','TAILSCALE',''].map(name => ({ name })) };
+assert.deepEqual(dialerTargets(targets, true), ['A']);
+assert.deepEqual(dialerTargets(targets, false), ['node']);
+apply = async () => {};
+assert.equal(await mesh.setDialer('b', 'node'), false);
+assert.equal(await mesh.setDialer('a', 'A'), true);
+assert.equal(calls.at(-1).compose['dialer-proxy'], 'A');
+assert.equal(TailscaleSettings.dialer('b'), '');
+store.selectedProfileId = item.id = 'b';
+assert.equal(await mesh.setDialer('b', 'node'), true);
+assert.equal(calls.at(-1).compose['dialer-proxy'], 'node');
+assert.equal(TailscaleSettings.dialer('a'), 'A');
+assert.equal(await mesh.setDialer('b', ''), true);
+assert.ok(!('dialer-proxy' in calls.at(-1).compose));
 mesh.dispose();
 
 const page = read('components/mesh/TailscalePage');
