@@ -24,6 +24,7 @@ import {
   providerList,
   providerSideLoad,
   providerUpdate,
+  ruleSetCompile,
   ruleSetDump,
   ruleSetInspect,
   validateProfile
@@ -109,6 +110,12 @@ export struct ProfileResourcesPage {
     this.busy = 'validate';
     this.status = 'config.validate…';
     try {
+      // age-encrypted profiles are rewritten in place before validating (FlClash validateProfile)
+      const decryptError: string = await this.state.ensureDecrypted(item);
+      if (decryptError !== '') {
+        this.status = decryptError;
+        return;
+      }
       const issues = await validateProfile(item.path);
       this.status = issues.length === 0 ? (item.name + ': OK')
         : issues.map((issue) => '• ' + (issue.path !== '' ? issue.path + ': ' : '') + issue.message).join('\n');
@@ -181,6 +188,24 @@ export struct ProfileResourcesPage {
     }
   }
 
+  /** F16 / Gap 8: `ruleSet.compile {name}` from the rule-provider row. */
+  private async doProviderCompile(p: ProviderInfo): Promise<void> {
+    if (this.busy !== '') {
+      return;
+    }
+    this.busy = p.name;
+    this.status = p.name + ': ruleSet.compile…';
+    try {
+      const info: RuleSetInfo | null = await ruleSetCompile(p.name);
+      this.status = info === null ? (p.name + ': compiled')
+        : (p.name + ': compiled ' + info.behavior + ' / ' + info.format);
+    } catch (err) {
+      this.status = p.name + ': ' + errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
   private async doProviderSideLoad(p: ProviderInfo): Promise<void> {
     if (this.sideLoadText.trim() === '') {
       return;
@@ -214,8 +239,9 @@ export struct ProfileResourcesPage {
         ListRow({
           title: Strings.t(K.script),
           icon: $r('app.media.ic_edit'),
+          subtitle: this.state.scripts.length > 0 ? this.state.scripts.length.toString() : '',
           onTap: () => {
-            this.openRoute('editor', '');
+            this.openRoute('scripts', '');
           }
         })
 
@@ -297,6 +323,14 @@ export struct ProfileResourcesPage {
                           isEnabled: this.busy === '',
                           onTap: () => {
                             this.doProviderInspect(p);
+                          }
+                        })
+                        ActionButton({
+                          label: 'compile',
+                          variant: 'tonal',
+                          isEnabled: this.busy === '',
+                          onTap: () => {
+                            this.doProviderCompile(p);
                           }
                         })
                       }

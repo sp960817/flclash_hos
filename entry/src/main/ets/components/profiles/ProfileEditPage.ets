@@ -23,6 +23,7 @@ export struct ProfileEditPage {
   @Prop profileId: string = '';
   @State labelInput: string = '';
   @State urlInput: string = '';
+  @State ageKeyInput: string = '';
   @State autoUpdate: boolean = true;
   @State intervalInput: string = '1440';
   @State trustInbounds: boolean = false;
@@ -46,6 +47,7 @@ export struct ProfileEditPage {
     const meta: ProfileMeta = this.state.metaOf(this.profileId);
     this.labelInput = item.name;
     this.urlInput = item.url !== undefined ? item.url : '';
+    this.ageKeyInput = meta.ageSecretKey;
     this.autoUpdate = meta.autoUpdate;
     this.intervalInput = meta.autoUpdateIntervalMinutes.toString();
     this.trustInbounds = meta.trustInbounds;
@@ -77,6 +79,7 @@ export struct ProfileEditPage {
     if (this.isUrl) {
       this.state.setTrustInbounds(this.profileId, this.trustInbounds);
     }
+    this.state.setAgeSecretKey(this.profileId, this.ageKeyInput);
     this.state.reapplyIfSelected(this.profileId).catch(() => {
       // apply errors land in AppStore.lastApplyError
     });
@@ -126,6 +129,17 @@ export struct ProfileEditPage {
                 this.urlInput = value;
               }
             })
+          }
+          FormRow({
+            label: Strings.t(K.ageSecretKey),
+            text: this.ageKeyInput,
+            placeholder: 'AGE-SECRET-KEY-1…',
+            hint: Strings.t(K.ageEncryptedProfile) + ' — ' + Strings.t(K.ageSecretKeyRequiredTip),
+            onTextChange: (value: string) => {
+              this.ageKeyInput = value;
+            }
+          })
+          if (this.isUrl) {
             SwitchRow({
               title: Strings.t(K.autoUpdate),
               subtitle: Strings.t(K.autoUpdateInterval) + ' (' + Strings.t(K.minutes) + ')',

@@ -17,7 +17,7 @@ import { AppStore } from '../services/AppStore';
 import { ProfileItem } from '../services/Models';
 import { ProfileMeta, daysLeft, formatAgo, formatTraffic } from '../services/models/ProfileModels';
 import { ProfilesState, ImportOutcome } from '../services/state/ProfilesState';
-import { copyToClipboard } from '../services/ProfileApi';
+import { copyToClipboard, saveTextFile } from '../services/ProfileApi';
 import { ProfileCard, ProfileCardModel } from './profiles/ProfileCard';
 import { AddProfileSheet, ADD_QR, ADD_FILE, ADD_CLIPBOARD, ADD_CUSTOM } from './profiles/AddProfileSheet';
 import { OptionsSheet, OptionItem } from './profiles/OptionsSheet';
@@ -149,9 +149,37 @@ export struct ProfilesView {
     if (item.type === 'url') {
       items.push(new OptionItem('copy_url', Strings.t(K.originalUrl)));
     }
+    items.push(new OptionItem('export', Strings.t(K.exportFile)));
     items.push(new OptionItem('delete', Strings.t(K.delete), true));
     this.optionsItems = items;
     this.optionsVisible = true;
+  }
+
+  /** F15: export a profile file to a user-chosen location; falls back to copying its path. */
+  private async exportProfile(id: string): Promise<void> {
+    const item: ProfileItem | undefined = this.state.find(id);
+    if (item === undefined) {
+      return;
+    }
+    const text: string = this.state.readProfileText(id);
+    if (text === '') {
+      this.message = Strings.t(K.noData);
+      return;
+    }
+    const ctx: common.Context | undefined = this.hostContext();
+    let saved: boolean = false;
+    if (ctx !== undefined) {
+      const safe: string = item.name.replace(new RegExp('[\\\\/:*?"<>|\\s]+', 'g'), '_');
+      const fileName: string = (safe !== '' ? safe : 'profile') + '.yaml';
+      saved = await saveTextFile(ctx, fileName, text);
+    }
+    if (saved) {
+      this.message = Strings.t(K.exportSuccess);
+      return;
+    }
+    // fallback: copy the profile file path so the user can retrieve it manually
+    const copied: boolean = await copyToClipboard(item.path);
+    this.message = copied ? ('Export unavailable — path copied: ' + item.path) : (Strings.t(K.exportFile) + ' failed');
   }
 
   private async onOptionPicked(key: string): Promise<void> {
@@ -171,6 +199,8 @@ export struct ProfilesView {
         const ok: boolean = await copyToClipboard(url);
         this.message = ok ? Strings.t(K.copySuccess) : Strings.t(K.clipboardWriteFailed);
       }
+    } else if (key === 'export') {
+      await this.exportProfile(id);
     } else if (key === 'delete') {
       this.state.removeProfile(id);
       this.message = '';
@@ -195,10 +225,10 @@ export struct ProfilesView {
       } else if (action === ADD_CLIPBOARD) {
         outcome = await this.state.importFromClipboard();
       } else if (action === ADD_CUSTOM) {
-        const id: string = this.state.addCustomProfile('');
+        // D-1: no pre-created stub — the builder creates the profile on first save
         this.busy = false;
         this.sync();
-        if (!ProfileNav.open('custom_profile', id)) {
+        if (!ProfileNav.open('custom_profile', '')) {
           this.message = Strings.t(K.serviceComingSoon) + ' (custom_profile)';
         }
         return;

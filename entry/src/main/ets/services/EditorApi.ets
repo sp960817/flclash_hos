@@ -24,6 +24,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { AppStore } from './AppStore';
 import { ConcordCore, Params } from './ConcordCore';
+import { asRecord, recNum, recStr, recStrArray } from './models/CoreModels';
 import {
   CustomDialerDef,
   CustomGroupDef,
@@ -387,6 +388,135 @@ export class EditorApi {
     return lines.join('\n') + '\n';
   }
 
+  // ---- YAML → draft (D-1 edit round-trip) -----------------------------------
+
+  /**
+   * Parses a YAML profile (the subset `buildProfileYaml` emits, plus plain
+   * hand-written Clash YAML) back into a builder draft: proxies (+ dialer
+   * fields), proxy/rule providers, proxy-groups, rules. Unknown top-level keys
+   * (dns, mixed-port, …) are ignored — the builder owns these five sections.
+   */
+  static parseProfileYaml(yaml: string): CustomProfileDraft {
+    const draft: CustomProfileDraft = new CustomProfileDraft();
+    const doc: Object = yamlParseDocument(yaml);
+    const root: Record<string, Object> | null = asRecord(doc);
+    if (root === null) {
+      return draft;
+    }
+    // proxies
+    const rawProxies: Object | undefined = root['proxies'];
+    if (rawProxies !== undefined && Array.isArray(rawProxies)) {
+      const proxies: Object[] = rawProxies as Object[];
+      for (let i = 0; i < proxies.length; i++) {
+        const rec: Record<string, Object> | null = asRecord(proxies[i]);
+        if (rec === null) {
+          continue;
+        }
+        const def: CustomProxyDef = new CustomProxyDef();
+        def.id = util.generateRandomUUID(false);
+        const keys: string[] = Object.keys(rec);
+        for (let k = 0; k < keys.length; k++) {
+          def.fields.set(keys[k], rec[keys[k]]);
+        }
+        const dialer: CustomDialerDef = new CustomDialerDef();
+        let hasDialer: boolean = false;
+        if (def.fields.has('dialer-proxy')) {
+          dialer.dialerProxy = def.getString('dialer-proxy');
+          def.fields.delete('dialer-proxy');
+          hasDialer = true;
+        }
+        if (def.fields.has('interface-name')) {
+          dialer.interfaceName = def.getString('interface-name');
+          def.fields.delete('interface-name');
+          hasDialer = true;
+        }
+        if (def.fields.has('routing-mark')) {
+          dialer.routingMark = def.getNumber('routing-mark', 0);
+          def.fields.delete('routing-mark');
+          hasDialer = true;
+        }
+        if (def.fields.has('mptcp')) {
+          const mv: Object | undefined = def.fields.get('mptcp');
+          dialer.mptcp = mv === true || mv === 'true';
+          def.fields.delete('mptcp');
+          hasDialer = true;
+        }
+        if (hasDialer) {
+          dialer.proxy = def.name();
+          draft.dialers.push(dialer);
+        }
+        draft.proxies.push(def);
+      }
+    }
+    EditorApi.parseProviderMap('proxy', root['proxy-providers'], draft.proxyProviders);
+    EditorApi.parseProviderMap('rule', root['rule-providers'], draft.ruleProviders);
+    // proxy-groups
+    const rawGroups: Object | undefined = root['proxy-groups'];
+    if (rawGroups !== undefined && Array.isArray(rawGroups)) {
+      const groups: Object[] = rawGroups as Object[];
+      for (let i = 0; i < groups.length; i++) {
+        const rec: Record<string, Object> | null = asRecord(groups[i]);
+        if (rec === null) {
+          continue;
+        }
+        const g: CustomGroupDef = new CustomGroupDef();
+        g.name = recStr(rec, 'name', '');
+        g.type = recStr(rec, 'type', 'select');
+        g.members = recStrArray(rec, 'proxies');
+        g.use = recStrArray(rec, 'use');
+        g.url = recStr(rec, 'url', g.url);
+        g.interval = recNum(rec, 'interval', g.interval);
+        g.timeout = recNum(rec, 'timeout', g.timeout);
+        const lazyVal: Object | undefined = rec['lazy'];
+        if (typeof lazyVal === 'boolean') {
+          g.lazy = lazyVal as boolean;
+        }
+        draft.groups.push(g);
+      }
+    }
+    // rules
+    const rawRules: Object | undefined = root['rules'];
+    if (rawRules !== undefined && Array.isArray(rawRules)) {
+      const rules: Object[] = rawRules as Object[];
+      for (let i = 0; i < rules.length; i++) {
+        const item: Object = rules[i];
+        const raw: string = typeof item === 'string' ? item as string : JSON.stringify(item);
+        if (raw.trim() === '') {
+          continue;
+        }
+        draft.rules.push(RuleDef.parse(raw, util.generateRandomUUID(false)));
+      }
+    }
+    return draft;
+  }
+
+  private static parseProviderMap(kind: string, raw: Object | undefined, out: CustomProviderDef[]): void {
+    const rec: Record<string, Object> | null = asRecord(raw);
+    if (rec === null) {
+      return;
+    }
+    const names: string[] = Object.keys(rec);
+    for (let i = 0; i < names.length; i++) {
+      const body: Record<string, Object> | null = asRecord(rec[names[i]]);
+      const p: CustomProviderDef = new CustomProviderDef();
+      p.kind = kind;
+      p.name = names[i];
+      if (body === null) {
+        out.push(p);
+        continue;
+      }
+      p.type = recStr(body, 'type', 'http');
+      p.behavior = recStr(body, 'behavior', kind === 'rule' ? 'classical' : '');
+      p.format = recStr(body, 'format', kind === 'rule' ? 'yaml' : '');
+      p.url = recStr(body, 'url', '');
+      p.path = recStr(body, 'path', '');
+      p.interval = recNum(body, 'interval', 86400);
+      p.proxy = recStr(body, 'proxy', '');
+      p.payload = recStrArray(body, 'payload');
+      out.push(p);
+    }
+  }
+
   // ---- persistence ----------------------------------------------------------
 
   private static readText(path: string): string {
@@ -488,4 +618,371 @@ export class EditorApi {
       return new SaveProfileResult(false, '', '', 'store_failed');
     }
   }
+}
+
+// ---- minimal YAML subset parser (used by EditorApi.parseProfileYaml) --------
+//
+// Covers the shapes a Clash/mihomo profile uses for the builder sections:
+// block mappings, block sequences (including `- key: value` compact items),
+// flow mappings/sequences `{a: b}` / `["x", "y"]` (JSON is valid YAML flow),
+// single-quoted ('' escape) and double-quoted (JSON escapes) scalars, plain
+// scalars (bool / number / string). Anchors, tags, multi-line block scalars
+// and merge keys are not supported.
+
+class YamlLine {
+  indent: number = 0;
+  text: string = '';
+}
+
+class YamlCursor {
+  lines: YamlLine[] = [];
+  pos: number = 0;
+}
+
+class YamlKeyValue {
+  ok: boolean = false;
+  key: string = '';
+  value: string = '';
+}
+
+class YamlFlowResult {
+  value: Object = '';
+  next: number = 0;
+}
+
+function yamlSkipSpaces(s: string, from: number): number {
+  let p: number = from;
+  while (p < s.length && (s.charAt(p) === ' ' || s.charAt(p) === '\t')) {
+    p++;
+  }
+  return p;
+}
+
+function yamlQuoteEnd(s: string, start: number): number {
+  const quote: string = s.charAt(start);
+  let p: number = start + 1;
+  while (p < s.length) {
+    const c: string = s.charAt(p);
+    if (quote === '"') {
+      if (c === '\\') {
+        p += 2;
+        continue;
+      }
+      if (c === '"') {
+        return p + 1;
+      }
+    } else {
+      if (c === '\'') {
+        if (p + 1 < s.length && s.charAt(p + 1) === '\'') {
+          p += 2;
+          continue;
+        }
+        return p + 1;
+      }
+    }
+    p++;
+  }
+  return s.length;
+}
+
+function yamlScalarText(raw: string): Object {
+  const t: string = raw.trim();
+  if (t === '') {
+    return '';
+  }
+  const first: string = t.charAt(0);
+  if (first === '\'') {
+    let inner: string = t.substring(1);
+    if (inner.length > 0 && inner.charAt(inner.length - 1) === '\'') {
+      inner = inner.substring(0, inner.length - 1);
+    }
+    return inner.split('\'\'').join('\'');
+  }
+  if (first === '"') {
+    try {
+      const parsed: Object = JSON.parse(t) as Object;
+      return typeof parsed === 'string' ? parsed : t;
+    } catch (err) {
+      let inner: string = t.substring(1);
+      if (inner.length > 0 && inner.charAt(inner.length - 1) === '"') {
+        inner = inner.substring(0, inner.length - 1);
+      }
+      return inner;
+    }
+  }
+  if (t === 'true') {
+    return true;
+  }
+  if (t === 'false') {
+    return false;
+  }
+  if (t === 'null' || t === '~') {
+    return '';
+  }
+  if (/^-?\d+$/.test(t)) {
+    const n: number = Number(t);
+    if (isFinite(n)) {
+      return Math.trunc(n);
+    }
+  }
+  if (/^-?\d+\.\d+$/.test(t)) {
+    const n: number = Number(t);
+    if (isFinite(n)) {
+      return n;
+    }
+  }
+  return t;
+}
+
+function yamlFlowKey(s: string, start: number): YamlFlowResult {
+  const res: YamlFlowResult = new YamlFlowResult();
+  let p: number = yamlSkipSpaces(s, start);
+  if (p >= s.length) {
+    res.value = '';
+    res.next = p;
+    return res;
+  }
+  const c: string = s.charAt(p);
+  if (c === '\'' || c === '"') {
+    const end: number = yamlQuoteEnd(s, p);
+    res.value = yamlScalarText(s.substring(p, end));
+    res.next = end;
+    return res;
+  }
+  let q: number = p;
+  while (q < s.length) {
+    const ch: string = s.charAt(q);
+    if (ch === ':' || ch === ',' || ch === '}' || ch === ']') {
+      break;
+    }
+    q++;
+  }
+  res.value = s.substring(p, q).trim();
+  res.next = q;
+  return res;
+}
+
+function yamlFlowValue(s: string, start: number): YamlFlowResult {
+  const res: YamlFlowResult = new YamlFlowResult();
+  let p: number = yamlSkipSpaces(s, start);
+  if (p >= s.length) {
+    res.value = '';
+    res.next = p;
+    return res;
+  }
+  const c: string = s.charAt(p);
+  if (c === '{') {
+    const map: Record<string, Object> = {};
+    p = yamlSkipSpaces(s, p + 1);
+    while (p < s.length && s.charAt(p) !== '}') {
+      const keyRes: YamlFlowResult = yamlFlowKey(s, p);
+      p = yamlSkipSpaces(s, keyRes.next);
+      if (p < s.length && s.charAt(p) === ':') {
+        p++;
+      }
+      const valRes: YamlFlowResult = yamlFlowValue(s, p);
+      const key: string = String(keyRes.value);
+      if (key !== '') {
+        map[key] = valRes.value;
+      }
+      p = yamlSkipSpaces(s, valRes.next);
+      if (p < s.length && s.charAt(p) === ',') {
+        p = yamlSkipSpaces(s, p + 1);
+      }
+    }
+    res.value = map;
+    res.next = p < s.length ? p + 1 : p;
+    return res;
+  }
+  if (c === '[') {
+    const list: Object[] = [];
+    p = yamlSkipSpaces(s, p + 1);
+    while (p < s.length && s.charAt(p) !== ']') {
+      const valRes: YamlFlowResult = yamlFlowValue(s, p);
+      list.push(valRes.value);
+      p = yamlSkipSpaces(s, valRes.next);
+      if (p < s.length && s.charAt(p) === ',') {
+        p = yamlSkipSpaces(s, p + 1);
+      }
+    }
+    res.value = list;
+    res.next = p < s.length ? p + 1 : p;
+    return res;
+  }
+  if (c === '\'' || c === '"') {
+    const end: number = yamlQuoteEnd(s, p);
+    res.value = yamlScalarText(s.substring(p, end));
+    res.next = end;
+    return res;
+  }
+  let q: number = p;
+  while (q < s.length) {
+    const ch: string = s.charAt(q);
+    if (ch === ',' || ch === '}' || ch === ']') {
+      break;
+    }
+    q++;
+  }
+  res.value = yamlScalarText(s.substring(p, q));
+  res.next = q;
+  return res;
+}
+
+function yamlSplitKey(text: string): YamlKeyValue {
+  const out: YamlKeyValue = new YamlKeyValue();
+  if (text === '') {
+    return out;
+  }
+  const first: string = text.charAt(0);
+  let p: number = 0;
+  let key: string = '';
+  if (first === '\'' || first === '"') {
+    const end: number = yamlQuoteEnd(text, 0);
+    key = String(yamlScalarText(text.substring(0, end)));
+    p = yamlSkipSpaces(text, end);
+    if (p >= text.length || text.charAt(p) !== ':') {
+      return out;
+    }
+    p++;
+  } else {
+    let colon: number = -1;
+    for (let i = 0; i < text.length; i++) {
+      if (text.charAt(i) === ':') {
+        if (i + 1 >= text.length || text.charAt(i + 1) === ' ') {
+          colon = i;
+          break;
+        }
+      }
+    }
+    if (colon < 0) {
+      return out;
+    }
+    key = text.substring(0, colon).trim();
+    p = colon + 1;
+  }
+  out.ok = true;
+  out.key = key;
+  out.value = text.substring(p).trim();
+  return out;
+}
+
+function yamlPreprocess(text: string): YamlCursor {
+  const cur: YamlCursor = new YamlCursor();
+  const rawLines: string[] = text.split('\n');
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw: string = rawLines[i];
+    let indent: number = 0;
+    while (indent < raw.length && raw.charAt(indent) === ' ') {
+      indent++;
+    }
+    let end: number = raw.length;
+    while (end > indent && (raw.charAt(end - 1) === ' ' || raw.charAt(end - 1) === '\r' ||
+      raw.charAt(end - 1) === '\t')) {
+      end--;
+    }
+    const body: string = raw.substring(indent, end);
+    if (body === '' || body.charAt(0) === '#') {
+      continue;
+    }
+    if (body.startsWith('- ')) {
+      const rest: string = body.substring(2).trim();
+      const restFirst: string = rest !== '' ? rest.charAt(0) : '';
+      if (rest !== '' && restFirst !== '{' && restFirst !== '[') {
+        const pair: YamlKeyValue = yamlSplitKey(rest);
+        if (pair.ok) {
+          // compact mapping item: `- key: value` == `-\n  key: value`
+          const dash: YamlLine = new YamlLine();
+          dash.indent = indent;
+          dash.text = '-';
+          const entry: YamlLine = new YamlLine();
+          entry.indent = indent + 2;
+          entry.text = rest;
+          cur.lines.push(dash);
+          cur.lines.push(entry);
+          continue;
+        }
+      }
+    }
+    const line: YamlLine = new YamlLine();
+    line.indent = indent;
+    line.text = body;
+    cur.lines.push(line);
+  }
+  return cur;
+}
+
+function yamlParseBlock(cur: YamlCursor, indent: number): Object {
+  if (cur.pos >= cur.lines.length) {
+    return '';
+  }
+  const first: YamlLine = cur.lines[cur.pos];
+  const blockIndent: number = first.indent < indent ? indent : first.indent;
+  if (first.indent !== blockIndent) {
+    return '';
+  }
+  if (first.text === '-' || first.text.startsWith('- ')) {
+    const list: Object[] = [];
+    while (cur.pos < cur.lines.length) {
+      const line: YamlLine = cur.lines[cur.pos];
+      if (line.indent !== blockIndent) {
+        break;
+      }
+      if (!(line.text === '-' || line.text.startsWith('- '))) {
+        break;
+      }
+      const rest: string = line.text === '-' ? '' : line.text.substring(2).trim();
+      cur.pos++;
+      if (rest === '') {
+        if (cur.pos < cur.lines.length && cur.lines[cur.pos].indent > line.indent) {
+          list.push(yamlParseBlock(cur, cur.lines[cur.pos].indent));
+        } else {
+          list.push('');
+        }
+      } else {
+        const restFirst: string = rest.charAt(0);
+        if (restFirst === '{' || restFirst === '[') {
+          list.push(yamlFlowValue(rest, 0).value);
+        } else {
+          list.push(yamlScalarText(rest));
+        }
+      }
+    }
+    return list;
+  }
+  const map: Record<string, Object> = {};
+  while (cur.pos < cur.lines.length) {
+    const line: YamlLine = cur.lines[cur.pos];
+    if (line.indent !== blockIndent) {
+      break;
+    }
+    if (line.text === '-' || line.text.startsWith('- ')) {
+      break;
+    }
+    const pair: YamlKeyValue = yamlSplitKey(line.text);
+    cur.pos++;
+    if (!pair.ok || pair.key === '') {
+      continue;
+    }
+    if (pair.value !== '') {
+      const valFirst: string = pair.value.charAt(0);
+      if (valFirst === '{' || valFirst === '[') {
+        map[pair.key] = yamlFlowValue(pair.value, 0).value;
+      } else {
+        map[pair.key] = yamlScalarText(pair.value);
+      }
+    } else if (cur.pos < cur.lines.length && cur.lines[cur.pos].indent > line.indent) {
+      map[pair.key] = yamlParseBlock(cur, cur.lines[cur.pos].indent);
+    } else {
+      map[pair.key] = '';
+    }
+  }
+  return map;
+}
+
+function yamlParseDocument(text: string): Object {
+  const cur: YamlCursor = yamlPreprocess(text);
+  if (cur.lines.length === 0) {
+    return '';
+  }
+  return yamlParseBlock(cur, cur.lines[0].indent);
 }

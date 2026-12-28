@@ -342,6 +342,49 @@ export async function validateProfile(path: string): Promise<ConfigIssue[]> {
   return parseValidateIssues(result);
 }
 
+// ---- age-encrypted profiles (Gap 11 — FlClash controller.validateProfile) ---
+
+/** FlClash `File.isAgeEncrypted`: armored age header at the start of the file. */
+export function isAgeArmored(text: string): boolean {
+  return text.startsWith('-----BEGIN AGE ENCRYPTED FILE-----');
+}
+
+/**
+ * `config.decrypt {profile:{path}, key, output:{inline:true}}` → plaintext.
+ * Throws when the core rejects the key or the file is not a valid age message.
+ */
+export async function decryptProfileText(path: string, key: string): Promise<string> {
+  const result: Object | null = await ConcordCore.get().decryptConfig(path, key);
+  const rec = asRecord(result);
+  if (rec === null) {
+    return '';
+  }
+  const text = rec['text'];
+  return typeof text === 'string' ? text as string : '';
+}
+
+/** Saves `text` through DocumentViewPicker.save (returns true when written). */
+export async function saveTextFile(context: common.Context, fileName: string, text: string): Promise<boolean> {
+  try {
+    const options = new picker.DocumentSaveOptions();
+    options.newFileNames = [fileName];
+    const documentPicker = new picker.DocumentViewPicker(context);
+    const uris: string[] = await documentPicker.save(options);
+    if (uris.length === 0) {
+      return false;
+    }
+    const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    try {
+      fs.writeSync(file.fd, text);
+    } finally {
+      fs.closeSync(file);
+    }
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 /** `convert.subscription {profile:{path}}` → proxies (flattened raw JSON objects). */
 export async function convertSubscription(path: string): Promise<Object[]> {
   const ref: RpcParams = new Params().set('path', path).build();

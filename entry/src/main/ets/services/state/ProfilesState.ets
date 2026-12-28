@@ -9,18 +9,26 @@
  * the UI connects to a core / the state attaches).
  */
 import { common } from '@kit.AbilityKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import { AppStore } from '../AppStore';
 import { FeatureHost, FeatureState } from './FeatureState';
 import { ProfileItem } from '../Models';
+import { Strings, K } from '../Strings';
 import {
   DEFAULT_AUTO_UPDATE_MINUTES,
+  IconSet,
+  IconSetJson,
   ProfileMeta,
   ProfileMetaJson,
   ProfilesMetaFile,
+  ScriptEntry,
+  ScriptEntryJson,
   SubscriptionInfo,
   defaultLabelForUrl,
   isHttpUrl,
-  isShareLink
+  isShareLink,
+  parseIconSet
 } from '../models/ProfileModels';
 import {
   ApplyResult,
@@ -28,7 +36,10 @@ import {
   RecipeOptions,
   applyProfileWithRecipe,
   decodeLinks,
+  decryptProfileText,
+  ensureDir,
   fetchSubscription,
+  isAgeArmored,
   pickProfileFile,
   proxiesToYaml,
   readClipboardText,
@@ -68,6 +79,8 @@ export class ProfilesState extends FeatureState {
   private host: FeatureHost | null = null;
   private loaded: boolean = false;
   private metas: Map<string, ProfileMeta> = new Map<string, ProfileMeta>();
+  private scriptList: ScriptEntry[] = [];
+  private iconSetList: IconSet[] = [];
   private updating: Set<string> = new Set<string>();
   private autoTimer: number = -1;
   private autoRunning: boolean = false;
@@ -136,6 +149,24 @@ export class ProfilesState extends FeatureState {
               items[key] = json;
             }
           }
+          if (parsed.scripts !== undefined && Array.isArray(parsed.scripts)) {
+            const rawScripts: ScriptEntryJson[] = parsed.scripts as ScriptEntryJson[];
+            for (let i = 0; i < rawScripts.length; i++) {
+              const entry: ScriptEntry = ScriptEntry.fromJson(rawScripts[i]);
+              if (entry.id !== '') {
+                this.scriptList.push(entry);
+              }
+            }
+          }
+          if (parsed.iconSets !== undefined && Array.isArray(parsed.iconSets)) {
+            const rawSets: IconSetJson[] = parsed.iconSets as IconSetJson[];
+            for (let i = 0; i < rawSets.length; i++) {
+              const entry: IconSet = IconSet.fromJson(rawSets[i]);
+              if (entry.id !== '') {
+                this.iconSetList.push(entry);
+              }
+            }
+          }
         }
       } catch (err) {
         // corrupted meta file: start fresh, profiles.json is still intact
@@ -185,11 +216,20 @@ export class ProfilesState extends FeatureState {
     this.metas.forEach((meta: ProfileMeta, id: string) => {
       items[id] = meta.toJson();
     });
-    const payload: ProfilesMetaFile = {
-      selectedId: this.selectedId,
-      order: this.order,
-      items: items
-    };
+    const payload: ProfilesMetaFile = new ProfilesMetaFile();
+    payload.selectedId = this.selectedId;
+    payload.order = this.order;
+    payload.items = items;
+    const scripts: ScriptEntryJson[] = [];
+    for (let i = 0; i < this.scriptList.length; i++) {
+      scripts.push(this.scriptList[i].toJson());
+    }
+    payload.scripts = scripts;
+    const iconSets: IconSetJson[] = [];
+    for (let i = 0; i < this.iconSetList.length; i++) {
+      iconSets.push(this.iconSetList[i].toJson());
+    }
+    payload.iconSets = iconSets;
     writeProfileFile(this.metaPath(), JSON.stringify(payload));
   }
 
@@ -293,9 +333,20 @@ export class ProfilesState extends FeatureState {
     const meta: ProfileMeta = this.metaOf(item.id);
     const options: RecipeOptions = new RecipeOptions();
     options.trustInbounds = meta.trustInbounds;
-    options.scriptPath = meta.scriptPath;
+    options.scriptPath = this.resolvedScriptPath(meta);
     options.providersPath = meta.providersPath;
     return options;
+  }
+
+  /** Script bound to the profile: library script (`scriptId`) wins over a legacy file path. */
+  resolvedScriptPath(meta: ProfileMeta): string {
+    if (meta.scriptId !== '') {
+      const script: ScriptEntry | null = this.findScript(meta.scriptId);
+      if (script !== null && script.path !== '') {
+        return script.path;
+      }
+    }
+    return meta.scriptPath;
   }
 
   /**
@@ -310,6 +361,12 @@ export class ProfilesState extends FeatureState {
     }
     this.select(id);
     if (!this.store.core.isConnected()) {
+      return false;
+    }
+    const decryptError: string = await this.ensureDecrypted(item);
+    if (decryptError !== '') {
+      this.store.lastApplyError = decryptError;
+      this.touch();
       return false;
     }
     const options: RecipeOptions = this.recipeOptionsFor(item);
@@ -345,6 +402,11 @@ export class ProfilesState extends FeatureState {
       }
     } catch (err) {
       // selection falls back to the watch state
+    }
+    const decryptError: string = await this.ensureDecrypted(item);
+    if (decryptError !== '') {
+      this.store.lastApplyError = decryptError;
+      return false;
     }
     const result: ApplyResult = await applyProfileWithRecipe(item, this.recipeOptionsFor(item), this.currentSelection());
     if (result.ok) {
@@ -394,7 +456,7 @@ export class ProfilesState extends FeatureState {
   }
 
   /** Imports one subscription URL (http 200 + body). */
-  async importFromUrl(url: string, label: string = ''): Promise<ImportOutcome> {
+  async importFromUrl(url: string, label: string = '', ageKey: string = ''): Promise<ImportOutcome> {
     const outcome: ImportOutcome = new ImportOutcome();
     const trimmed: string = url.trim();
     if (!isHttpUrl(trimmed)) {
@@ -414,6 +476,26 @@ export class ProfilesState extends FeatureState {
       : (fetched.filename !== '' ? fetched.filename : defaultLabelForUrl(trimmed));
     const name: string = this.nextName(base);
     const item: ProfileItem = this.addProfile(name, fetched.content, 'url', trimmed, fetched.userinfo);
+    const key: string = ageKey.trim();
+    if (key !== '') {
+      this.metaOf(item.id).ageSecretKey = key;
+      this.persist();
+    }
+    if (isAgeArmored(fetched.content)) {
+      if (key === '') {
+        // Kept; the user supplies the age key on the edit page (FlClash asks on download).
+        outcome.ok = true;
+        outcome.profileId = item.id;
+        outcome.message = Strings.t(K.ageSecretKeyRequiredTip);
+        return outcome;
+      }
+      const decryptError: string = await this.ensureDecrypted(item);
+      if (decryptError !== '') {
+        this.removeProfile(item.id);
+        outcome.message = decryptError;
+        return outcome;
+      }
+    }
     outcome.ok = true;
     outcome.profileId = item.id;
     outcome.message = name;
@@ -545,13 +627,92 @@ export class ProfilesState extends FeatureState {
     return this.importFromText(text, '');
   }
 
-  /** Custom profile: creates the record; WS3b's custom_profile editor edits its content. */
-  addCustomProfile(label: string): string {
-    const name: string = this.nextName(label.trim() !== '' ? label.trim() : 'Custom');
-    const item: ProfileItem = this.addProfile(name, 'proxies: []\nproxy-groups: []\nrules: []\n', 'custom', '', null);
+  // ---- custom profile content (D-1) -----------------------------------------
+
+  /** Reads the profile file text ('' when missing). */
+  readProfileText(id: string): string {
+    const item: ProfileItem | undefined = this.find(id);
+    if (item === undefined) {
+      return '';
+    }
+    return readTextFile(item.path);
+  }
+
+  /**
+   * Writes new YAML back into an existing profile (custom-profile edit): same
+   * path, updated name (meta.label) + updatedAt, re-applied when selected.
+   */
+  writeProfileContent(id: string, name: string, content: string): boolean {
+    const item: ProfileItem | undefined = this.find(id);
+    if (item === undefined) {
+      return false;
+    }
+    if (!writeProfileFile(item.path, content)) {
+      return false;
+    }
+    const label: string = name.trim();
+    if (label !== '') {
+      item.name = label;
+      this.metaOf(id).label = label;
+    }
+    item.updatedAt = Date.now();
+    this.persist();
+    this.touch();
+    this.reapplyIfSelected(id).catch(() => {
+      // apply errors land in AppStore.lastApplyError
+    });
+    return true;
+  }
+
+  /** Creates exactly one new custom profile from the builder's YAML. */
+  createCustomProfile(name: string, content: string): string {
+    const trimmed: string = name.trim();
+    const unique: string = this.nextName(trimmed !== '' ? trimmed : 'Custom');
+    const item: ProfileItem = this.addProfile(unique, content, 'custom', '', null);
     this.metaOf(item.id).autoUpdate = false;
     this.persist();
+    this.touch();
     return item.id;
+  }
+
+  // ---- age-encrypted profiles (Gap 11) --------------------------------------
+
+  /**
+   * FlClash `controller.validateProfile`: an age-encrypted profile file is
+   * rewritten in place with its plaintext (`config.decrypt`) before it is
+   * validated / applied. Returns '' on success (or when nothing to do), else
+   * the error text.
+   */
+  async ensureDecrypted(item: ProfileItem): Promise<string> {
+    const text: string = readTextFile(item.path);
+    if (!isAgeArmored(text)) {
+      return '';
+    }
+    const key: string = this.metaOf(item.id).ageSecretKey.trim();
+    if (key === '') {
+      return Strings.t(K.ageSecretKeyRequiredTip);
+    }
+    try {
+      const plain: string = await decryptProfileText(item.path, key);
+      if (plain.trim() === '') {
+        return 'decrypt failed';
+      }
+      if (!writeProfileFile(item.path, plain)) {
+        return 'write failed';
+      }
+      item.updatedAt = Date.now();
+      this.persist();
+      this.touch();
+      return '';
+    } catch (err) {
+      return err instanceof Error ? err.message : 'decrypt failed';
+    }
+  }
+
+  setAgeSecretKey(id: string, key: string): void {
+    this.metaOf(id).ageSecretKey = key.trim();
+    this.persist();
+    this.touch();
   }
 
   // ---- update (re-fetch subscription + userinfo) ---------------------------
@@ -573,6 +734,13 @@ export class ProfilesState extends FeatureState {
       }
       if (!writeProfileFile(item.path, fetched.content)) {
         return false;
+      }
+      if (isAgeArmored(fetched.content)) {
+        const decryptError: string = await this.ensureDecrypted(item);
+        if (decryptError !== '') {
+          this.message = decryptError;
+          return false;
+        }
       }
       const meta: ProfileMeta = this.metaOf(id);
       const now: number = Date.now();
@@ -664,6 +832,20 @@ export class ProfilesState extends FeatureState {
 
   setScriptPath(id: string, path: string): void {
     this.metaOf(id).scriptPath = path;
+    if (path !== '') {
+      this.metaOf(id).scriptId = '';
+    }
+    this.persist();
+    this.touch();
+  }
+
+  /** Binds a script-library script to a profile ('' = none). */
+  setScriptId(id: string, scriptId: string): void {
+    const meta: ProfileMeta = this.metaOf(id);
+    meta.scriptId = scriptId;
+    if (scriptId !== '') {
+      meta.scriptPath = '';
+    }
     this.persist();
     this.touch();
   }
@@ -727,6 +909,322 @@ export class ProfilesState extends FeatureState {
     ids[idx] = ids[target];
     ids[target] = moved;
     this.reorder(ids);
+  }
+
+  // ---- script library (T6 — FlClash `views/config/scripts.dart`) -----------
+
+  get scripts(): ScriptEntry[] {
+    this.tryLoad();
+    return this.scriptList;
+  }
+
+  findScript(id: string): ScriptEntry | null {
+    this.tryLoad();
+    for (let i = 0; i < this.scriptList.length; i++) {
+      if (this.scriptList[i].id === id) {
+        return this.scriptList[i];
+      }
+    }
+    return null;
+  }
+
+  private uniqueScriptName(base: string): string {
+    let name: string = base;
+    let n: number = 2;
+    while (this.scriptList.some((s: ScriptEntry) => s.name === name)) {
+      name = base + ' ' + n.toString();
+      n++;
+    }
+    return name;
+  }
+
+  private scriptFilePath(id: string): string {
+    const dir: string = this.store.filesDir + '/scripts';
+    if (!ensureDir(dir)) {
+      return '';
+    }
+    return dir + '/' + id + '.js';
+  }
+
+  scriptContent(id: string): string {
+    const script: ScriptEntry | null = this.findScript(id);
+    if (script === null || script.path === '') {
+      return '';
+    }
+    return readTextFile(script.path);
+  }
+
+  /** Adds a script to the library and writes its file. */
+  addScript(name: string, content: string, url: string = ''): ScriptEntry | null {
+    this.tryLoad();
+    if (this.store.filesDir === '') {
+      return null;
+    }
+    const id: string = util.generateRandomUUID(false);
+    const path: string = this.scriptFilePath(id);
+    if (path === '' || !writeProfileFile(path, content)) {
+      return null;
+    }
+    const entry: ScriptEntry = new ScriptEntry();
+    entry.id = id;
+    const base: string = name.trim() !== '' ? name.trim() : 'Script';
+    entry.name = this.uniqueScriptName(base);
+    entry.url = url.trim();
+    entry.path = path;
+    entry.lastUpdateMs = Date.now();
+    this.scriptList.push(entry);
+    this.persist();
+    this.touch();
+    return entry;
+  }
+
+  updateScriptContent(id: string, content: string): boolean {
+    const script: ScriptEntry | null = this.findScript(id);
+    if (script === null) {
+      return false;
+    }
+    if (script.path === '') {
+      script.path = this.scriptFilePath(id);
+    }
+    if (script.path === '' || !writeProfileFile(script.path, content)) {
+      return false;
+    }
+    script.lastUpdateMs = Date.now();
+    this.persist();
+    this.touch();
+    return true;
+  }
+
+  renameScript(id: string, name: string): void {
+    const script: ScriptEntry | null = this.findScript(id);
+    const trimmed: string = name.trim();
+    if (script === null || trimmed === '') {
+      return;
+    }
+    script.name = trimmed;
+    this.persist();
+    this.touch();
+  }
+
+  setScriptUrl(id: string, url: string): void {
+    const script: ScriptEntry | null = this.findScript(id);
+    if (script === null) {
+      return;
+    }
+    script.url = url.trim();
+    this.persist();
+    this.touch();
+  }
+
+  /** Re-downloads a remote script into its cached file. */
+  async syncScript(id: string): Promise<boolean> {
+    const script: ScriptEntry | null = this.findScript(id);
+    if (script === null || script.url === '') {
+      return false;
+    }
+    const fetched = await fetchSubscription(script.url);
+    if (!fetched.ok) {
+      this.message = fetched.error !== '' ? fetched.error : 'download failed';
+      this.touch();
+      return false;
+    }
+    if (script.path === '') {
+      script.path = this.scriptFilePath(id);
+    }
+    if (script.path === '' || !writeProfileFile(script.path, fetched.content)) {
+      this.message = 'write failed';
+      this.touch();
+      return false;
+    }
+    script.lastUpdateMs = Date.now();
+    this.persist();
+    this.touch();
+    return true;
+  }
+
+  private unlinkQuiet(path: string): void {
+    if (path === '') {
+      return;
+    }
+    try {
+      fs.unlinkSync(path);
+    } catch (err) {
+      // already gone
+    }
+  }
+
+  removeScript(id: string): void {
+    let idx: number = -1;
+    for (let i = 0; i < this.scriptList.length; i++) {
+      if (this.scriptList[i].id === id) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      return;
+    }
+    const removed: ScriptEntry = this.scriptList[idx];
+    this.scriptList.splice(idx, 1);
+    this.metas.forEach((meta: ProfileMeta) => {
+      if (meta.scriptId === id) {
+        meta.scriptId = '';
+      }
+    });
+    this.unlinkQuiet(removed.path);
+    this.persist();
+    this.touch();
+  }
+
+  moveScript(id: string, delta: number): void {
+    let idx: number = -1;
+    for (let i = 0; i < this.scriptList.length; i++) {
+      if (this.scriptList[i].id === id) {
+        idx = i;
+        break;
+      }
+    }
+    const target: number = idx + delta;
+    if (idx < 0 || target < 0 || target >= this.scriptList.length) {
+      return;
+    }
+    const moved: ScriptEntry = this.scriptList[idx];
+    this.scriptList[idx] = this.scriptList[target];
+    this.scriptList[target] = moved;
+    this.persist();
+    this.touch();
+  }
+
+  // ---- icon sets (T4 — FlClash `views/config/icon_sets.dart`) --------------
+
+  get iconSets(): IconSet[] {
+    this.tryLoad();
+    return this.iconSetList;
+  }
+
+  findIconSet(id: string): IconSet | null {
+    this.tryLoad();
+    for (let i = 0; i < this.iconSetList.length; i++) {
+      if (this.iconSetList[i].id === id) {
+        return this.iconSetList[i];
+      }
+    }
+    return null;
+  }
+
+  private uniqueIconSetName(base: string): string {
+    let name: string = base;
+    let n: number = 2;
+    while (this.iconSetList.some((s: IconSet) => s.name === name)) {
+      name = base + ' ' + n.toString();
+      n++;
+    }
+    return name;
+  }
+
+  /**
+   * Adds (or updates, when the URL matches) an icon set from gallery JSON.
+   * Returns the id, or '' when the content is not a valid icon set.
+   */
+  addIconSet(name: string, content: string, url: string = ''): string {
+    this.tryLoad();
+    const parsed: IconSet | null = parseIconSet(content);
+    if (parsed === null) {
+      return '';
+    }
+    const trimmedUrl: string = url.trim();
+    if (trimmedUrl !== '') {
+      for (let i = 0; i < this.iconSetList.length; i++) {
+        const existing: IconSet = this.iconSetList[i];
+        if (existing.url === trimmedUrl) {
+          existing.icons = parsed.icons;
+          existing.lastUpdateMs = Date.now();
+          if (name.trim() !== '') {
+            existing.name = name.trim();
+          } else if (existing.name === '' && parsed.name !== '') {
+            existing.name = parsed.name;
+          }
+          this.persist();
+          this.touch();
+          return existing.id;
+        }
+      }
+    }
+    const id: string = util.generateRandomUUID(false);
+    const base: string = name.trim() !== '' ? name.trim() : (parsed.name !== '' ? parsed.name : 'Icon set');
+    parsed.id = id;
+    parsed.name = this.uniqueIconSetName(base);
+    parsed.url = trimmedUrl;
+    parsed.lastUpdateMs = Date.now();
+    this.iconSetList.push(parsed);
+    this.persist();
+    this.touch();
+    return id;
+  }
+
+  /** Downloads + parses an icon gallery URL. '' on failure (see `message`). */
+  async importIconSetFromUrl(url: string, name: string = ''): Promise<string> {
+    const trimmed: string = url.trim();
+    if (!isHttpUrl(trimmed)) {
+      this.message = 'Invalid URL';
+      return '';
+    }
+    const fetched = await fetchSubscription(trimmed);
+    if (!fetched.ok) {
+      this.message = fetched.error !== '' ? fetched.error : 'download failed';
+      return '';
+    }
+    const id: string = this.addIconSet(name, fetched.content, trimmed);
+    if (id === '') {
+      this.message = Strings.t(K.invalidIconSet);
+    }
+    return id;
+  }
+
+  async syncIconSet(id: string): Promise<boolean> {
+    const set: IconSet | null = this.findIconSet(id);
+    if (set === null || set.url === '') {
+      return false;
+    }
+    const fetched = await fetchSubscription(set.url);
+    if (!fetched.ok) {
+      this.message = fetched.error !== '' ? fetched.error : 'download failed';
+      this.touch();
+      return false;
+    }
+    const parsed: IconSet | null = parseIconSet(fetched.content);
+    if (parsed === null) {
+      this.message = Strings.t(K.invalidIconSet);
+      this.touch();
+      return false;
+    }
+    set.icons = parsed.icons;
+    set.lastUpdateMs = Date.now();
+    this.persist();
+    this.touch();
+    return true;
+  }
+
+  renameIconSet(id: string, name: string): void {
+    const set: IconSet | null = this.findIconSet(id);
+    const trimmed: string = name.trim();
+    if (set === null || trimmed === '') {
+      return;
+    }
+    set.name = trimmed;
+    this.persist();
+    this.touch();
+  }
+
+  removeIconSet(id: string): void {
+    for (let i = 0; i < this.iconSetList.length; i++) {
+      if (this.iconSetList[i].id === id) {
+        this.iconSetList.splice(i, 1);
+        this.persist();
+        this.touch();
+        return;
+      }
+    }
   }
 
   // ---- auto-update scheduler (foreground only) -----------------------------

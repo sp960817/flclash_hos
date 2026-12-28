@@ -63,6 +63,12 @@ export struct ProfilePreviewPage {
       return;
     }
     this.title = item.name;
+    const decryptError: string = await this.state.ensureDecrypted(item);
+    if (decryptError !== '') {
+      this.loading = false;
+      this.error = decryptError;
+      return;
+    }
     const recipe: Recipe | null = this.recipe();
     if (recipe === null) {
       this.loading = false;

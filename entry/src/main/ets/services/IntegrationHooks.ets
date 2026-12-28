@@ -21,7 +21,7 @@
  * process AFTER AppStore.init(filesDir, ...) in BOTH processes that apply a
  * profile: EntryAbility (UI) and VpnExtension (extension process).
  */
-import { OverrideRecipePatch, OverrideState } from './state/OverrideState';
+import { OVERRIDE_DEFAULT_PROFILE, OverrideRecipePatch, OverrideState } from './state/OverrideState';
 import { PatchCondition, PatchEntry, RecipeHooks } from './Recipe';
 
 /** RFC 6901 JSON Pointer → path segments (inverse of Recipe.pointerOf). */
@@ -97,23 +97,52 @@ export function patchEntryFromJson(entry: Record<string, Object>): PatchEntry | 
   return null;
 }
 
-/** WS2 overrides for `profileId` converted to WS3 PatchEntry objects. */
+/**
+ * WS2 overrides for `profileId` converted to WS3 PatchEntry objects.
+ *
+ * Gap 10 / D-4: overrides edited while no profile was selected live in the
+ * app-wide `'default'` bucket (`OVERRIDE_DEFAULT_PROFILE`). They are merged
+ * here first, then the profile's own bucket — so a profile-specific value
+ * overrides the app-wide one for the same key, and the default bucket always
+ * reaches the recipe (FlClash's global override entries apply to every profile).
+ */
 export function overridePatchEntries(profileId: string): PatchEntry[] {
   const out: PatchEntry[] = [];
-  let patch: OverrideRecipePatch | null = null;
-  try {
-    patch = OverrideState.get().getOverridePatch(profileId);
-  } catch (err) {
-    return out;
-  }
-  if (patch === null) {
-    return out;
-  }
-  for (let i = 0; i < patch.entries.length; i++) {
-    const converted: PatchEntry | null = patchEntryFromJson(patch.entries[i]);
-    if (converted !== null) {
-      out.push(converted);
+  const state: OverrideState = OverrideState.get();
+  const seenDefault: Set<string> = new Set<string>();
+  const addBucket = (bucket: string): void => {
+    let patch: OverrideRecipePatch | null = null;
+    try {
+      patch = state.getOverridePatch(bucket);
+    } catch (err) {
+      patch = null;
     }
+    if (patch === null) {
+      return;
+    }
+    for (let i = 0; i < patch.entries.length; i++) {
+      const raw: Record<string, Object> = patch.entries[i];
+      const converted: PatchEntry | null = patchEntryFromJson(raw);
+      if (converted === null) {
+        continue;
+      }
+      if (bucket !== OVERRIDE_DEFAULT_PROFILE) {
+        out.push(converted);
+      } else {
+        // Keep identical default entries once (an entry can come from both the
+        // per-profile loop and the global UA/hosts sections of getOverridePatch).
+        const key: string = JSON.stringify(converted.toJson());
+        if (seenDefault.has(key)) {
+          continue;
+        }
+        seenDefault.add(key);
+        out.push(converted);
+      }
+    }
+  };
+  addBucket(OVERRIDE_DEFAULT_PROFILE);
+  if (profileId !== '' && profileId !== OVERRIDE_DEFAULT_PROFILE) {
+    addBucket(profileId);
   }
   return out;
 }
