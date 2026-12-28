@@ -293,7 +293,7 @@ napi_value Init(napi_env env, napi_value exports) {
 
 }  // namespace
 
-static napi_module g_module = {1, 0, nullptr, Init, "concord", nullptr, {0}};
+static napi_module g_module = {1, 0, nullptr, Init, "concordbridge", nullptr, {0}};
 
 extern "C" __attribute__((constructor)) void RegisterConcordModule(void) {
   napi_module_register(&g_module);

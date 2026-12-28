@@ -11,7 +11,7 @@
  * RPC method names and parameter shapes follow FlClash v0.9.7
  * lib/core/api/rpc_core_api.dart.
  */
-import native from 'libconcord.so';
+import native from 'libconcordbridge.so';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { JsonRpcClient, RpcParams, bytesToHex } from './JsonRpc';
 import {

@@ -6,6 +6,6 @@
   "author": "",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "libconcord.so": "file:./src/main/cpp/types/libconcord"
+    "libconcordbridge.so": "file:./src/main/cpp/types/libconcordbridge"
   }
 }

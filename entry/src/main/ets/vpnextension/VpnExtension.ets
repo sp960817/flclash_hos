@@ -19,7 +19,7 @@ import { VpnExtensionAbility } from '@kit.NetworkKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import native from 'libconcord.so';
+import native from 'libconcordbridge.so';
 import { ConcordCore } from '../services/ConcordCore';
 import { AppStore } from '../services/AppStore';
 import { ProfileItem } from '../services/Models';

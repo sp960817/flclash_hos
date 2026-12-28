@@ -70,6 +70,12 @@ export CFLAGS_aarch64_unknown_linux_ohos="--sysroot=$SDK_NATIVE/sysroot"
 export CXXFLAGS_aarch64_unknown_linux_ohos="--sysroot=$SDK_NATIVE/sysroot"
 export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-unknown-linux-ohos --sysroot=$SDK_NATIVE/sysroot -I$SDK_NATIVE/sysroot/usr/include"
 export BORING_BSSL_SYSROOT="$SDK_NATIVE/sysroot"
+# The OHOS NDK ships libc++ (no libstdc++); some C++ dependents emit -lstdc++.
+LINKSTUB="$ROOT/core/linklibs"
+mkdir -p "$LINKSTUB"
+ln -sf "$SDK_NATIVE/llvm/lib/aarch64-linux-ohos/libc++_shared.so" "$LINKSTUB/libstdc++.so"
+ln -sf "$SDK_NATIVE/llvm/lib/aarch64-linux-ohos/libc++_shared.so" "$LINKSTUB/libc++_shared.so"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS="-L native=$SDK_NATIVE/llvm/lib/aarch64-linux-ohos -L native=$LINKSTUB"
 export AWS_LC_SYS_NO_JITTER_ENTROPY=1
 
 # ---- 3. Build --------------------------------------------------------------
