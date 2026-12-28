@@ -11,6 +11,7 @@
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
+import { AppStore } from '../../services/AppStore';
 import { cardStore, DashboardState } from '../../services/state/DashboardState';
 import { ProfilesState } from '../../services/state/ProfilesState';
 import { flagEmoji, groupCount, speedText, trafficText } from '../../services/models/DashboardModels';
@@ -583,17 +584,55 @@ export struct ProfilesCard {
     return cardStore(this.rev).profiles.slice(0, 4);
   }
 
-  private pick(item: ProfileItem): void {
-    if (item.id === cardStore(this.rev).selectedProfileId) {
+  @State applyingId: string = '';
+  @State failedId: string = '';
+  @State applyError: string = '';
+
+  private selectionLabel(): string {
+    const store: AppStore = cardStore(this.rev);
+    if (this.applyingId !== '' && this.applyingId === store.selectedProfileId) {
+      return Strings.t(K.loading);
+    }
+    // Offline selection is persisted even though applyProfile returns false.
+    if (!store.core.isConnected() || !isEngineRunning(store.engineStatus)
+      || store.lastApplyError !== '' || this.failureText() !== '') {
+      return '✓';
+    }
+    return Strings.t(K.running);
+  }
+
+  private failureText(): string {
+    const store: AppStore = cardStore(this.rev);
+    if (!store.core.isConnected() || this.failedId !== store.selectedProfileId) {
+      return '';
+    }
+    // A successful reapply from the Profiles tab clears the shared error.
+    return this.applyError !== '' ? this.applyError : store.lastApplyError;
+  }
+
+  private async pick(item: ProfileItem): Promise<void> {
+    const store: AppStore = cardStore(this.rev);
+    if (this.applyingId !== '' || (item.id === store.selectedProfileId
+      && this.failureText() === '' && store.lastApplyError === '')) {
       return;
     }
-    // WS3's recipe-aware apply (source + script/providers + override patch), so a
-    // quick switch from the dashboard behaves like the Profiles tab.
-    ProfilesState.ensure().applyProfile(item.id).then(() => {
-      cardStore(this.rev).notify();
-    }).catch(() => {
-      // applyProfile records its failure in lastApplyError
-    });
+    this.applyingId = item.id;
+    this.failedId = '';
+    this.applyError = '';
+    const online: boolean = store.core.isConnected();
+    const profiles: ProfilesState = ProfilesState.ensure();
+    try {
+      const applied: boolean = await profiles.applyProfile(item.id);
+      if (!applied && online && store.core.isConnected()) {
+        this.failedId = item.id;
+        this.applyError = store.lastApplyError === '' ? profiles.lastError() : '';
+      }
+    } catch (err) {
+      this.failedId = item.id;
+      this.applyError = err instanceof Error ? err.message : profiles.lastError();
+    } finally {
+      this.applyingId = '';
+    }
   }
 
   build() {
@@ -643,7 +682,7 @@ export struct ProfilesCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             if (item.id === cardStore(this.rev).selectedProfileId) {
-              Text(Strings.t(K.running))
+              Text(this.selectionLabel())
                 .fontSize(this.theme.scaled(11))
                 .fontColor(this.theme.colors.primary)
                 .fontFamily(this.theme.fontFamily)
@@ -655,6 +694,13 @@ export struct ProfilesCard {
             this.pick(item);
           })
         }, (item: ProfileItem) => JSON.stringify([item.id, item.name]))
+        if (this.failureText() !== '') {
+          Text(this.failureText())
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+        }
       }
     }
     .width('100%')
