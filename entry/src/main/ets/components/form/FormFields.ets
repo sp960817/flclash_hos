@@ -14,7 +14,7 @@
  * The component never mutates the `fields` array: every change produces a
  * cloned FormField and reports it through `onFieldChange`.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { FormField, FormOption, cloneFormField, formChoiceLabel, formListSummary, formMapSummary,
   replaceFormChild } from './FormTypes';
@@ -339,12 +339,13 @@ export struct FormFields {
   @Builder
   groupCaption(caption: string) {
     Text(caption)
-      .fontSize(this.theme.scaled(13))
+      .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
       .fontWeight(FontWeight.Medium)
-      .fontColor(this.theme.colors.primary)
+      .fontColor(this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
+      .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
       .width('100%')
-      .padding({ left: 4, top: 14, bottom: 2 })
+      .padding({ left: 4, right: 4, top: 14, bottom: 6 })
   }
 
   @Builder
@@ -392,9 +393,10 @@ export struct FormFields {
     } else if (f.kind === 'segmented') {
       Column({ space: 4 }) {
         Text(f.title)
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .width('100%')
         SegmentedControl({
           options: this.optionLabels(f),
@@ -408,9 +410,10 @@ export struct FormFields {
         })
         if (f.hint !== '') {
           Text(f.hint)
-            .fontSize(this.theme.scaled(12))
+            .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
             .width('100%')
         }
       }
@@ -475,9 +478,10 @@ export struct FormFields {
       ForEach(this.sheetField.options, (opt: FormOption) => {
         Row() {
           Text(opt.label)
-            .fontSize(this.theme.scaled(16))
+            .fontSize(this.theme.scaled(ThemeType.BODY))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
             .layoutWeight(1)
           if (opt.value === this.sheetField.choice) {
             Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
@@ -499,7 +503,7 @@ export struct FormFields {
     Column({ space: 8 }) {
       if (this.draftList.length === 0) {
         Text(Strings.t(K.none))
-          .fontSize(this.theme.scaled(14))
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
@@ -508,9 +512,10 @@ export struct FormFields {
       ForEach(this.draftList, (item: string, index: number) => {
         Row({ space: 6 }) {
           Text(item)
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.BODY))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -545,11 +550,12 @@ export struct FormFields {
       Row({ space: 8 }) {
         TextInput({ text: this.addText, placeholder: this.sheetField.placeholder !== '' ? this.sheetField.placeholder : Strings.t(K.add) })
           .type(this.listTargetNumeric() ? InputType.Number : InputType.Normal)
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
-          .placeholderColor(this.theme.colors.outline)
+          .placeholderColor(this.theme.colors.onSurfaceVariant)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .borderRadius(12)
+          .height(44)
           .layoutWeight(1)
           .onChange((v: string) => {
             this.addText = v;
@@ -568,9 +574,10 @@ export struct FormFields {
 
       if (this.sheetError !== '') {
         Text(this.sheetError)
-          .fontSize(this.theme.scaled(12))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontColor(this.theme.colors.error)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .width('100%')
       }
       ActionButton({
@@ -590,7 +597,7 @@ export struct FormFields {
     Column({ space: 8 }) {
       if (this.draftKeys.length === 0) {
         Text(Strings.t(K.none))
-          .fontSize(this.theme.scaled(14))
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
@@ -600,15 +607,17 @@ export struct FormFields {
         Row({ space: 8 }) {
           Column({ space: 2 }) {
             Text(key)
-              .fontSize(this.theme.scaled(15))
+              .fontSize(this.theme.scaled(ThemeType.BODY))
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.draftValues[index])
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -645,22 +654,24 @@ export struct FormFields {
 
       Column({ space: 6 }) {
         TextInput({ text: this.addKey, placeholder: Strings.t(K.key) })
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
-          .placeholderColor(this.theme.colors.outline)
+          .placeholderColor(this.theme.colors.onSurfaceVariant)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .borderRadius(12)
+          .height(44)
           .width('100%')
           .onChange((v: string) => {
             this.addKey = v;
           })
         Row({ space: 8 }) {
           TextInput({ text: this.addValue, placeholder: Strings.t(K.value) })
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.BODY))
             .fontColor(this.theme.colors.onSurface)
-            .placeholderColor(this.theme.colors.outline)
+            .placeholderColor(this.theme.colors.onSurfaceVariant)
             .backgroundColor(this.theme.colors.surfaceContainer)
             .borderRadius(12)
+            .height(44)
             .layoutWeight(1)
             .onChange((v: string) => {
               this.addValue = v;
@@ -681,9 +692,10 @@ export struct FormFields {
 
       if (this.sheetError !== '') {
         Text(this.sheetError)
-          .fontSize(this.theme.scaled(12))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontColor(this.theme.colors.error)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .width('100%')
       }
       ActionButton({
@@ -714,9 +726,10 @@ export struct FormFields {
         } else if (child.kind === 'select' || child.kind === 'segmented') {
           Column({ space: 4 }) {
             Text(child.title)
-              .fontSize(this.theme.scaled(15))
+              .fontSize(this.theme.scaled(ThemeType.BODY))
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
               .width('100%')
             SegmentedControl({
               options: this.optionLabels(child),
@@ -728,9 +741,10 @@ export struct FormFields {
             })
             if (child.hint !== '') {
               Text(child.hint)
-                .fontSize(this.theme.scaled(12))
+                .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
                 .fontColor(this.theme.colors.onSurfaceVariant)
                 .fontFamily(this.theme.fontFamily)
+                .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
                 .width('100%')
             }
           }

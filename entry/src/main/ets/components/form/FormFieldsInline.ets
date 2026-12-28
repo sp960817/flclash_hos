@@ -5,7 +5,7 @@
  * overrides" section). List / map / select / nested fields are skipped here —
  * use FormFields for those.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 import { FormField, cloneFormField } from './FormTypes';
 import { FormRow } from '../common/FormRow';
 import { SwitchRow } from '../common/SwitchRow';
@@ -100,9 +100,10 @@ export struct FormFieldsInline {
     } else if (f.kind === 'segmented') {
       Column({ space: 4 }) {
         Text(f.title)
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .width('100%')
         SegmentedControl({
           options: this.labels(f),
@@ -116,9 +117,10 @@ export struct FormFieldsInline {
         })
         if (f.hint !== '') {
           Text(f.hint)
-            .fontSize(this.theme.scaled(12))
+            .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
             .width('100%')
         }
       }

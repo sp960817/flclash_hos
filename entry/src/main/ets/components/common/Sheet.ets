@@ -6,9 +6,12 @@
  *     Sheet({ visible: $$this.sheetVisible, title: 'Title' }) { ...content... }
  *   }
  *
- * Tapping the scrim or the grabber closes it. Content scrolls when tall.
+ * Tapping the scrim or the close button closes it. Content scrolls when tall.
+ * Panel takes the page level in light and one level up in dark (FlClash
+ * elevated sheets); rounded top corners 32.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeRadius, ThemeType } from '../../services/ThemeManager';
+import { Glyph } from './Glyph';
 
 @Component
 export struct BottomSheet {
@@ -40,6 +43,10 @@ export struct BottomSheet {
     return this.maxHeightRatio;
   }
 
+  private maxHeightValue(): string {
+    return Math.round(this.ratio() * 100).toString() + '%';
+  }
+
   build() {
     if (this.visible) {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -57,31 +64,40 @@ export struct BottomSheet {
           if (this.showHandle) {
             Row()
               .width(36)
-              .height(4)
-              .borderRadius(2)
+              .height(5)
+              .borderRadius(2.5)
               .backgroundColor(this.theme.colors.outlineVariant)
-              .margin({ top: 10, bottom: 4 })
+              .margin({ top: 8, bottom: 4 })
           }
           if (this.title !== '') {
             Row() {
+              Row() {
+                Glyph({ icon: $r('app.media.ic_close'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+              }
+              .width(36)
+              .height(36)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(18)
+              .onClick(() => {
+                this.close();
+              })
               Text(this.title)
-                .fontSize(this.theme.scaled(18))
+                .fontSize(this.theme.scaled(ThemeType.HEADLINE))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
                 .fontFamily(this.theme.fontFamily)
+                .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
+                .textAlign(TextAlign.Center)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Image($r('app.media.ic_close'))
-                .width(20)
-                .height(20)
-                .fillColor(this.theme.colors.onSurfaceVariant)
-                .objectFit(ImageFit.Contain)
-                .padding(6)
-                .onClick(() => {
-                  this.close();
-                })
+              Row()
+                .width(36)
+                .height(36)
             }
             .width('100%')
-            .padding({ left: 20, right: 12, top: 8, bottom: 8 })
+            .height(52)
+            .padding({ left: 10, right: 10 })
             .alignItems(VerticalAlign.Center)
           }
           Scroll() {
@@ -95,11 +111,11 @@ export struct BottomSheet {
           .constraintSize({ maxHeight: '100%' })
         }
         .width('100%')
-        .constraintSize({ maxHeight: '92%' })
-        .borderRadius({ topLeft: 26, topRight: 26 })
-        .backgroundColor(this.theme.colors.surface)
-        .shadow({ radius: 24, color: '#33000000', offsetY: -4 })
-        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 200, curve: Curve.EaseOut }))
+        .constraintSize({ maxHeight: this.maxHeightValue() })
+        .borderRadius({ topLeft: ThemeRadius.SHEET, topRight: ThemeRadius.SHEET })
+        .backgroundColor(this.theme.sheetColor())
+        .shadow({ radius: 24, color: '#26000000', offsetY: -4 })
+        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 220, curve: Curve.EaseOut }))
       }
       .width('100%')
       .height('100%')

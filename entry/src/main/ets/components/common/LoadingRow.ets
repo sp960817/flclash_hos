@@ -1,7 +1,7 @@
 /**
  * Inline loading indicator with optional label.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
 @Component
 export struct LoadingRow {
@@ -17,9 +17,10 @@ export struct LoadingRow {
         .color(this.theme.colors.primary)
       if (this.label !== '') {
         Text(this.label)
-          .fontSize(this.theme.scaled(14))
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
       }
     }
     .width('100%')

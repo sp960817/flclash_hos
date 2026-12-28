@@ -1,8 +1,12 @@
 /**
  * Segmented control (single choice among 2-4 options) and wrapping choice
  * chips (single or multi select).
+ *
+ * Segmented control follows FlClash's prism_ui sizing: 44 high, 4 inset,
+ * 15 pt labels, 36 high thumb (radius 18), capsule track (radius 22), thumb
+ * solid primary with onPrimary labels.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
 /** options: display labels; values: stable keys sent back through onSelect. */
 @Component
@@ -18,40 +22,36 @@ export struct SegmentedControl {
     return index < this.values.length ? this.values[index] : this.options[index];
   }
 
-  private selectedIndex(): number {
-    for (let i = 0; i < this.options.length; i++) {
-      if (this.valueAt(i) === this.selected) {
-        return i;
-      }
-    }
-    return 0;
-  }
-
   build() {
     Row() {
       ForEach(this.options, (label: string, index: number) => {
-        Text(label)
-          .fontSize(this.theme.scaled(14))
-          .fontWeight(this.valueAt(index) === this.selected ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.valueAt(index) === this.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-          .padding({ top: 9, bottom: 9, left: 6, right: 6 })
-          .borderRadius(14)
-          .backgroundColor(this.valueAt(index) === this.selected ? this.theme.colors.primary : '#00000000')
-          .onClick(() => {
-            this.onSelect(this.valueAt(index));
-          })
+        Row() {
+          Text(label)
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
+            .fontWeight(this.valueAt(index) === this.selected ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.valueAt(index) === this.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .height(36)
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(18)
+        .backgroundColor(this.valueAt(index) === this.selected ? this.theme.colors.primary : '#00000000')
+        .onClick(() => {
+          this.onSelect(this.valueAt(index));
+        })
       }, (label: string, index: number) => {
         return this.valueAt(index) + ':' + index;
       })
     }
     .width('100%')
+    .height(44)
     .padding(4)
-    .borderRadius(18)
+    .borderRadius(22)
     .backgroundColor(this.theme.colors.surfaceContainer)
   }
 }
@@ -103,10 +103,11 @@ export struct ChoiceChips {
     Flex({ wrap: this.wrap ? FlexWrap.Wrap : FlexWrap.NoWrap }) {
       ForEach(this.options, (label: string, index: number) => {
         Text(label)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
           .fontWeight(this.isSelected(index) ? FontWeight.Medium : FontWeight.Normal)
           .fontColor(this.isSelected(index) ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
           .maxLines(1)
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .margin({ right: 8, bottom: 8 })

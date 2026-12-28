@@ -17,10 +17,11 @@
  * Dark mode is applied for real: `ApplicationContext.setColorMode` switches the
  * app's resource qualifier, so `$r('app.color.*')` (light + resources/dark
  * override) follows `themeMode` (system/light/dark). Seed color + colorStyle
- * drive the computed `ThemeColors` palette (OKLCH-style tonal palette, an
- * approximation of FlClash's Material color-utilities scheme) used by
- * components/common/*. Legacy views that still use $r('app.color.*') keep the
- * static seed (#F44847) until they are rewritten on top of the kit.
+ * (vivid / tinted / soft / monochrome) drive the computed `ThemeColors` palette
+ * (OKLab tonal palette following FlClash's surface levels and seeded scheme)
+ * used by components/common/*. Design tokens for type, radii and spacing live
+ * in ThemeType / ThemeRadius / ThemeSpace. Legacy views that still use
+ * $r('app.color.*') keep the static seed (#F44847) until rewritten on the kit.
  *
  * Honest notes on cosmetic-only FlClash knobs:
  *  - liquidGlass (none/standard/ultra), sidebarBlur: desktop-only in FlClash;
@@ -60,7 +61,7 @@ export class ThemePrefs {
   pureBlack: boolean = false;
   primaryColor: string = DEFAULT_PRIMARY_COLOR;
   primaryColors: string[] = DEFAULT_PRIMARY_COLORS.slice();
-  colorStyle: string = 'vivid'; // vivid | soft | monochrome
+  colorStyle: string = 'vivid'; // vivid | tinted | soft | monochrome
   navigationBarStyle: string = 'floating'; // floating | docked
   tabAnimation: string = 'fade'; // slide | fade (FlClash default: fade)
   liquidGlass: string = 'none'; // none | standard | ultra (stored only)
@@ -72,26 +73,79 @@ export class ThemePrefs {
   locale: string = 'system'; // system | en | es | fr | ja | ko | ru | zh
 }
 
+/** Design tokens: iOS-style type scale (FlClash prism_ui AppTextStyle). */
+export class ThemeType {
+  static readonly DISPLAY: number = 34;
+  static readonly LARGE_TITLE: number = 34;
+  static readonly TITLE_1: number = 28;
+  static readonly TITLE_2: number = 22;
+  static readonly TITLE_3: number = 20;
+  static readonly HEADLINE: number = 17;
+  static readonly BODY: number = 17;
+  static readonly CALLOUT: number = 16;
+  static readonly SUBHEADLINE: number = 15;
+  static readonly FOOTNOTE: number = 13;
+  static readonly CAPTION_1: number = 12;
+  static readonly CAPTION_2: number = 11;
+  static readonly LINE_BODY: number = 22;
+  static readonly LINE_SUBHEADLINE: number = 20;
+  static readonly LINE_FOOTNOTE: number = 18;
+  static readonly LINE_TITLE_3: number = 25;
+}
+
+/** Design tokens: corner radii (FlClash prism_ui AppCorner). */
+export class ThemeRadius {
+  static readonly XS: number = 8;
+  static readonly SM: number = 10;
+  static readonly MD: number = 14;
+  static readonly LG: number = 18;
+  static readonly XL: number = 24;
+  static readonly XXL: number = 30;
+  static readonly CARD: number = 26;
+  static readonly SHEET: number = 32;
+  static readonly ALERT: number = 34;
+  static readonly PILL: number = 999;
+}
+
+/** Design tokens: spacing (FlClash surfaces / iOS inset-grouped list). */
+export class ThemeSpace {
+  static readonly PAGE: number = 16;
+  static readonly CARD: number = 12;
+  static readonly ROW_H: number = 4;
+  static readonly ROW_ONE_LINE: number = 15;
+  static readonly ROW_TWO_LINE: number = 10;
+  static readonly SECTION_TOP: number = 14;
+  static readonly SECTION_BOTTOM: number = 8;
+}
+
+/**
+ * Resolved palette, following FlClash's surface levels (`.agents/surfaces.md`):
+ *   background = page (light tone 94 / dark tone 6)
+ *   surface = card (light 98 / dark 15)
+ *   surfaceContainer = block / field (light 92 / dark 21)
+ *   surfaceContainerHigh = inset (light 90 / dark 27)
+ */
 export class ThemeColors {
   isDark: boolean = false;
-  background: string = '#F5F6F8';
-  onBackground: string = '#141C24';
-  surface: string = '#FFFFFF';
-  onSurface: string = '#141C24';
-  surfaceContainer: string = '#EEF0F4';
-  surfaceContainerHigh: string = '#E4E8EE';
-  onSurfaceVariant: string = '#5B6673';
-  outline: string = '#8A9099';
-  outlineVariant: string = '#D5D9DE';
-  primary: string = '#F44847';
+  background: string = '#F2ECEC';
+  onBackground: string = '#1F1A1A';
+  surface: string = '#FDF8F7';
+  onSurface: string = '#1F1A1A';
+  surfaceContainer: string = '#ECE7E6';
+  surfaceContainerHigh: string = '#E6E1E0';
+  onSurfaceVariant: string = '#726B6B';
+  outline: string = '#908A89';
+  outlineVariant: string = '#DCD5D4';
+  primary: string = '#F14544';
   onPrimary: string = '#FFFFFF';
-  primaryContainer: string = '#FFDAD8';
-  onPrimaryContainer: string = '#410004';
+  primaryContainer: string = '#FED8D4';
+  onPrimaryContainer: string = '#241817';
   error: string = '#BA1A1A';
   onError: string = '#FFFFFF';
   success: string = '#107647';
   warning: string = '#A65B00';
-  scrim: string = '#99000000';
+  scrim: string = '#33000000';
+  divider: string = '#241F1A1A';
 }
 
 export class ThemeSnapshot {
@@ -123,6 +177,21 @@ export class ThemeSnapshot {
 
   navFloating(): boolean {
     return this.navigationBarStyle !== 'docked';
+  }
+
+  /** Surface that sits on the page (card fill). */
+  cardColor(): string {
+    return this.colors.surface;
+  }
+
+  /** What floats over content: menus, dialogs, the mobile dock. */
+  floatingColor(): string {
+    return this.isDark ? this.colors.surfaceContainerHigh : this.colors.surface;
+  }
+
+  /** Sheet panel: the page level in both modes, so cards stand apart from it. */
+  sheetColor(): string {
+    return this.colors.background;
   }
 }
 
@@ -253,28 +322,26 @@ function oklabToLinear(lab: Lab, out: Rgb): boolean {
   return out.r >= -eps && out.r <= 1 + eps && out.g >= -eps && out.g <= 1 + eps && out.b >= -eps && out.b <= 1 + eps;
 }
 
-/**
- * One tone of a tonal palette: OKLab lightness = tone/100, chroma = seed chroma
- * * chromaFactor, gamut-clamped by reducing chroma until it fits sRGB.
- */
-function toneColor(seed: Lab, tone: number, chromaFactor: number): string {
-  const chroma: number = Math.sqrt(seed.a * seed.a + seed.b * seed.b) * chromaFactor;
-  const hue: number = Math.atan2(seed.b, seed.a);
-  const lightness: number = tone / 100;
-  const tryLab: Lab = new Lab();
+function seedChroma(seed: Lab): number {
+  return Math.sqrt(seed.a * seed.a + seed.b * seed.b);
+}
+
+/** Gamut-fits an OKLab color by scaling its chroma down. */
+function labColor(lightness: number, a: number, b: number): string {
   const out: Rgb = new Rgb();
-  let c: number = chroma;
+  const tryLab: Lab = new Lab();
+  let k: number = 1;
   for (let i = 0; i < 24; i++) {
     tryLab.l = lightness;
-    tryLab.a = Math.cos(hue) * c;
-    tryLab.b = Math.sin(hue) * c;
+    tryLab.a = a * k;
+    tryLab.b = b * k;
     if (oklabToLinear(tryLab, out)) {
       out.r = linearToSrgb(clamp01(out.r));
       out.g = linearToSrgb(clamp01(out.g));
       out.b = linearToSrgb(clamp01(out.b));
       return rgbToHex(out);
     }
-    c = c * 0.85;
+    k = k * 0.85;
   }
   const gray: Rgb = new Rgb();
   gray.r = linearToSrgb(clamp01(lightness * lightness));
@@ -283,14 +350,66 @@ function toneColor(seed: Lab, tone: number, chromaFactor: number): string {
   return rgbToHex(gray);
 }
 
-function chromaFactorOf(colorStyle: string): number {
-  if (colorStyle === 'soft') {
-    return 0.5;
+/** CIE L* tone (0-100, Material's scale) to an OKLab lightness. */
+function toneLightness(tone: number): number {
+  const t: number = Math.max(0, Math.min(100, tone));
+  const y: number = t <= 8 ? t / 903.3 : Math.pow((t + 16) / 116, 3);
+  return Math.cbrt(Math.max(0, y));
+}
+
+/** A tone of the seed's palette with its absolute chroma capped. */
+function toneColor(seed: Lab, tone: number, chromaCap: number): string {
+  const hue: number = Math.atan2(seed.b, seed.a);
+  const c: number = Math.min(seedChroma(seed), chromaCap);
+  return labColor(toneLightness(tone), Math.cos(hue) * c, Math.sin(hue) * c);
+}
+
+/** Vivid / tinted keep the seed as primary, clamped to keep text contrast. */
+function clampedSeedPrimary(seed: Lab, isDark: boolean, chroma: number): string {
+  const low: number = isDark ? 0.64 : 0.40;
+  const high: number = isDark ? 0.82 : 0.64;
+  let l: number = seed.l;
+  if (l < low) {
+    l = low;
+  } else if (l > high) {
+    l = high;
   }
-  if (colorStyle === 'monochrome') {
-    return 0.0;
+  const k: number = seedChroma(seed) > 0 ? Math.min(1, chroma / seedChroma(seed)) : 0;
+  return labColor(l, seed.a * k, seed.b * k);
+}
+
+/** Soft takes Material's muted tonal primary at tone 40 / 80. */
+function softPrimary(seed: Lab, isDark: boolean): string {
+  const hue: number = Math.atan2(seed.b, seed.a);
+  const c: number = Math.min(seedChroma(seed) * 0.75, 0.12);
+  return labColor(isDark ? 0.80 : 0.40, Math.cos(hue) * c, Math.sin(hue) * c);
+}
+
+/** WCAG relative luminance of a #RRGGBB color. */
+export function relativeLuminance(hex: string): number {
+  const c: Rgb = hexToRgb(hex);
+  return 0.2126 * srgbToLinear(c.r) + 0.7152 * srgbToLinear(c.g) + 0.0722 * srgbToLinear(c.b);
+}
+
+/**
+ * Black or white ink with the higher WCAG contrast on `background`.
+ * The crossover at 0.179 is where black and white reach equal contrast
+ * (about 4.6:1), so every seed meets AA.
+ */
+export function contrastInk(background: string): string {
+  return relativeLuminance(background) > 0.179 ? '#000000' : '#FFFFFF';
+}
+
+function withAlpha(hex: string, alpha: number): string {
+  const norm: string = normalizeHexColor(hex);
+  if (norm === '') {
+    return '#00000000';
   }
-  return 1.0;
+  let a: string = Math.round(clamp01(alpha) * 255).toString(16).toUpperCase();
+  if (a.length < 2) {
+    a = '0' + a;
+  }
+  return '#' + a + norm.substring(1);
 }
 
 /** Builds the resolved color set for a seed / dark / pureBlack / colorStyle combination. */
@@ -298,44 +417,61 @@ export function buildThemeColors(seedHex: string, isDark: boolean, pureBlack: bo
   const c: ThemeColors = new ThemeColors();
   const seedNorm: string = normalizeHexColor(seedHex);
   const seed: Lab = rgbToOklab(hexToRgb(seedNorm === '' ? DEFAULT_PRIMARY_COLOR : seedNorm));
-  const cf: number = chromaFactorOf(colorStyle);
-  const neutral: number = cf < 0.14 ? cf : 0.14;
+  const sc: number = seedChroma(seed);
+  const mono: boolean = colorStyle === 'monochrome';
+  const tinted: boolean = colorStyle === 'tinted';
+  const soft: boolean = colorStyle === 'soft';
+  const surfaceCap: number = mono ? 0 : (tinted ? 0.014 : 0.006);
+  const inkCap: number = mono ? 0 : 0.008;
   c.isDark = isDark;
-  c.primary = toneColor(seed, isDark ? 80 : 40, cf);
-  c.onPrimary = toneColor(seed, isDark ? 20 : 100, cf * 0.3);
-  c.primaryContainer = toneColor(seed, isDark ? 30 : 90, cf);
-  c.onPrimaryContainer = toneColor(seed, isDark ? 90 : 10, cf * 0.6);
+
+  if (mono) {
+    c.primary = isDark ? '#FFFFFF' : '#000000';
+    c.primaryContainer = isDark ? '#3A3A3A' : '#E4E4E4';
+    c.onPrimaryContainer = isDark ? '#F2F2F2' : '#1A1A1A';
+  } else if (soft) {
+    c.primary = softPrimary(seed, isDark);
+    c.primaryContainer = toneColor(seed, isDark ? 30 : 90, Math.min(sc, 0.05));
+    c.onPrimaryContainer = toneColor(seed, isDark ? 90 : 10, Math.min(sc, 0.02));
+  } else {
+    c.primary = clampedSeedPrimary(seed, isDark, sc);
+    c.primaryContainer = toneColor(seed, isDark ? 30 : 90, Math.min(sc, 0.05));
+    c.onPrimaryContainer = toneColor(seed, isDark ? 90 : 10, Math.min(sc, 0.02));
+  }
+  c.onPrimary = contrastInk(c.primary);
+
   if (isDark) {
-    c.background = pureBlack ? '#000000' : toneColor(seed, 6, neutral);
-    c.surface = pureBlack ? '#000000' : toneColor(seed, 8, neutral);
-    c.surfaceContainer = pureBlack ? '#121212' : toneColor(seed, 13, neutral);
-    c.surfaceContainerHigh = pureBlack ? '#1D1D1D' : toneColor(seed, 18, neutral);
-    c.onBackground = toneColor(seed, 92, neutral);
-    c.onSurface = toneColor(seed, 92, neutral);
-    c.onSurfaceVariant = toneColor(seed, 78, neutral);
-    c.outline = toneColor(seed, 60, neutral);
-    c.outlineVariant = toneColor(seed, 28, neutral);
-    c.error = '#FFB4A8';
+    c.background = pureBlack ? '#000000' : toneColor(seed, 6, surfaceCap);
+    c.surface = pureBlack ? '#141414' : toneColor(seed, 15, surfaceCap);
+    c.surfaceContainer = pureBlack ? '#1F1F1F' : toneColor(seed, 21, surfaceCap);
+    c.surfaceContainerHigh = pureBlack ? '#2A2A2A' : toneColor(seed, 27, surfaceCap);
+    c.onBackground = pureBlack ? '#F2F2F2' : toneColor(seed, 94, inkCap);
+    c.onSurface = c.onBackground;
+    c.onSurfaceVariant = pureBlack ? '#A8A8AC' : toneColor(seed, 72, inkCap);
+    c.outline = pureBlack ? '#7A7A7E' : toneColor(seed, 62, inkCap);
+    c.outlineVariant = pureBlack ? '#333336' : toneColor(seed, 30, inkCap);
+    c.error = '#FFB4AB';
     c.onError = '#690005';
     c.success = '#6DD58C';
     c.warning = '#FFB86B';
-    c.scrim = '#B3000000';
+    c.scrim = '#7A000000';
   } else {
-    c.background = toneColor(seed, 97, neutral);
-    c.surface = toneColor(seed, 99, neutral);
-    c.surfaceContainer = toneColor(seed, 94, neutral);
-    c.surfaceContainerHigh = toneColor(seed, 90, neutral);
-    c.onBackground = toneColor(seed, 12, neutral);
-    c.onSurface = toneColor(seed, 12, neutral);
-    c.onSurfaceVariant = toneColor(seed, 42, neutral);
-    c.outline = toneColor(seed, 55, neutral);
-    c.outlineVariant = toneColor(seed, 84, neutral);
+    c.background = toneColor(seed, 94, surfaceCap);
+    c.surface = toneColor(seed, 98, surfaceCap);
+    c.surfaceContainer = toneColor(seed, 92, surfaceCap);
+    c.surfaceContainerHigh = toneColor(seed, 90, surfaceCap);
+    c.onBackground = toneColor(seed, 10, inkCap);
+    c.onSurface = c.onBackground;
+    c.onSurfaceVariant = toneColor(seed, 46, inkCap);
+    c.outline = toneColor(seed, 58, inkCap);
+    c.outlineVariant = toneColor(seed, 86, inkCap);
     c.error = '#BA1A1A';
     c.onError = '#FFFFFF';
     c.success = '#107647';
     c.warning = '#A65B00';
-    c.scrim = '#99000000';
+    c.scrim = '#33000000';
   }
+  c.divider = withAlpha(c.onSurface, 0.14);
   return c;
 }
 
@@ -483,7 +619,7 @@ export class ThemeManager {
       }
     }
     const style: string = store.getString('theme.colorStyle', p.colorStyle);
-    p.colorStyle = style === 'vivid' || style === 'soft' || style === 'monochrome' ? style : 'vivid';
+    p.colorStyle = style === 'vivid' || style === 'tinted' || style === 'soft' || style === 'monochrome' ? style : 'vivid';
     const nav: string = store.getString('theme.navigationBarStyle', p.navigationBarStyle);
     p.navigationBarStyle = nav === 'docked' || nav === 'floating' ? nav : 'floating';
     const tabAnim: string = store.getString('theme.tabAnimation', p.tabAnimation);
@@ -706,7 +842,7 @@ export class ThemeManager {
   }
 
   setColorStyle(style: string): void {
-    if (style !== 'vivid' && style !== 'soft' && style !== 'monochrome') {
+    if (style !== 'vivid' && style !== 'tinted' && style !== 'soft' && style !== 'monochrome') {
       return;
     }
     this.prefs.colorStyle = style;

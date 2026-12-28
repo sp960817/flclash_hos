@@ -1,11 +1,13 @@
 /**
- * Modal dialog overlay (message + optional body + cancel/confirm).
- * Rendered inside a full-screen Stack like Sheet:
+ * Alert dialog overlay (UIAlertController-like: 320 max wide, corner 34,
+ * left-aligned 17 semibold title + 15 body, 48 high capsule buttons with 16
+ * side/bottom margins and 8 gap; preferred action filled primary, the other
+ * gray, destructive in error text).
  *
  *   AppDialog({ show: $$this.dialogVisible, title: '...', message: '...',
  *               confirmText: '...', destructive: true, onConfirm: () => {} })
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeRadius, ThemeType } from '../../services/ThemeManager';
 
 @Component
 export struct AppDialog {
@@ -40,6 +42,38 @@ export struct AppDialog {
     this.onConfirm();
   }
 
+  private grayFill(): string {
+    return this.theme.colors.surfaceContainer;
+  }
+
+  @Builder
+  dialogButton(label: string, kind: string) {
+    Row() {
+      Text(label)
+        .fontSize(this.theme.scaled(ThemeType.BODY))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(kind === 'confirm' && !this.destructive
+          ? this.theme.colors.onPrimary
+          : (kind === 'confirm' && this.destructive ? this.theme.colors.error : this.theme.colors.primary))
+        .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .height(48)
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(24)
+    .backgroundColor(kind === 'confirm' && !this.destructive ? this.theme.colors.primary : this.grayFill())
+    .onClick(() => {
+      if (kind === 'confirm') {
+        this.confirm();
+      } else {
+        this.dismiss();
+      }
+    })
+  }
+
   build() {
     if (this.show) {
       Stack({ alignContent: Alignment.Center }) {
@@ -51,57 +85,54 @@ export struct AppDialog {
             this.dismiss();
           })
 
-        Column({ space: 12 }) {
+        Column({ space: 4 }) {
           if (this.title !== '') {
             Text(this.title)
-              .fontSize(this.theme.scaled(19))
+              .fontSize(this.theme.scaled(ThemeType.HEADLINE))
               .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
+              .textAlign(TextAlign.Start)
               .width('100%')
+              .padding({ left: 22, right: 22 })
           }
           if (this.message !== '') {
             Text(this.message)
-              .fontSize(this.theme.scaled(14))
+              .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+              .textAlign(TextAlign.Start)
               .width('100%')
+              .padding({ left: 22, right: 22, top: 3 })
           }
-          this.content()
-          Row({ space: 8 }) {
-            Blank()
-            if (this.cancelText !== '') {
-              Text(this.cancelText)
-                .fontSize(this.theme.scaled(15))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.primary)
-                .fontFamily(this.theme.fontFamily)
-                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                .onClick(() => {
-                  this.dismiss();
-                })
-            }
-            if (this.confirmText !== '') {
-              Text(this.confirmText)
-                .fontSize(this.theme.scaled(15))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.destructive ? this.theme.colors.error : this.theme.colors.primary)
-                .fontFamily(this.theme.fontFamily)
-                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                .onClick(() => {
-                  this.confirm();
-                })
-            }
+          Column() {
+            this.content()
           }
           .width('100%')
-          .margin({ top: 4 })
+          .padding({ left: 22, right: 22 })
+          if (this.cancelText !== '' || this.confirmText !== '') {
+            Row({ space: 8 }) {
+              if (this.cancelText !== '') {
+                this.dialogButton(this.cancelText, 'cancel')
+              }
+              if (this.confirmText !== '') {
+                this.dialogButton(this.confirmText, 'confirm')
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 20, bottom: 16 })
+          } else {
+            Row().height(20)
+          }
         }
         .width('84%')
-        .constraintSize({ maxWidth: 380 })
-        .padding(22)
-        .borderRadius(26)
-        .backgroundColor(this.theme.colors.surfaceContainerHigh)
-        .shadow({ radius: 28, color: '#40000000', offsetY: 6 })
+        .constraintSize({ maxWidth: 320 })
+        .padding({ top: 22 })
+        .borderRadius(ThemeRadius.ALERT)
+        .backgroundColor(this.theme.floatingColor())
+        .shadow({ radius: 30, color: '#1F000000', offsetY: 8 })
         .onClick(() => {
           // swallow clicks so they do not reach the scrim
         })
