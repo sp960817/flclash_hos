@@ -212,10 +212,13 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     hilog.info(DOMAIN, TAG, 'adoptFd handle=%d', handle);
 
+    // attach() restores the selection from metadata even when profiles.json
+    // has no selectedId. Resolve it before deciding whether to skip apply.
+    const profiles = ProfilesState.ensure();
     // Empty selection is supported. A selected recipe must succeed before
     // publishing a working tunnel, including its script and host overrides.
     if (this.store.selectedProfileId !== '') {
-      const applied = await ProfilesState.ensure().applySelectedForCore();
+      const applied = await profiles.applySelectedForCore();
       if (!applied) {
         throw new Error('selected profile apply failed: ' + this.store.lastApplyError);
       }

@@ -191,19 +191,24 @@ await tick();
 assert.equal(adoptions, 0, 'no fd adoption after destroy');
 assert.equal(destroys, 1);
 assert.equal(ext.store.vpnActive, false);
-for (const mode of ['reject', 'throw', 'none', 'ok']) {
+for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject']) {
   const calls = [];
+  const metaOnly = mode.startsWith('meta-');
   const extensionStore = {
-    init: noop, notify: noop, settings: {}, selectedProfileId: mode === 'none' ? '' : 'selected',
+    init: noop, notify: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
     lastApplyError: 'recipe failed', vpnActive: false,
     applySelectedForCore: async () => { calls.push('whole'); return true; }
   };
   kit.AppStore = { get: () => extensionStore };
-  kit.ProfilesState = { ensure: () => ({ applySelectedForCore: async () => {
-    calls.push('recipe');
-    if (mode === 'throw') throw new Error('recipe failed');
-    return mode === 'ok';
-  } }) };
+  kit.ProfilesState = { ensure: () => {
+    // profiles.json has no selectedId. attach() restores it from profile metadata.
+    if (metaOnly) extensionStore.selectedProfileId = 'from-meta';
+    return { applySelectedForCore: async () => {
+      calls.push('recipe');
+      if (mode === 'throw') throw new Error('recipe failed');
+      return mode === 'ok' || mode === 'meta-ok';
+    } };
+  } };
   kit.vpnExtension.stopVpnExtensionAbility = async () => calls.push('stop');
   kit.native.setProtectCallback = noop;
   core.tunStart = async () => calls.push('tun');
@@ -211,7 +216,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok']) {
   core.engineStop = noop;
   const VPN = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
   await new VPN().onCreate({});
-  const fail = mode === 'reject' || mode === 'throw';
+  const fail = mode === 'reject' || mode === 'throw' || mode === 'meta-reject';
   assert.deepEqual(calls, fail ? ['recipe', 'stop'] :
     mode === 'none' ? ['tun', 'engine'] : ['recipe', 'tun', 'engine'], mode);
   assert.equal(extensionStore.vpnActive, !fail);
