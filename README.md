@@ -64,20 +64,20 @@ hdc install entry/build/default/outputs/default/entry-default-signed.hap
 | Area | FlClash v0.9.7 | HarmonyOS port |
 | --- | --- | --- |
 | Dashboard (概览) | status, traffic chart, current profile/node, quick actions | ✅ status card, connect/disconnect via VPN extension, live traffic up/down + history bars, current profile/node/delay, stats, core bridge version |
-| Proxies (代理) | group tabs, node list, latency, select, delay test | ✅ group chips, node list, selected marker, `proxy.select`, `delay.test` per node |
-| Profiles (配置) | import URL/file, select/apply, update subscription, delete | ✅ import from URL (http) or pasted content, select & apply (`config.apply`), re-update (re-download/rewrite), delete; persisted in `filesDir/profiles.json` |
+| Proxies (代理) | group tabs, node list, latency, select, delay test | ⚠️ group chips, node list, selected marker, `proxy.select` ok; `delay.test` called per node but result is parsed from `delay`/`ms` while core returns `{name,url,value}` → latency always shows failed |
+| Profiles (配置) | import URL/file, select/apply, update subscription, delete | ✅ import from URL (http) or pasted content, select & apply (`config.apply` ⚠️ sends `{source:{kind:{file}}}`; core expects `{source:{whole:{path,selection,options,host,tailscaleInbound}}}` → rejected), re-update (re-download/rewrite), delete; persisted in `filesDir/profiles.json` |
 | Rules (规则) | list + search | ✅ `rule.list`, search over type/payload/proxy |
-| Connections (连接) | live list, close one/all | ✅ live upsert/close via `connection.watch` notifications, `connection.close` one or all |
+| Connections (连接) | live list, close one/all | ⚠️ live upsert via `connection.watch` notifications ok; `connection.close` sends `{id}` but core expects `{ids:[u64]}` or `{all:true}` |
 | Logs (日志) | streaming log view + level filter | ✅ `log.watch` stream, level chips, clear |
-| Settings (设置) | TUN, DNS, port, theme, language, about, engine/DNS actions | ✅ TUN/IPv6/address/MTU, DNS + mixed port (`config.patch`), engine start/stop, clear DNS cache, theme/language selection, about |
-| VPN | TUN + protect | ✅ `VpnExtensionAbility`: TUN create, default routes v4/v6, `protectProcessNet()` + protect callback, `concord_adopt_fd`, teardown |
+| Settings (设置) | TUN, DNS, port, theme, language, about, engine/DNS actions | ⚠️ TUN/IPv6/address/MTU stored locally; `config.patch` sends `{tun:{enabled,mtu},dns:{...}}` but core `ConfigPatchParams` has `tun:{enable}`, `mixedPort`, `ipv6`… no `enabled`/`mtu`/`dns` → rejected; engine start/stop, clear DNS cache, theme/language selection, about |
+| VPN | TUN + protect | ✅ `VpnExtensionAbility`: TUN create, default routes v4/v6, `protectProcessNet()` + protect callback, `concord_adopt_fd`; ⚠️ adopted handle is never passed to the core via `tun.start` `{source:{kind:"inherited",handle}}` → fd not attached |
 | Core protocol | JSON-RPC 2.0 to Concord | ✅ full `concord-ipc/1` HMAC-SHA256 handshake + `u32le`-framed JSON-RPC over LocalSocket, TCP fallback, notification dispatch |
 
 ### Not ported yet (known gaps vs FlClash v0.9.7)
 
 - No Flutter UI — all screens are rewritten in ArkUI from the FlClash flows, so layout details differ.
 - Not implemented: MITM (module editor, certificates, exchange viewer), Mesh/Tailscale login & status, IP quality probes, rule-set inspection/geo update UI, provider side-load UI, override/script editor (rule/form editors), hotkeys/tray/desktop-only features, QR scan import, per-app VPN split (`trustedApplications`/`blockedApplications`), subscription auto-update scheduling, multi-profile override scripts.
-- RPC parameter shapes for `config.apply` follow FlClash's `rpc_core_api.dart` but could not be validated against a running core (no device, and the core binary was built but never executed on the target). `proxy.watch` / `connection.watch` / `log.watch` / `traffic.watch` snapshot+delta parsers are tolerant (accept `{proxies:[...]}`, bare arrays, string rules, etc.).
+- RPC parameter shapes were checked statically against concord @ 75f4014 proto types (`crates/proto/src/types/*.rs`) and FlClash v0.9.7 `rpc_core_api.dart` (no device to run them): `config.apply`, `connection.close`, `delay.test` result and `config.patch` do NOT match the core schema, and `tun.start` is never called (see rows above, file:line in review). `concord-ipc/1` handshake + `u32le` framing DO match `crates/ipc/src/auth.rs`. `proxy.watch` / `connection.watch` / `log.watch` / `traffic.watch` snapshot+delta parsers are tolerant (accept `{proxies:[...]}`, bare arrays, string rules, etc.).
 - `/opt`-style settings from FlClash's general config are only partially mapped (tun, dns, port, mtu).
 - UI is Chinese-first with English resource stubs; theme selection is stored but the app uses the light system palette.
 - **Core build**: `libconcord.so` builds and is linked into the HAP (real `concord-ohos` cdylib, exports `concord_start` / `concord_set_platform_host` / `concord_listen` / `concord_listen_stop` / `concord_adopt_fd`). See `docs/core-build-status.md`.
