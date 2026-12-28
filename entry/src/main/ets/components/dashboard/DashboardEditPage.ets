@@ -7,6 +7,10 @@
  *   SlotSheet              pick a card to take the place of the card in `slotIndex`
  *   StatusSettingsSheet    status card: exit address on/off + classic / bloom style
  *   MemorySettingsSheet    memory card: distribution / trend
+ *
+ * Layout follows the dashboard's visual language: page surface, 22-radius rows
+ * with a 40 tone icon tile, footnote section labels, selection check badges on
+ * the style previews.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -14,8 +18,15 @@ import { AppStore } from '../../services/AppStore';
 import { DashboardState } from '../../services/state/DashboardState';
 import { DASHBOARD_WIDGETS, DashboardWidgetDef, WIDGET_CURRENT_OUTBOUND, widgetDefOf } from '../../services/models/DashboardModels';
 import { BottomSheet } from '../common/Sheet';
-import { SwitchRow } from '../common/SwitchRow';
 import { StatusCard } from './WidgetCards';
+import {
+  DASH_BLOCK_RADIUS,
+  dashCard,
+  dashPage,
+  dashSeries2,
+  dashTone,
+  dashWidgetGlyph
+} from './DashboardStyle';
 
 @Component
 export struct DashboardEditPage {
@@ -112,40 +123,37 @@ export struct DashboardEditPage {
   }
 
   @Builder
-  controlButton(label: string, color: string, bg: string, enabled: boolean, onTap: () => void) {
-    Text(label)
-      .fontSize(this.theme.scaled(15))
-      .fontWeight(FontWeight.Medium)
-      .fontColor(enabled ? color : this.theme.colors.outlineVariant)
-      .fontFamily(this.theme.fontFamily)
-      .textAlign(TextAlign.Center)
-      .width(36)
-      .height(36)
-      .borderRadius(12)
-      .backgroundColor(enabled ? bg : this.theme.colors.surfaceContainer)
-      .opacity(enabled ? 1 : 0.5)
-      .onClick(() => {
-        if (enabled) {
-          onTap();
-        }
-      })
+  control(icon: Resource, angle: number, color: string, enabled: boolean, onTap: () => void) {
+    Row() {
+      Image(icon)
+        .width(16)
+        .height(16)
+        .fillColor(color)
+        .objectFit(ImageFit.Contain)
+        .rotate({ angle: angle })
+    }
+    .width(30)
+    .height(30)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(15)
+    .backgroundColor(dashTone(this.theme))
+    .opacity(enabled ? 1 : 0.35)
+    .onClick(() => {
+      if (enabled) {
+        onTap();
+      }
+    })
   }
 
-  build() {
-    Stack() {
-      this.editor()
-      BottomSheet({ visible: $slotSheet, title: Strings.t(K.dashboard), maxHeightRatio: 0.6 }) {
-        SlotSheet({
-          slotIndex: this.slotIndex,
-          onPicked: () => {
-            this.slotSheet = false;
-            this.sync();
-          }
-        })
-      }
-    }
-    .width('100%')
-    .height('100%')
+  @Builder
+  sectionLabel(text: string, topPad: number) {
+    Text(text)
+      .fontSize(this.theme.scaled(12))
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .width('100%')
+      .padding({ left: 8, right: 8, top: topPad, bottom: 6 })
   }
 
   @Builder
@@ -153,39 +161,51 @@ export struct DashboardEditPage {
     Column() {
       Row({ space: 8 }) {
         Text(Strings.t(K.edit))
-          .fontSize(this.theme.scaled(20))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurface)
+          .fontSize(this.theme.scaled(26))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.theme.colors.onBackground)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
-        Text(Strings.t(K.done))
-          .fontSize(this.theme.scaled(15))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.onClose();
-          })
+        Row() {
+          Image($r('app.media.ic_check'))
+            .width(22)
+            .height(22)
+            .fillColor(this.theme.colors.primary)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(40)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(20)
+        .backgroundColor(dashTone(this.theme))
+        .accessibilityText(Strings.t(K.done))
+        .onClick(() => {
+          this.onClose();
+        })
       }
       .width('100%')
-      .padding({ left: 20, right: 16, top: 14, bottom: 10 })
+      .padding({ left: 20, right: 16, top: 10, bottom: 8 })
       .alignItems(VerticalAlign.Center)
 
       Scroll() {
         Column({ space: 8 }) {
-          Text(Strings.t(K.dashboard))
-            .fontSize(this.theme.scaled(12))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 4, top: 4 })
+          this.sectionLabel(Strings.t(K.dashboard), 4)
 
           ForEach(this.slots, (id: string, index: number) => {
-            Row({ space: 8 }) {
+            Row({ space: 10 }) {
+              Row() {
+                Image(dashWidgetGlyph(id))
+                  .width(20)
+                  .height(20)
+                  .fillColor(this.theme.colors.onSurfaceVariant)
+                  .objectFit(ImageFit.Contain)
+              }
+              .width(40)
+              .height(40)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor(dashTone(this.theme))
+
               Column({ space: 2 }) {
                 Text(this.titleOf(id))
                   .fontSize(this.theme.scaled(15))
@@ -207,52 +227,60 @@ export struct DashboardEditPage {
               .layoutWeight(1)
 
               if (this.removable(id) && this.addable.length > 0) {
-                this.controlButton('⇄', this.theme.colors.primary, this.theme.colors.surfaceContainerHigh, true,
+                this.control($r('app.media.ic_tools_update'), 0, this.theme.colors.primary, true,
                   () => {
                     this.slotIndex = index;
                     this.slotSheet = true;
                   })
               }
-              this.controlButton('↑', this.theme.colors.onSurface, this.theme.colors.surfaceContainerHigh, index > 0,
+              this.control($r('app.media.ic_chevron_right'), -90, this.theme.colors.onSurface, index > 0,
                 () => {
                   this.move(index, -1);
                 })
-              this.controlButton('↓', this.theme.colors.onSurface, this.theme.colors.surfaceContainerHigh,
+              this.control($r('app.media.ic_chevron_right'), 90, this.theme.colors.onSurface,
                 index < this.slots.length - 1, () => {
                   this.move(index, 1);
                 })
               if (this.removable(id)) {
-                this.controlButton('✕', this.theme.colors.error, this.theme.colors.surfaceContainerHigh, true,
+                this.control($r('app.media.ic_close'), 0, this.theme.colors.error, true,
                   () => {
                     this.remove(id);
                   })
               }
             }
             .width('100%')
-            .padding({ left: 14, right: 10, top: 10, bottom: 10 })
-            .borderRadius(18)
-            .backgroundColor(this.theme.colors.surface)
+            .constraintSize({ minHeight: 64 })
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius(DASH_BLOCK_RADIUS)
+            .backgroundColor(dashCard(this.theme))
             .alignItems(VerticalAlign.Center)
           }, (id: string, index: number) => id + ':' + index.toString() + ':' + this.rev.toString())
 
-          Text(Strings.t(K.dashboardAddableSection))
-            .fontSize(this.theme.scaled(12))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 4, top: 14 })
+          this.sectionLabel(Strings.t(K.dashboardAddableSection), 10)
 
           if (this.addable.length === 0) {
             Text('—')
-              .fontSize(this.theme.scaled(13))
+              .fontSize(this.theme.scaled(14))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
-              .padding({ left: 4, top: 4 })
+              .padding({ left: 8, top: 4 })
           } else {
             ForEach(this.addable, (id: string) => {
-              Row({ space: 8 }) {
+              Row({ space: 10 }) {
+                Row() {
+                  Image(dashWidgetGlyph(id))
+                    .width(20)
+                    .height(20)
+                    .fillColor(this.theme.colors.onSurfaceVariant)
+                    .objectFit(ImageFit.Contain)
+                }
+                .width(40)
+                .height(40)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(14)
+                .backgroundColor(dashTone(this.theme))
+
                 Column({ space: 2 }) {
                   Text(this.titleOf(id))
                     .fontSize(this.theme.scaled(15))
@@ -266,45 +294,55 @@ export struct DashboardEditPage {
                       .fontSize(this.theme.scaled(11))
                       .fontColor(this.theme.colors.onSurfaceVariant)
                       .fontFamily(this.theme.fontFamily)
-                      .maxLines(2)
+                      .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
 
-                Text(Strings.t(K.add))
-                  .fontSize(this.theme.scaled(13))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.theme.colors.onPrimary)
-                  .fontFamily(this.theme.fontFamily)
-                  .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-                  .borderRadius(14)
-                  .backgroundColor(this.theme.colors.primary)
-                  .onClick(() => {
-                    this.add(id);
-                  })
+                Row() {
+                  Image($r('app.media.ic_add'))
+                    .width(16)
+                    .height(16)
+                    .fillColor(this.theme.colors.primary)
+                    .objectFit(ImageFit.Contain)
+                }
+                .width(32)
+                .height(32)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(16)
+                .backgroundColor(dashTone(this.theme))
               }
               .width('100%')
-              .padding({ left: 14, right: 10, top: 10, bottom: 10 })
-              .borderRadius(18)
-              .backgroundColor(this.theme.colors.surface)
+              .constraintSize({ minHeight: 64 })
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .borderRadius(DASH_BLOCK_RADIUS)
+              .backgroundColor(dashCard(this.theme))
               .alignItems(VerticalAlign.Center)
+              .accessibilityText(Strings.t(K.add) + ' ' + this.titleOf(id))
+              .onClick(() => {
+                this.add(id);
+              })
             }, (id: string) => 'add-' + id)
           }
 
-          Text(Strings.t(K.reset))
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.error)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .borderRadius(14)
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .margin({ top: 14 })
-            .onClick(() => {
-              this.reset();
-            })
+          Row() {
+            Text(Strings.t(K.reset))
+              .fontSize(this.theme.scaled(14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding({ top: 12, bottom: 12 })
+          .borderRadius(DASH_BLOCK_RADIUS)
+          .backgroundColor(dashTone(this.theme))
+          .margin({ top: 12 })
+          .onClick(() => {
+            this.reset();
+          })
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 28 })
@@ -315,7 +353,24 @@ export struct DashboardEditPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.theme.colors.background)
+    .backgroundColor(dashPage(this.theme))
+  }
+
+  build() {
+    Stack() {
+      this.editor()
+      BottomSheet({ visible: $slotSheet, title: Strings.t(K.dashboard), maxHeightRatio: 0.6 }) {
+        SlotSheet({
+          slotIndex: this.slotIndex,
+          onPicked: () => {
+            this.slotSheet = false;
+            this.sync();
+          }
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }
 
@@ -356,6 +411,14 @@ export struct SlotSheet {
     return def !== null ? Strings.t(def.titleKey) : id;
   }
 
+  private descOf(id: string): string {
+    const def: DashboardWidgetDef | null = widgetDefOf(id);
+    if (def === null || def.descKey === '') {
+      return '';
+    }
+    return Strings.t(def.descKey);
+  }
+
   private pick(id: string): void {
     const st: DashboardState | null = DashboardState.peek();
     if (st !== null) {
@@ -372,32 +435,69 @@ export struct SlotSheet {
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
         .width('100%')
+        .padding({ left: 4, right: 4, bottom: 4 })
 
       if (this.candidates.length === 0) {
         Text('—')
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
+          .padding({ left: 4 })
       } else {
         ForEach(this.candidates, (id: string) => {
-          Row({ space: 8 }) {
-            Text(this.titleOf(id))
-              .fontSize(this.theme.scaled(15))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .layoutWeight(1)
-            Text(Strings.t(K.add))
-              .fontSize(this.theme.scaled(12))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.primary)
-              .fontFamily(this.theme.fontFamily)
+          Row({ space: 10 }) {
+            Row() {
+              Image(dashWidgetGlyph(id))
+                .width(18)
+                .height(18)
+                .fillColor(this.theme.colors.onSurfaceVariant)
+                .objectFit(ImageFit.Contain)
+            }
+            .width(34)
+            .height(34)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor(dashCard(this.theme))
+
+            Column({ space: 2 }) {
+              Text(this.titleOf(id))
+                .fontSize(this.theme.scaled(15))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (this.descOf(id) !== '') {
+                Text(this.descOf(id))
+                  .fontSize(this.theme.scaled(11))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Row() {
+              Image($r('app.media.ic_add'))
+                .width(15)
+                .height(15)
+                .fillColor(this.theme.colors.primary)
+                .objectFit(ImageFit.Contain)
+            }
+            .width(28)
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor(dashCard(this.theme))
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-          .borderRadius(16)
-          .backgroundColor(this.theme.colors.surfaceContainer)
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .borderRadius(18)
+          .backgroundColor(dashTone(this.theme))
+          .alignItems(VerticalAlign.Center)
           .onClick(() => {
             this.pick(id);
           })
@@ -420,16 +520,66 @@ export struct StatusSettingsSheet {
     return DashboardState.ensure();
   }
 
+  private styles(): string[] {
+    return ['classic', 'bloom'];
+  }
+
+  private styleLabel(style: string): string {
+    return style === 'classic' ? Strings.t(K.statusStyleClassic) : Strings.t(K.statusStyleBloom);
+  }
+
+  @Builder
+  selectionBadge() {
+    Row() {
+      Image($r('app.media.ic_check'))
+        .width(14)
+        .height(14)
+        .fillColor(this.theme.colors.onPrimary)
+        .objectFit(ImageFit.Contain)
+    }
+    .width(26)
+    .height(26)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(13)
+    .backgroundColor(this.theme.colors.primary)
+    .margin({ top: 18, right: 18 })
+  }
+
   build() {
     Column({ space: 10 }) {
-      SwitchRow({
-        title: Strings.t(K.statusExitAddress),
-        subtitle: Strings.t(K.statusExitAddressDesc),
-        isOn: this.st(this.rev).statusCardExitAddress,
-        onToggle: (value: boolean) => {
-          this.st(this.rev).setStatusCardExitAddress(value);
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text(Strings.t(K.statusExitAddress))
+            .fontSize(this.theme.scaled(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-      })
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.st(this.rev).statusCardExitAddress })
+          .selectedColor(this.theme.colors.primary)
+          .switchPointColor(this.theme.colors.onPrimary)
+          .onChange((value: boolean) => {
+            if (value !== this.st(this.rev).statusCardExitAddress) {
+              this.st(this.rev).setStatusCardExitAddress(value);
+            }
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 10, top: 10, bottom: 10 })
+      .borderRadius(20)
+      .backgroundColor(dashTone(this.theme))
+      .alignItems(VerticalAlign.Center)
+
+      Text(Strings.t(K.statusExitAddressDesc))
+        .fontSize(this.theme.scaled(12))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 4, right: 4 })
 
       Text(Strings.t(K.style))
         .fontSize(this.theme.scaled(12))
@@ -437,59 +587,33 @@ export struct StatusSettingsSheet {
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
         .width('100%')
-        .padding({ top: 6 })
+        .padding({ left: 4, top: 6 })
 
-      Column({ space: 4 }) {
-        StatusCard({
-          preview: true,
-          cardStyle: 'classic',
-          rev: this.rev
-        })
-        .onClick(() => {
-          this.st(this.rev).setStatusCardStyle('classic');
-        })
-        Row() {
-          Text(Strings.t(K.statusStyleClassic))
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .layoutWeight(1)
-          if (this.st(this.rev).statusCardStyle === 'classic') {
-            Text('✓').fontSize(16).fontColor(this.theme.colors.primary)
-          }
-        }
-        .width('100%')
-        .padding({ left: 6, right: 6, top: 6, bottom: 6 })
-        .onClick(() => {
-          this.st(this.rev).setStatusCardStyle('classic');
-        })
-      }
-      .width('100%')
+      Column({ space: 14 }) {
+        ForEach(this.styles(), (style: string) => {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Column() {
+              StatusCard({
+                preview: true,
+                cardStyle: style,
+                rev: this.rev
+              })
+            }
+            .width('100%')
+            .padding(8)
+            .borderRadius(DASH_BLOCK_RADIUS + 20)
+            .backgroundColor(dashPage(this.theme))
 
-      Column({ space: 4 }) {
-        StatusCard({
-          preview: true,
-          cardStyle: 'bloom',
-          rev: this.rev
-        })
-        .onClick(() => {
-          this.st(this.rev).setStatusCardStyle('bloom');
-        })
-        Row() {
-          Text(Strings.t(K.statusStyleBloom))
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .layoutWeight(1)
-          if (this.st(this.rev).statusCardStyle === 'bloom') {
-            Text('✓').fontSize(16).fontColor(this.theme.colors.primary)
+            if (this.st(this.rev).statusCardStyle === style) {
+              this.selectionBadge()
+            }
           }
-        }
-        .width('100%')
-        .padding({ left: 6, right: 6, top: 6, bottom: 6 })
-        .onClick(() => {
-          this.st(this.rev).setStatusCardStyle('bloom');
-        })
+          .width('100%')
+          .accessibilityText(this.styleLabel(style))
+          .onClick(() => {
+            this.st(this.rev).setStatusCardStyle(style);
+          })
+        }, (style: string) => style)
       }
       .width('100%')
     }
@@ -508,40 +632,98 @@ export struct MemorySettingsSheet {
     return DashboardState.ensure();
   }
 
+  private trendBars(): number[] {
+    return [10, 16, 12, 20, 14, 22, 18, 24];
+  }
+
   @Builder
-  option(title: string, selected: boolean, onTap: () => void) {
-    Row() {
-      Text(title)
-        .fontSize(this.theme.scaled(15))
-        .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .layoutWeight(1)
+  option(title: string, trend: boolean, selected: boolean, onTap: () => void) {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Column({ space: 10 }) {
+        Text(title)
+          .fontSize(this.theme.scaled(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (trend) {
+          Row({ space: 5 }) {
+            ForEach(this.trendBars(), (h: number, i: number) => {
+              Column() {
+                Row()
+                  .width(10)
+                  .height(h)
+                  .borderRadius(3)
+                  .backgroundColor(this.theme.colors.primary)
+                  .opacity(0.85)
+              }
+              .height(26)
+              .justifyContent(FlexAlign.End)
+            }, (h: number, i: number) => 'tb' + i.toString() + ':' + h.toString())
+          }
+          .width('100%')
+          .height(26)
+          .alignItems(VerticalAlign.Bottom)
+        } else {
+          Row() {
+            Row()
+              .layoutWeight(42)
+              .height(10)
+              .backgroundColor(this.theme.colors.primary)
+            Row()
+              .layoutWeight(58)
+              .height(10)
+              .backgroundColor(dashSeries2(this.theme))
+          }
+          .width('100%')
+          .height(10)
+          .borderRadius(5)
+          .clip(true)
+        }
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .borderRadius(DASH_BLOCK_RADIUS)
+      .backgroundColor(dashTone(this.theme))
+
       if (selected) {
-        Text('✓').fontSize(16).fontColor(this.theme.colors.primary)
+        Row() {
+          Image($r('app.media.ic_check'))
+            .width(14)
+            .height(14)
+            .fillColor(this.theme.colors.onPrimary)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(26)
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor(this.theme.colors.primary)
+        .margin({ top: 10, right: 10 })
       }
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 14, bottom: 14 })
-    .borderRadius(16)
-    .backgroundColor(selected ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+    .accessibilityText(title)
     .onClick(() => {
       onTap();
     })
   }
 
   build() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Text(Strings.t(K.memoryCardSettings))
-        .fontSize(this.theme.scaled(13))
+        .fontSize(this.theme.scaled(12))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
         .width('100%')
-      this.option(Strings.t(K.memoryDistribution), !this.st(this.rev).memoryTrend, () => {
+        .padding({ left: 4 })
+      this.option(Strings.t(K.memoryDistribution), false, !this.st(this.rev).memoryTrend, () => {
         this.st(this.rev).setMemoryTrend(false);
       })
-      this.option(Strings.t(K.memoryTrend), this.st(this.rev).memoryTrend, () => {
+      this.option(Strings.t(K.memoryTrend), true, this.st(this.rev).memoryTrend, () => {
         this.st(this.rev).setMemoryTrend(true);
       })
     }
