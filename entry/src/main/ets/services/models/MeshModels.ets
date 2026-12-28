@@ -11,6 +11,7 @@
  * Tailscale settings are device-local prefs (FlClash keeps them in its Config
  * JSON); they persist through SettingsStore under flat `tailscale.*` keys.
  */
+import { ProxyGroups } from './CoreModels';
 import { SettingsStore } from '../SettingsStore';
 
 export type MeshPath = 'direct' | 'relay' | 'peer';
@@ -242,9 +243,23 @@ export class TailscaleSettings {
       this.inboundUdp.join(',') === other.inboundUdp.join(',');
   }
 
+  static dialer(profileId: string): string {
+    return profileId === '' ? '' : SettingsStore.get().getString('tailscale.dialer.' + profileId, '');
+  }
+
+  static saveDialer(profileId: string, name: string): void {
+    if (profileId !== '') {
+      SettingsStore.get().setString('tailscale.dialer.' + profileId, name);
+    }
+  }
+
   /** `Tailscale.coreJson()` of FlClash — the `mesh.tailscale` section of a profile. */
-  toCoreParams(): Record<string, Object> {
+  toCoreParams(profileId: string = ''): Record<string, Object> {
     const out: Record<string, Object> = {};
+    const dialer = TailscaleSettings.dialer(profileId);
+    if (dialer !== '') {
+      out['dialer-proxy'] = dialer;
+    }
     out['enable'] = true;
     out['accept-routes'] = this.acceptRoutes;
     out['ephemeral'] = this.ephemeral;
@@ -420,4 +435,29 @@ export function formatMeshTime(ms: number): string {
   const pad = (n: number): string => n < 10 ? '0' + n.toString() : n.toString();
   return d.getFullYear().toString() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
     pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
+
+// Only actual outbound names are valid dialers. Exclude synthetic targets,
+// especially TAILSCALE itself, which would route the control plane into a loop.
+export function dialerTargets(state: ProxyGroups, groups: boolean): string[] {
+  const names: Set<string> = new Set<string>();
+  const reserved: string[] = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE',
+    'TAILSCALE', 'GLOBAL', 'REJECT-NO-DROP', 'REJECT-TINYGIF', 'REJECT-IMG', 'REJECT-DICT',
+    'REJECT-ARRAY', 'REJECT-200', 'REJECT-VIDEO'];
+  const add = (name: string): void => {
+    if (name.trim() !== '' && !reserved.includes(name)) {
+      names.add(name);
+    }
+  };
+  if (groups) {
+    for (const group of state.groups) {
+      add(group.name);
+    }
+  } else {
+    for (const node of state.nodes) {
+      add(node.name);
+    }
+  }
+  return Array.from(names);
 }

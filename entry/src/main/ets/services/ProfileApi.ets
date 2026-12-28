@@ -575,6 +575,13 @@ export function buildRecipeForProfile(profile: ProfileItem, options: RecipeOptio
   return recipe.withPatch(merged, options.hostEffects);
 }
 
+// ProfilesState commits the new selection only after the core accepts it.
+let profileApplies: number = 0;
+
+export function profileApplyPending(): boolean {
+  return profileApplies > 0;
+}
+
 /**
  * Applies a profile through `config.apply { source: { compose: { compose: Recipe, selection,
  * options, tailscaleInbound } } }` (FlClash v0.9.7 always applies via Recipe).
@@ -583,8 +590,9 @@ export async function applyProfileWithRecipe(profile: ProfileItem, options: Reci
   selection: Record<string, Object>): Promise<ApplyResult> {
   const out: ApplyResult = new ApplyResult();
   const recipe: Recipe = buildRecipeForProfile(profile, options);
+  profileApplies++;
   try {
-    const result = await ConcordCore.get().applyCompose(recipe.toJson(), selection);
+    const result = await ConcordCore.get().applyCompose(RecipeHooks.forProfile(recipe.toJson(), profile.id), selection);
     const rec = asRecord(result);
     if (rec !== null) {
       const warnings = asObjectArray(rec['warnings']);
@@ -596,6 +604,8 @@ export async function applyProfileWithRecipe(profile: ProfileItem, options: Reci
     out.error = errorText(err);
     out.kind = errorKind(err);
     return out;
+  } finally {
+    profileApplies--;
   }
 }
 

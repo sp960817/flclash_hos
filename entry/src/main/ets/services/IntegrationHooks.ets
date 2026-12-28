@@ -133,13 +133,13 @@ export function overridePatchEntries(profileId: string): PatchEntry[] {
   return out;
 }
 
-function devicePatch(): PatchEntry[] {
+function devicePatch(profileId: string): PatchEntry[] {
   const prefs = MitmStore.loadPrefs(AppStore.get().filesDir);
   const entries: PatchEntry[] = [PatchEntry.replace(['mitm'], MitmApi.mitmSectionOf(prefs))];
   const mesh = TailscaleSettings.load();
   if (mesh.enable) {
     const section: RpcParams = {};
-    section['tailscale'] = mesh.toCoreParams();
+    section['tailscale'] = mesh.toCoreParams(profileId);
     entries.push(PatchEntry.replace(['mesh'], section));
   } else {
     entries.push(PatchEntry.delete(['mesh']));

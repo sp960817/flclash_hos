@@ -1,6 +1,6 @@
 import { ConcordCore, Params } from './ConcordCore';
 import { RpcParams } from './JsonRpc';
-import { buildRecipeForProfile } from './ProfileApi';
+import { buildRecipeForProfile, profileApplyPending } from './ProfileApi';
 import { RecipeHooks } from './Recipe';
 import { ProfilesState } from './state/ProfilesState';
 
@@ -18,7 +18,7 @@ export async function applyActiveRecipe(inbound: RpcParams | null, mitm: RpcPara
   if (error !== '') {
     throw new Error(error);
   }
-  if (profiles.selected() !== item) {
+  if (profiles.selected() !== item || profileApplyPending()) {
     throw new Error('Selected profile changed');
   }
   const recipe = buildRecipeForProfile(item, profiles.recipeOptionsFor(item));
@@ -27,7 +27,7 @@ export async function applyActiveRecipe(inbound: RpcParams | null, mitm: RpcPara
     options['mitmCapture'] = capture;
   }
   const setup = new Params()
-    .set('compose', RecipeHooks.forApply(recipe.toJson(), mitm))
+    .set('compose', RecipeHooks.forApply(RecipeHooks.forProfile(recipe.toJson(), item.id), mitm))
     .set('selection', profiles.currentSelection())
     .set('options', options)
     .set('tailscaleInbound', inbound === null ? RecipeHooks.tailscaleInbound() : inbound)

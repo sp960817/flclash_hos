@@ -14,9 +14,11 @@
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
+import { ProfileItem } from '../../services/Models';
 import { MeshState } from '../../services/state/MeshState';
 import {
   TailscaleSettings,
+  dialerTargets,
   formatPortList,
   isValidControlUrl,
   isValidHostname,
@@ -36,6 +38,16 @@ export struct TailscalePage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
 
+  @State profileId: string = '';
+  @State profileName: string = '';
+  @State dialer: string = '';
+  @State choosing: boolean = false;
+  @State query: string = '';
+  @State groupNames: string[] = [];
+  @State nodeNames: string[] = [];
+  @State limit: number = 40;
+  @State loadingTargets: boolean = false;
+  private targetRequest: number = 0;
   @State revision: number = 0;
   @State enable: boolean = false;
   @State hostname: string = '';
@@ -70,6 +82,7 @@ export struct TailscalePage {
   }
 
   aboutToDisappear(): void {
+    this.targetRequest++;
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -83,6 +96,17 @@ export struct TailscalePage {
   private sync(): void {
     const mesh: MeshState = this.mesh();
     const s: TailscaleSettings = mesh.settings;
+    const profile = this.store.profiles.find((item: ProfileItem) => item.id === this.store.selectedProfileId);
+    const id = profile === undefined ? '' : profile.id;
+    if (this.profileId !== id) {
+      this.targetRequest++;
+      this.choosing = false;
+      this.profileId = id;
+      this.groupNames = [];
+      this.nodeNames = [];
+    }
+    this.profileName = profile === undefined ? '' : profile.name;
+    this.dialer = TailscaleSettings.dialer(id);
     this.revision = mesh.revision;
     this.enable = s.enable;
     if (!this.identityDirty) {
@@ -240,6 +264,104 @@ export struct TailscalePage {
     this.mesh().setSettings(next);
   }
 
+  private async loadTargets(): Promise<void> {
+    const request = ++this.targetRequest;
+    this.loadingTargets = true;
+    this.query = '';
+    this.limit = 40;
+    this.groupNames = [];
+    this.nodeNames = [];
+    const targets = await this.store.core.proxyGroups();
+    if (request !== this.targetRequest || !this.choosing) {
+      return;
+    }
+    const source = targets.groups.length + targets.nodes.length > 0 ? targets : this.store.proxyState;
+    this.groupNames = dialerTargets(source, true);
+    this.nodeNames = dialerTargets(source, false);
+    this.loadingTargets = false;
+  }
+
+  private matches(names: string[]): string[] {
+    const query = this.query.trim().toLowerCase();
+    return names.filter((name: string) => name.toLowerCase().includes(query));
+  }
+
+  @Builder
+  dialerOption(id: string, name: string) {
+    ListRow({
+      title: name === '' ? Strings.t(K.direct) : name,
+      value: name === this.dialer ? '✓' : '',
+      showChevron: false,
+      onTap: () => {
+        this.choosing = false;
+        if (name !== this.dialer || this.applyError !== '') {
+          this.mesh().setDialer(id, name);
+        }
+      }
+    })
+  }
+
+  @Builder
+  dialerSection() {
+    SectionHeader({
+      title: Strings.t(K.tailnetProxy),
+      caption: this.profileId === '' ? Strings.t(K.tailnetProxyNoProfile) :
+        Strings.t(K.tailnetProxyNote, [this.profileName])
+    })
+    Card() {
+      Column() {
+        ListRow({
+          title: this.dialer === '' ? Strings.t(K.direct) : this.dialer,
+          disabled: this.profileId === '' || this.inboundBusy,
+          value: this.choosing ? Strings.t(K.cancel) : '',
+          onTap: () => {
+            this.choosing = !this.choosing;
+            if (this.choosing) {
+              this.loadTargets();
+            }
+          }
+        })
+        if (this.choosing) {
+          this.dialerOption(this.profileId, '')
+          if (this.loadingTargets) {
+            LoadingProgress().width(28).height(28)
+          } else if (this.groupNames.length + this.nodeNames.length === 0) {
+            ListRow({
+              title: Strings.t(K.tailnetUnavailable),
+              value: Strings.t(K.retry),
+              onTap: () => { this.loadTargets(); }
+            })
+          } else {
+            FormRow({
+              label: Strings.t(K.search),
+              text: this.query,
+              onTextChange: (text: string) => {
+                this.query = text;
+                this.limit = 40;
+              }
+            })
+            SectionHeader({ title: Strings.t(K.proxyGroup) })
+            ForEach(this.matches(this.groupNames).slice(0, this.limit), (name: string) => {
+              this.dialerOption(this.profileId, name)
+            }, (name: string) => this.profileId + ':group:' + name)
+            SectionHeader({ title: Strings.t(K.proxies) })
+            ForEach(this.matches(this.nodeNames).slice(0, this.limit), (name: string) => {
+              this.dialerOption(this.profileId, name)
+            }, (name: string) => this.profileId + ':node:' + name)
+            if (this.matches(this.groupNames).length > this.limit || this.matches(this.nodeNames).length > this.limit) {
+              ActionButton({
+                label: Strings.t(K.more),
+                variant: 'text',
+                onTap: () => { this.limit += 40; }
+              })
+            }
+          }
+        }
+      }
+      .width('100%')
+    }
+  }
+
   @Builder
   statusViewHeader() {
     Row({ space: 6 }) {
@@ -335,6 +457,8 @@ export struct TailscalePage {
             }
             .width('100%')
           }
+
+          this.dialerSection()
 
           SectionHeader({ title: Strings.t(K.tailnetThisDevice) })
           Card() {

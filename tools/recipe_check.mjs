@@ -10,11 +10,11 @@ const core = body('ConcordCore');
 const start = core.indexOf('async applyCompose(');
 const code = [
   body('Recipe'), body('IntegrationHooks'), body('ActiveRecipe'), body('MeshApi'), body('MitmApi'),
-  profile.slice(profile.indexOf('class RecipeOptions'), profile.indexOf('async function applyProfileWithRecipe')),
+  profile.slice(profile.indexOf('class RecipeOptions'), profile.indexOf('function warningCount')),
   core.slice(core.indexOf('class Params {'), core.indexOf('const PROTOCOL_MIN')),
   core.match(/^const CONFIG_APPLY_TIMEOUT_MS\b[^;]+;/m)?.[0] ?? '',
   'class Core { ' + core.slice(start, core.indexOf('\n  }', start) + 4) + ' }',
-  'return { Core, MeshApi, MitmApi, MitmStore, installIntegrationHooks, buildRecipeForProfile, RecipeHooks, RecipeOptions };'
+  'return { Core, MeshApi, MitmApi, MitmStore, installIntegrationHooks, applyProfileWithRecipe, buildRecipeForProfile, RecipeHooks, RecipeOptions };'
 ].join('\n');
 const item = { id: 'r', path: '/remote', type: 'url' };
 let selected = item;
@@ -24,6 +24,7 @@ const state = {
 };
 const calls = [];
 const mock = {
+  asRecord: value => value, asObjectArray: () => [], errorText: err => err.message, errorKind: () => '',
   ProfilesState: { ensure: () => state },
   AppStore: { get: () => ({ filesDir: '/home' }) },
   SettingsStore: { get: () => ({ init() {} }) },
@@ -33,9 +34,11 @@ const mock = {
   TailscaleSettings: { load: () => mesh },
   ConcordCore: { get: () => ({ request: async (...args) => calls.push(args) }) }
 };
-const mesh = { enable: true, toCoreParams: () => ({ enable: true, 'auth-key': 'secret' }),
+const dialers = new Map();
+const mesh = { enable: true, toCoreParams: id => ({ enable: true, 'auth-key': 'secret',
+  ...(dialers.has(id) ? { 'dialer-proxy': dialers.get(id) } : {}) }),
   toInboundParams: () => ({ tcp: [80], udp: [53] }) };
-const { Core, MeshApi, MitmApi, MitmStore, installIntegrationHooks, buildRecipeForProfile, RecipeHooks, RecipeOptions } =
+const { Core, MeshApi, MitmApi, MitmStore, installIntegrationHooks, applyProfileWithRecipe, buildRecipeForProfile, RecipeHooks, RecipeOptions } =
   Function(...Object.keys(mock), 'return ' + stripTypeScriptTypes('(function(){' + code + '})()'))(...Object.values(mock));
 const opts = Object.assign(new RecipeOptions(), { scriptPath: '/script', providersPath: '/providers',
   addedRules: ['DOMAIN,example.com,DIRECT'], hostEffects: false });
@@ -83,6 +86,32 @@ assert.equal(await MeshApi.applyTailscaleInbound([123], []), true);
 check(take({ tcp: [123], udp: [] }, true), true, ['a']);
 await MitmApi.applyPrefs({ ...prefs, capture: false, hostname: ['b'] });
 check(take(mesh.toInboundParams(), false), true, ['b']);
+// A switch applies before selection is committed. Even identical source paths
+// must resolve the target profile's dialer, without serializing the id.
+dialers.set('r', 'group');
+dialers.set('s', 'node');
+const client = new Core();
+client.rpc = { call: async (...args) => { calls.push(args); return {}; } };
+const request = mock.ConcordCore.get().request;
+mock.ConcordCore.get = () => client;
+const switchGate = Promise.withResolvers();
+const rpc = client.rpc.call;
+client.rpc.call = async (...args) => { await switchGate.promise; return rpc(...args); };
+const switching = applyProfileWithRecipe({ ...item, id: 's' }, opts, state.currentSelection());
+await assert.rejects(MeshApi.applyTailscaleInbound([], []), /changed/);
+switchGate.resolve();
+assert.equal((await switching).ok, true);
+const switched = take(mesh.toInboundParams(), true);
+const dialer = recipe => recipe.patch.find(p => p.path === '/mesh').value.tailscale['dialer-proxy'];
+assert.equal(dialer(switched), 'node');
+assert.deepEqual(Object.keys(switched), Object.keys(preview));
+mock.ConcordCore.get = () => ({ request });
+await MeshApi.applyTailscaleInbound([], []);
+assert.equal(dialer(take({ tcp: [], udp: [] }, true)), 'group');
+await MitmApi.applyPrefs(prefs);
+assert.equal(dialer(take(mesh.toInboundParams(), true)), 'group');
+assert.deepEqual(preview.patch, base);
+console.log('PASS profile-scoped Tailscale dialer on switch, Mesh and MITM');
 mesh.enable = false;
 check(RecipeHooks.forApply(preview), false, ['a']);
 selected = null;

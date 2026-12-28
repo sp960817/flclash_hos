@@ -266,14 +266,22 @@ export class RecipeHooks {
   private static overrideProvider: OverridePatchProvider | null = null;
 
   // Installed in both processes. Keep device secrets out of preview/export recipes.
-  private static devicePatch: (() => PatchEntry[]) | null = null;
+  // Before a profile switch commits, selectedProfileId still points at the old profile.
+  // The exact compose object carries its target by identity, never through JSON.
+  private static targets: WeakMap<RpcParams, string> = new WeakMap<RpcParams, string>();
+  private static devicePatch: ((profileId: string) => PatchEntry[]) | null = null;
   private static optionsProvider: (() => RpcParams) | null = null;
   private static inboundProvider: (() => RpcParams) | null = null;
 
-  static setApplyProviders(patch: () => PatchEntry[], options: () => RpcParams, inbound: () => RpcParams): void {
+  static setApplyProviders(patch: (profileId: string) => PatchEntry[], options: () => RpcParams, inbound: () => RpcParams): void {
     RecipeHooks.devicePatch = patch;
     RecipeHooks.optionsProvider = options;
     RecipeHooks.inboundProvider = inbound;
+  }
+
+  static forProfile(recipe: RpcParams, profileId: string): RpcParams {
+    RecipeHooks.targets.set(recipe, profileId);
+    return recipe;
   }
 
   static forApply(recipe: RpcParams, mitm: RpcParams | null = null): RpcParams {
@@ -282,7 +290,8 @@ export class RecipeHooks {
       out[key] = recipe[key];
     }
     const patch: Object[] = Array.isArray(recipe['patch']) ? (recipe['patch'] as Object[]).slice() : [];
-    const entries: PatchEntry[] = RecipeHooks.devicePatch === null ? [] : RecipeHooks.devicePatch();
+    const entries: PatchEntry[] = RecipeHooks.devicePatch === null ? [] : RecipeHooks.devicePatch(
+      RecipeHooks.targets.get(recipe) ?? '');
     for (const entry of entries) {
       if (mitm === null || entry.path !== '/mitm') {
         patch.push(entry.toJson());

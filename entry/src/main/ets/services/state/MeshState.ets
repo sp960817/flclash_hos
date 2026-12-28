@@ -13,6 +13,7 @@
  * "core disconnected" state instead of stale data.
  */
 import { AppStore } from '../AppStore';
+import { ProfileItem } from '../Models';
 import { Strings, K } from '../Strings';
 import { ConcordCore } from '../ConcordCore';
 import { FeatureHost, FeatureState } from './FeatureState';
@@ -33,6 +34,7 @@ export class MeshState extends FeatureState {
   readonly key: string = 'mesh';
 
   private host: FeatureHost | null = null;
+  private loginPoll: number = -1;
   private loginTimer: number = -1;
 
   private generation: number = 0;
@@ -41,7 +43,12 @@ export class MeshState extends FeatureState {
   private eventId: number = 0;
   private editId: number = 0;
   private applyQueue: Promise<boolean> = Promise.resolve(true);
-  applyError: string = '';
+  private applyFailure: string = '';
+  private failureProfile: string = '';
+
+  get applyError(): string {
+    return this.failureProfile === AppStore.get().selectedProfileId ? this.applyFailure : '';
+  }
 
   /** Persisted Tailscale form values. */
   settings: TailscaleSettings = new TailscaleSettings();
@@ -99,7 +106,7 @@ export class MeshState extends FeatureState {
   onCoreConnected(): void {
     this.settings = TailscaleSettings.load();
     this.coreConnected = true;
-    this.applyError = '';
+    this.applyFailure = '';
     this.watchError = '';
     this.lastError = '';
     this.refresh();
@@ -269,6 +276,21 @@ export class MeshState extends FeatureState {
     return this.applySettings();
   }
 
+  async setDialer(profileId: string, name: string): Promise<boolean> {
+    const store = AppStore.get();
+    if (profileId === '' || store.selectedProfileId !== profileId ||
+      !store.profiles.some((p: ProfileItem) => p.id === profileId)) {
+      return false;
+    }
+    TailscaleSettings.saveDialer(profileId, name);
+    this.lastError = '';
+    if (!this.isLive()) {
+      this.render();
+      return true;
+    }
+    return this.applySettings();
+  }
+
   /** Serialize config.apply and skip superseded edits waiting in the queue. */
   applySettings(): Promise<boolean> {
     if (!this.coreConnected) {
@@ -277,14 +299,21 @@ export class MeshState extends FeatureState {
     const edit = ++this.editId;
     this.readId++;
     this.inboundBusy = true;
-    this.applyError = '';
-    this.applyQueue = this.applyQueue.then(() => this.applyLatest(edit));
+    this.applyFailure = '';
+    const profileId = AppStore.get().selectedProfileId;
+    this.applyQueue = this.applyQueue.then(() => this.applyLatest(edit, profileId));
     this.render();
     return this.applyQueue;
   }
 
-  private async applyLatest(edit: number): Promise<boolean> {
+  private async applyLatest(edit: number, profileId: string): Promise<boolean> {
     if (edit !== this.editId) {
+      return false;
+    }
+    if (AppStore.get().selectedProfileId !== profileId) {
+      this.inboundBusy = false;
+      this.render();
+      this.refresh();
       return false;
     }
     let failure = '';
@@ -301,7 +330,8 @@ export class MeshState extends FeatureState {
       return false;
     }
     this.inboundBusy = false;
-    this.applyError = failure;
+    this.failureProfile = profileId;
+    this.applyFailure = AppStore.get().selectedProfileId === profileId ? failure : '';
     this.render();
     this.refresh();
     return failure === '';
@@ -427,12 +457,26 @@ export class MeshState extends FeatureState {
     this.render();
   }
 
+  // Some cores send fetching, but no terminal login event. Read until ready,
+  // failed or the bounded link timeout, with at most one fallback read in flight.
+  private scheduleLoginPoll(): void {
+    this.loginPoll = setTimeout(async () => {
+      const poll = this.loginPoll;
+      await this.refresh();
+      if (poll === this.loginPoll && this.loginPending && this.isLive()) {
+        this.scheduleLoginPoll();
+      }
+    }, 2000);
+  }
+
   private armLoginTimer(): void {
     this.clearLoginTimer();
+    this.scheduleLoginPoll();
     this.loginTimer = setTimeout(() => {
       this.loginTimer = -1;
       if (this.loginPending) {
         this.loginPending = false;
+        this.clearLoginTimer();
         this.lastError = Strings.t(K.timeout);
         this.render();
       }
@@ -440,6 +484,10 @@ export class MeshState extends FeatureState {
   }
 
   private clearLoginTimer(): void {
+    if (this.loginPoll >= 0) {
+      clearTimeout(this.loginPoll);
+      this.loginPoll = -1;
+    }
     if (this.loginTimer >= 0) {
       clearTimeout(this.loginTimer);
       this.loginTimer = -1;
