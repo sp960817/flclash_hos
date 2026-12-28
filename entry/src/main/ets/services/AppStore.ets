@@ -1,14 +1,31 @@
 /**
- * Reactive application store shared by all pages.
+ * Reactive application store shared by all pages (WS0 rewrite).
  *
- * Holds every piece of UI state, persists settings/profiles into the app's
- * files dir and subscribes to ConcordCore notifications. Pages implement a
- * tiny observer (`store.subscribe(() => this.sync())`).
+ * Holds the UI-facing state (profiles, settings, live core streams), persists
+ * settings/profiles into the app's files dir and subscribes to the typed
+ * ConcordCore sinks (proxy.watch snapshot+deltas, connection.watch
+ * snapshot+deltas, traffic, log, engine.state, dns, route, events, mesh).
+ *
+ * Single-core ownership (WS0):
+ *  - UI process (`init(filesDir, 'ui')`): if `filesDir/concord-session.json`
+ *    exists it dials the VPN extension's core (`connectExternal`); otherwise
+ *    it starts its own local core. A 2 s monitor follows the session file:
+ *    when the VPN extension publishes one it hands its local core over
+ *    (`releaseLocalForExtension`) and dials the extension; when the file
+ *    disappears it drops the external session and tries the local core again.
+ *  - Extension process (`init(filesDir, 'extension')`): always starts the
+ *    local core and publishes the session file.
+ *
+ * Extension point for later workstreams: `registerFeature(state: FeatureState)`
+ * (services/state/FeatureState.ets). They keep their own state and call
+ * `ConcordCore.get().request(method, params)` — no edits to this file needed.
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { ConcordCore } from './ConcordCore';
+import { CoreRole, CoreSession, CoreSessionInfo } from './CoreSession';
+import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
   AppSettings,
   ConnectionItem,
@@ -18,11 +35,37 @@ import {
   ProfileItem,
   ProxyGroup,
   RuleItem,
-  TrafficSample
+  TrafficSample,
+  trafficSampleOf
 } from './Models';
+import {
+  ConnectionDelta,
+  ConnectionInfo,
+  CoreEvent,
+  CoreStats,
+  DnsEntry,
+  EngineStatus,
+  LogEntry,
+  MeshStatus,
+  ProxyGroups,
+  RouteStamp,
+  Traffic,
+  WarningInfo,
+  applyConnectionDelta,
+  emptyProxyGroups,
+  proxyGroupsToUi,
+  toConnectionItem,
+  toLogItem
+} from './models/CoreModels';
 
 export const MAX_LOGS: number = 500;
 export const MAX_CONNECTIONS: number = 300;
+export const MAX_DNS_ENTRIES: number = 500;
+export const MAX_CORE_EVENTS: number = 100;
+/** How often the UI process follows the extension's session file. */
+export const OWNER_POLL_MS: number = 2000;
+/** Dial attempts per session-file entry before treating it as stale. */
+export const MAX_SESSION_ATTEMPTS: number = 5;
 
 class PersistedProfiles {
   profiles: ProfileItem[] = [];
@@ -42,6 +85,27 @@ class PersistedSettings {
   };
 }
 
+/** FeatureHost handed to FeatureState.attach(). */
+class StoreFeatureHost implements FeatureHost {
+  private store: AppStore;
+
+  constructor(store: AppStore) {
+    this.store = store;
+  }
+
+  get core(): ConcordCore {
+    return this.store.core;
+  }
+
+  get filesDir(): string {
+    return this.store.filesDir;
+  }
+
+  requestRender(): void {
+    this.store.notify();
+  }
+}
+
 export type StoreListener = () => void;
 
 export class AppStore {
@@ -56,25 +120,48 @@ export class AppStore {
 
   readonly core: ConcordCore = ConcordCore.get();
   filesDir: string = '';
+  role: CoreRole = 'ui';
   coreState: CoreState = 'disconnected';
   coreDetail: string = '';
+  /** Which core this process talks to: 'none' | 'local' | 'extension'. */
+  coreOwner: string = 'none';
   profiles: ProfileItem[] = [];
   selectedProfileId: string = '';
+  /** Raw proxy.watch state (snapshot + deltas applied). */
+  proxyState: ProxyGroups = emptyProxyGroups();
+  /** UI projection of proxyState (what views render). */
   groups: ProxyGroup[] = [];
   selectedGroupName: string = '';
   rules: RuleItem[] = [];
   ruleFilter: string = '';
+  connectionInfos: ConnectionInfo[] = [];
   connections: ConnectionItem[] = [];
   logs: LogItem[] = [];
-  traffic: TrafficSample = { up: 0, down: 0, ts: 0 };
+  dnsEntries: DnsEntry[] = [];
+  coreEvents: CoreEvent[] = [];
+  engineStatus: EngineStatus | null = null;
+  route: RouteStamp | null = null;
+  meshStatus: MeshStatus | null = null;
+  traffic: TrafficSample = { up: 0, down: 0, totalUp: 0, totalDown: 0, ts: 0 };
   trafficHistoryUp: number[] = [];
   trafficHistoryDown: number[] = [];
   settings: AppSettings = new PersistedSettings().settings;
   general: GeneralState | null = null;
+  lastWarnings: WarningInfo[] = [];
+  lastApplyError: string = '';
   vpnActive: boolean = false;
   initDone: boolean = false;
+
   private listeners: StoreListener[] = [];
-  private logSeen: number = 0;
+  private lastEngineState: string = '';
+  private reloadingConfig: boolean = false;
+  private features: Map<string, FeatureState> = new Map<string, FeatureState>();
+  private featureHost: StoreFeatureHost = new StoreFeatureHost(this);
+  private ownerTimer: number = -1;
+  private syncingOwner: boolean = false;
+  private localTried: boolean = false;
+  private sessionAttemptKey: string = '';
+  private sessionAttempts: number = 0;
 
   subscribe(listener: StoreListener): () => void {
     this.listeners.push(listener);
@@ -92,79 +179,363 @@ export class AppStore {
     }
   }
 
-  /** Called once from EntryAbility once filesDir is known. */
-  async init(filesDir: string): Promise<void> {
+  // ---- Feature registry hook (WS1..WS9 state containers) ------------------
+
+  /**
+   * Registers a feature's own state container. Idempotent per key (re-registering
+   * the same instance is a no-op; a different instance replaces the old one).
+   */
+  registerFeature(state: FeatureState): void {
+    const existing = this.features.get(state.key);
+    if (existing === state) {
+      return;
+    }
+    if (existing !== undefined) {
+      existing.dispose();
+    }
+    this.features.set(state.key, state);
+    state.attach(this.featureHost);
+    if (this.coreState === 'connected') {
+      state.onCoreConnected();
+    }
+    this.notify();
+  }
+
+  unregisterFeature(key: string): void {
+    const existing = this.features.get(key);
+    if (existing === undefined) {
+      return;
+    }
+    this.features.delete(key);
+    existing.dispose();
+    this.notify();
+  }
+
+  getFeature(key: string): FeatureState | null {
+    const found = this.features.get(key);
+    return found !== undefined ? found : null;
+  }
+
+  // ---- Lifecycle ----------------------------------------------------------
+
+  /**
+   * Called once from EntryAbility (role 'ui') or the VPN extension (role 'extension').
+   */
+  async init(filesDir: string, role: CoreRole = 'ui'): Promise<void> {
     if (this.initDone) {
       return;
     }
     this.initDone = true;
+    this.role = role;
     this.filesDir = filesDir;
     this.loadPersisted();
-    this.core.onState((state: CoreState, detail: string) => {
-      this.coreState = state;
-      this.coreDetail = detail;
-      this.notify();
-      if (state === 'connected') {
-        this.refreshAll();
-      }
-    });
-    this.core.onLog((log: LogItem) => {
-      this.logs.unshift(log);
-      this.logSeen++;
-      if (this.logs.length > MAX_LOGS) {
-        this.logs.splice(MAX_LOGS);
-      }
-      this.notify();
-    });
-    this.core.onTraffic((sample: TrafficSample) => {
-      this.traffic = sample;
-      this.trafficHistoryUp.push(sample.up);
-      this.trafficHistoryDown.push(sample.down);
-      if (this.trafficHistoryUp.length > 60) {
-        this.trafficHistoryUp.splice(0, this.trafficHistoryUp.length - 60);
-        this.trafficHistoryDown.splice(0, this.trafficHistoryDown.length - 60);
-      }
-      this.notify();
-    });
-    this.core.onProxies((groups: ProxyGroup[]) => {
-      this.groups = groups;
-      if (this.selectedGroupName === '' && groups.length > 0) {
-        this.selectedGroupName = groups[0].name;
-      }
-      this.notify();
-    });
-    this.core.onConnections((items: ConnectionItem[], reset: boolean) => {
-      if (reset) {
-        this.connections = items;
-      } else {
-        for (const item of items) {
-          const existing = this.connections.findIndex((c: ConnectionItem) => c.id === item.id);
-          if (item.type === 'close') {
-            if (existing >= 0) {
-              this.connections.splice(existing, 1);
-            }
-          } else if (existing >= 0) {
-            this.connections[existing] = item;
-          } else {
-            this.connections.unshift(item);
-          }
-        }
-        if (this.connections.length > MAX_CONNECTIONS) {
-          this.connections.splice(MAX_CONNECTIONS);
-        }
-      }
-      this.notify();
-    });
+    this.wireCoreSinks();
     this.coreState = this.core.getState();
     this.notify();
-    const ok = await this.core.startLocal(filesDir);
-    if (!ok) {
-      this.coreState = this.core.getState();
-      this.coreDetail = this.core.getDetail();
+    if (role === 'extension') {
+      this.vpnActive = true;
+      await this.tryStartLocalCore(true);
+      return;
+    }
+    // UI process: dial the VPN extension's core when its session file exists.
+    const session = CoreSession.read(filesDir);
+    if (session !== null) {
+      this.sessionAttemptKey = CoreSession.key(session);
+      this.sessionAttempts = 1;
+      const ok = await this.core.connectExternal(session.socket, session.token, filesDir);
+      if (ok) {
+        this.coreOwner = 'extension';
+        this.vpnActive = true;
+        this.notify();
+        this.startOwnerMonitor();
+        return;
+      }
+      this.core.closeExternal();
       this.notify();
+    }
+    await this.tryStartLocalCore(false);
+    this.startOwnerMonitor();
+  }
+
+  private async tryStartLocalCore(publishSession: boolean): Promise<boolean> {
+    if (this.localTried && !publishSession) {
+      return false;
+    }
+    this.localTried = true;
+    const ok = await this.core.startLocal(this.filesDir, publishSession);
+    this.coreState = this.core.getState();
+    this.coreDetail = this.core.getDetail();
+    if (ok) {
+      this.coreOwner = publishSession ? 'extension' : 'local';
+    } else {
+      this.coreOwner = 'none';
+    }
+    this.notify();
+    return ok;
+  }
+
+  private startOwnerMonitor(): void {
+    if (this.ownerTimer !== -1) {
+      return;
+    }
+    this.ownerTimer = setInterval(() => {
+      this.syncCoreOwner().catch(() => {
+        // monitor retries on the next tick
+      });
+    }, OWNER_POLL_MS);
+  }
+
+  /** Stops the session-file monitor (tests / teardown). */
+  stopOwnerMonitor(): void {
+    if (this.ownerTimer !== -1) {
+      clearInterval(this.ownerTimer);
+      this.ownerTimer = -1;
     }
   }
 
+  /**
+   * Single-core follow-up, runs every OWNER_POLL_MS in the UI process and on
+   * EntryAbility.onForeground: switch to the extension's core when its
+   * session file appears, drop it and try the local core when it is gone.
+   */
+  async syncCoreOwner(): Promise<void> {
+    if (this.role !== 'ui' || this.syncingOwner || this.filesDir === '') {
+      return;
+    }
+    this.syncingOwner = true;
+    try {
+      const session = CoreSession.read(this.filesDir);
+      if (session !== null) {
+        const key = CoreSession.key(session);
+        if (this.core.isExternalConnected()) {
+          this.sessionAttemptKey = key;
+          this.sessionAttempts = 0;
+          return;
+        }
+        if (this.core.getState() === 'connecting') {
+          return;
+        }
+        if (key !== this.sessionAttemptKey) {
+          this.sessionAttemptKey = key;
+          this.sessionAttempts = 0;
+        }
+        // A local core that came up after an earlier failed attempt for this very
+        // session entry means the file is stale (crashed extension): keep local.
+        const localHealthy = this.core.isLocalActive() && this.core.getState() === 'connected'
+          && this.sessionAttempts > 0;
+        if (!localHealthy && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
+          this.sessionAttempts++;
+          if (this.core.isLocalActive()) {
+            this.core.releaseLocalForExtension();
+          }
+          const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
+          if (ok) {
+            this.sessionAttemptKey = key;
+            this.sessionAttempts = 0;
+            this.coreOwner = 'extension';
+            this.vpnActive = true;
+            this.notify();
+            return;
+          }
+          this.core.closeExternal();
+          this.notify();
+          return; // retry on the next tick (up to MAX_SESSION_ATTEMPTS)
+        }
+        // Session file present but not dialable: fall back to a local core if allowed.
+        if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
+          && this.core.getState() !== 'connected' && this.core.getState() !== 'connecting') {
+          await this.tryStartLocalCore(false);
+        }
+        return;
+      }
+      // No session file: VPN is off (or the extension is tearing down).
+      this.sessionAttemptKey = '';
+      this.sessionAttempts = 0;
+      if (this.core.isExternalActive()) {
+        this.core.closeExternal();
+        this.vpnActive = false;
+        this.coreOwner = 'none';
+        this.notify();
+      }
+      if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
+        && this.core.getState() !== 'connected' && this.core.getState() !== 'connecting') {
+        await this.tryStartLocalCore(false);
+      }
+    } finally {
+      this.syncingOwner = false;
+    }
+  }
+
+  /** VpnManager.start() calls this right after the extension was asked to start. */
+  onVpnStartRequested(): void {
+    this.vpnActive = true;
+    this.notify();
+  }
+
+  /** VpnManager.stop() calls this right after the extension was asked to stop. */
+  onVpnStopRequested(): void {
+    this.vpnActive = false;
+    this.notify();
+  }
+
+  // ---- Core sinks -----------------------------------------------------------
+
+  private wireCoreSinks(): void {
+    this.core.onState((state: CoreState, detail: string) => {
+      this.onCoreState(state, detail);
+    });
+    this.core.onEngineStatus((status: EngineStatus) => {
+      const changed = status.state !== this.lastEngineState;
+      this.lastEngineState = status.state;
+      this.engineStatus = status;
+      if (changed && this.role === 'ui' && !this.reloadingConfig
+        && (status.state === 'initialized' || status.state === 'configured' || status.state === 'running')) {
+        // The core (re)applied a config — e.g. the extension applied the selected
+        // profile after the UI had already dialled it: re-read config.general /
+        // rule.list and retry any stream that failed before the config existed.
+        this.reloadConfigState().catch(() => {
+          // best effort; the next state change or refreshAll retries
+        });
+      }
+      this.notify();
+    });
+    this.core.onTraffic((traffic: Traffic) => {
+      this.onTrafficEvent(traffic);
+    });
+    this.core.onProxies((state: ProxyGroups) => {
+      this.onProxiesState(state);
+    });
+    this.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
+      this.onConnectionsEvent(snapshot, delta);
+    });
+    this.core.onLog((entry: LogEntry) => {
+      this.onLogEntry(entry);
+    });
+    this.core.onDns((entry: DnsEntry) => {
+      this.onDnsEntry(entry);
+    });
+    this.core.onRoute((stamp: RouteStamp) => {
+      this.route = stamp;
+      this.notify();
+    });
+    this.core.onMesh((status: MeshStatus) => {
+      this.meshStatus = status;
+      this.notify();
+    });
+    this.core.onEvents((event: CoreEvent) => {
+      this.coreEvents.unshift(event);
+      if (this.coreEvents.length > MAX_CORE_EVENTS) {
+        this.coreEvents.splice(MAX_CORE_EVENTS);
+      }
+      this.notify();
+    });
+  }
+
+  private onCoreState(state: CoreState, detail: string): void {
+    const previous = this.coreState;
+    this.coreState = state;
+    this.coreDetail = detail;
+    if (previous === 'connected' && state !== 'connected') {
+      this.features.forEach((feature: FeatureState) => {
+        feature.onCoreDisconnected();
+      });
+    }
+    if (state === 'connected') {
+      if (this.core.isExternalConnected()) {
+        this.coreOwner = 'extension';
+        this.vpnActive = true;
+      } else if (this.core.isLocalActive()) {
+        this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
+      }
+      this.notify();
+      if (this.role !== 'extension') {
+        // The extension process owns the core but has no UI: it skips the
+        // general/rules refresh and the live streams; it only applies config.
+        this.refreshAll().catch(() => {
+          // refreshAll reports failures via state fields
+        });
+      }
+      this.features.forEach((feature: FeatureState) => {
+        feature.onCoreConnected();
+      });
+      return;
+    }
+    if (state === 'disconnected' || state === 'error') {
+      if (!this.core.isLocalActive() && !this.core.isExternalActive()) {
+        this.coreOwner = 'none';
+      }
+    }
+    this.notify();
+  }
+
+  private onTrafficEvent(traffic: Traffic): void {
+    this.traffic = trafficSampleOf(traffic, Date.now());
+    this.trafficHistoryUp.push(traffic.up);
+    this.trafficHistoryDown.push(traffic.down);
+    if (this.trafficHistoryUp.length > 60) {
+      this.trafficHistoryUp.splice(0, this.trafficHistoryUp.length - 60);
+      this.trafficHistoryDown.splice(0, this.trafficHistoryDown.length - 60);
+    }
+    this.notify();
+  }
+
+  private onProxiesState(state: ProxyGroups): void {
+    this.proxyState = state;
+    this.groups = proxyGroupsToUi(state);
+    if (this.groups.length > 0) {
+      const stillThere = this.groups.findIndex((g: ProxyGroup) => g.name === this.selectedGroupName) >= 0;
+      if (!stillThere) {
+        this.selectedGroupName = this.groups[0].name;
+      }
+    } else {
+      this.selectedGroupName = '';
+    }
+    this.notify();
+  }
+
+  private onConnectionsEvent(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
+    let infos: ConnectionInfo[];
+    if (snapshot !== null) {
+      infos = snapshot.slice();
+      infos.sort((a: ConnectionInfo, b: ConnectionInfo) => b.start - a.start);
+    } else if (delta !== null) {
+      infos = applyConnectionDelta(this.connectionInfos, delta);
+    } else {
+      return;
+    }
+    if (infos.length > MAX_CONNECTIONS) {
+      infos = infos.slice(0, MAX_CONNECTIONS);
+    }
+    this.connectionInfos = infos;
+    const items: ConnectionItem[] = [];
+    for (const info of infos) {
+      items.push(toConnectionItem(info));
+    }
+    this.connections = items;
+    this.notify();
+  }
+
+  private onLogEntry(entry: LogEntry): void {
+    this.logs.unshift(toLogItem(entry));
+    if (this.logs.length > MAX_LOGS) {
+      this.logs.splice(MAX_LOGS);
+    }
+    this.notify();
+  }
+
+  private onDnsEntry(entry: DnsEntry): void {
+    this.dnsEntries.unshift(entry);
+    if (this.dnsEntries.length > MAX_DNS_ENTRIES) {
+      this.dnsEntries.splice(MAX_DNS_ENTRIES);
+    }
+    this.notify();
+  }
+
+  /**
+   * Re-reads config.general / rule.list/core.lastWarnings and makes sure the
+   * standard live streams are subscribed (idempotent: an already-open stream
+   * is kept). Called on every transition to `connected`.
+   */
   async refreshAll(): Promise<void> {
     if (!this.core.isConnected()) {
       return;
@@ -177,27 +548,70 @@ export class AppStore {
     this.notify();
     this.rules = await this.core.listRules();
     this.notify();
+    await this.ensureStreams();
+    try {
+      this.lastWarnings = await this.core.lastWarnings();
+    } catch (err) {
+      // lastWarnings is optional (P7)
+    }
+    this.notify();
+  }
+
+  /** Re-reads config.general / rule.list / core.lastWarnings after the engine state changed. */
+  private async reloadConfigState(): Promise<void> {
+    if (this.reloadingConfig || !this.core.isConnected()) {
+      return;
+    }
+    this.reloadingConfig = true;
+    try {
+      const general = await this.core.general();
+      if (general !== null) {
+        this.general = general;
+      }
+      this.rules = await this.core.listRules();
+      try {
+        this.lastWarnings = await this.core.lastWarnings();
+      } catch (err) {
+        // optional
+      }
+      await this.ensureStreams();
+      this.notify();
+    } finally {
+      this.reloadingConfig = false;
+    }
+  }
+
+  private async ensureStreams(): Promise<void> {
+    try {
+      await this.core.watchEngineState();
+    } catch (err) {
+      // optional
+    }
     try {
       await this.core.watchProxies();
     } catch (err) {
-      // core may not have an active config yet
+      // optional (no config applied yet)
     }
     try {
-      await this.core.watchConnections();
+      await this.core.watchConnections(true);
     } catch (err) {
-      // optional subscription
+      // optional
     }
     try {
       await this.core.watchLogs();
     } catch (err) {
-      // optional subscription
+      // optional
     }
     try {
-      await this.core.watchTraffic(1000);
+      await this.core.watchTraffic(1000, true, false);
     } catch (err) {
-      // optional subscription
+      // optional
     }
-    this.notify();
+  }
+
+  /** Dashboard memory widget helper (core.stats {view}). */
+  async fetchStats(view?: string): Promise<CoreStats> {
+    return await this.core.stats(view);
   }
 
   // ---- Settings ------------------------------------------------------------
@@ -386,6 +800,27 @@ export class AppStore {
     return true;
   }
 
+  /** Selections sent with config.apply: the picks the core reported, else the watch state's `now`. */
+  private currentSelection(): Record<string, Object> {
+    const selection: Record<string, Object> = {};
+    if (this.general !== null) {
+      const keys = Object.keys(this.general.selections);
+      for (const k of keys) {
+        selection[k] = this.general.selections[k];
+      }
+      if (keys.length > 0) {
+        return selection;
+      }
+    }
+    for (const g of this.proxyState.groups) {
+      if (g.now !== undefined && g.now !== '') {
+        selection[g.name] = g.now;
+      }
+    }
+    return selection;
+  }
+
+  /** Selects + applies a profile through the connected core (UI path). */
   async applyProfile(id: string): Promise<boolean> {
     const item = this.profiles.find((p: ProfileItem) => p.id === id);
     if (item === undefined) {
@@ -402,24 +837,50 @@ export class AppStore {
     }
     try {
       await this.core.applyConfig(item.path, this.currentSelection());
+      this.lastApplyError = '';
       this.general = await this.core.general();
       this.rules = await this.core.listRules();
-      await this.core.watchProxies();
+      await this.ensureStreams();
+      try {
+        this.lastWarnings = await this.core.lastWarnings();
+      } catch (err) {
+        // optional
+      }
       this.notify();
       return true;
     } catch (err) {
+      this.lastApplyError = err instanceof Error ? err.message : 'apply failed';
+      this.notify();
       return false;
     }
   }
 
-  private currentSelection(): Record<string, Object> {
-    const selection: Record<string, Object> = {};
-    for (const g of this.groups) {
-      if (g.now !== undefined && g.now !== '') {
-        selection[g.name] = g.now;
-      }
+  /**
+   * Extension-process path: applies the persisted selected profile to the
+   * extension's own core before tun.start (no UI state churn).
+   */
+  async applySelectedForCore(): Promise<boolean> {
+    const item = this.profiles.find((p: ProfileItem) => p.id === this.selectedProfileId);
+    if (item === undefined) {
+      return false;
     }
-    return selection;
+    if (!this.core.isConnected()) {
+      return false;
+    }
+    try {
+      // Seed `general` first so `currentSelection()` sends the picks the core
+      // kept in its saved header (GeneralState.selections) instead of {}.
+      const general = await this.core.general();
+      if (general !== null) {
+        this.general = general;
+      }
+      await this.core.applyConfig(item.path, this.currentSelection());
+      this.lastApplyError = '';
+      return true;
+    } catch (err) {
+      this.lastApplyError = err instanceof Error ? err.message : 'apply failed';
+      return false;
+    }
   }
 
   deleteProfile(id: string): void {

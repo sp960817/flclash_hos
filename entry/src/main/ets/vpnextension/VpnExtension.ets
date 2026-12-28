@@ -1,16 +1,26 @@
 /**
  * FlClash VPN extension (type "vpn" in module.json5).
  *
- * Runs in its own process. Responsibilities:
- *  1. start the Concord core in-process (libconcord.so NAPI) and connect the
- *     JSON-RPC session (ConcordCore/AppStore),
- *  2. create the TUN device through @ohos.net.vpnExtension.VpnConnection
- *     (addresses 172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes 0.0.0.0/0 + ::/0),
- *  3. hand the TUN fd to the core (concord_adopt_fd) and start the engine,
- *  4. let concord's sockets bypass the tunnel: process-level protection via
- *     VpnConnection.protectProcessNet() (API 22+) plus the per-fd protect
- *     callback registered through concord_set_platform_host,
- *  5. tear everything down in onDestroy().
+ * Runs in its own process and OWNS the one Concord core whenever the VPN is
+ * on (single-core rule, WS0):
+ *
+ *   onCreate:
+ *     1. AppStore.init(filesDir, 'extension') → ConcordCore.startLocal(filesDir,
+ *        publishSession=true): concord_start + concord_listen on
+ *        filesDir/concord.sock, then the session file filesDir/concord-session.json
+ *        {socket, token} is written for the UI process (connectExternal).
+ *     2. @ohos.net.vpnExtension VpnConnection → create(VpnConfig) → TUN fd.
+ *     3. protectProcessNet() + per-fd protect callback (concord_set_platform_host).
+ *     4. native.adoptFd(fd) → concord_adopt_fd → handle.
+ *     5. config.apply of the persisted selected profile (recipe whole).
+ *     6. tun.start {source:{kind:'inherited', handle}} → core starts the TUN and
+ *        the engine; engine.start makes sure listeners are reconciled too.
+ *
+ *   onDestroy (teardown order per plan):
+ *     tun.stop → engine.stop → conn.destroy() → listenStop (+ session file removed)
+ *     then exit this extension process: concord_listen_stop is final for the
+ *     process ("a core listens once", crates/ffi/src/listen.rs), so the next
+ *     VPN session must start in a fresh process with a fresh core.
  *
  * NOTE: compile-verified only; there is no HarmonyOS device/emulator in the
  * build environment, so the on-device behaviour is untested.
@@ -19,10 +29,10 @@ import { VpnExtensionAbility } from '@kit.NetworkKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { process } from '@kit.ArkTS';
 import native from 'libconcordbridge.so';
 import { ConcordCore } from '../services/ConcordCore';
 import { AppStore } from '../services/AppStore';
-import { ProfileItem } from '../services/Models';
 
 const DOMAIN: number = 0x0f1c;
 const TAG: string = 'FlClashVpnExtension';
@@ -34,14 +44,16 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   private destroyed: boolean = false;
   private tunFd: number = -1;
   private adoptedSession: string = '';
+  private tunStarted: boolean = false;
+  private listenerOwned: boolean = false;
 
   async onCreate(want: Want): Promise<void> {
-    hilog.info(DOMAIN, TAG, 'onCreate: starting core + tunnel');
+    hilog.info(DOMAIN, TAG, 'onCreate: starting extension-owned core + tunnel');
     try {
       await this.startTunnel();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown error';
-      hilog.error(DOMAIN, TAG, 'tunnel start failed: %{public}s', message);
+      hilog.error(DOMAIN, TAG, 'tunnel start failed: %s', message);
       this.store.vpnActive = false;
       this.store.notify();
       await this.cleanup();
@@ -88,8 +100,11 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   }
 
   private async startTunnel(): Promise<void> {
-    // 1. Bring up the in-process core + RPC session and load persisted state.
-    await this.store.init(this.context.filesDir);
+    // 1. This process owns the core: load persisted state, start concord in-process,
+    //    listen on filesDir/concord.sock and publish filesDir/concord-session.json
+    //    for the UI process (concord-session {socket, token}).
+    await this.store.init(this.context.filesDir, 'extension');
+    this.listenerOwned = true;
     if (!this.core.isConnected()) {
       throw new Error('Concord core did not start: ' + this.core.getDetail());
     }
@@ -103,7 +118,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       return;
     }
     this.tunFd = fd;
-    hilog.info(DOMAIN, TAG, 'TUN created, fd=%{public}d', fd);
+    hilog.info(DOMAIN, TAG, 'TUN created, fd=%d', fd);
 
     // 3. Exclude the whole extension process from the tunnel so every socket the
     //    core opens goes out over the physical network (API 22+).
@@ -132,20 +147,25 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
 
     // 5. Hand the TUN fd to concord (concord_adopt_fd registers the descriptor and
-    //    returns its u64 handle), apply the selected profile, then attach the TUN
-    //    with tun.start {source:{kind:'inherited', handle}} and start the engine.
+    //    returns its u64 handle).
     const session = native.adoptFd(fd);
     this.adoptedSession = session;
     const handle = Number(session);
     if (session === '' || !isFinite(handle) || handle <= 0) {
       throw new Error('concord_adopt_fd failed: ' + native.lastError());
     }
-    hilog.info(DOMAIN, TAG, 'adoptFd handle=%{public}d', handle);
+    hilog.info(DOMAIN, TAG, 'adoptFd handle=%d', handle);
 
-    const selected = this.store.profiles.find((p: ProfileItem) => p.id === this.store.selectedProfileId);
-    if (selected !== undefined) {
-      await this.store.applyProfile(selected.id);
+    // 6. Apply the persisted selected profile to the extension's core.
+    const applied = await this.store.applySelectedForCore();
+    if (applied) {
+      hilog.info(DOMAIN, TAG, 'selected profile applied');
+    } else {
+      hilog.warn(DOMAIN, TAG, 'no selected profile applied: %s', this.store.lastApplyError);
     }
+
+    // 7. tun.start {source:{kind:'inherited', handle}} — starts the inherited TUN
+    //    and the engine (concord engine/tun.rs start_inherited_tun → start_admitted).
     const s = this.store.settings;
     // TunStartParams.address entries are CIDR prefixes (concord crates/engine/src/tun.rs
     // parses each with Prefix::parse); dns entries are DNS server addresses.
@@ -157,21 +177,55 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     try {
       await this.core.tunStart(handle, s.mtu, addrs, dnsList);
-      hilog.info(DOMAIN, TAG, 'tun.start accepted handle=%{public}d', handle);
+      this.tunStarted = true;
+      hilog.info(DOMAIN, TAG, 'tun.start accepted handle=%d', handle);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'tun.start failed';
       throw new Error('tun.start rejected: ' + message);
     }
+
+    // 8. engine.start: reconcile listeners (mixed port etc.) under the running state.
+    //    tun.start already started the engine when it was not running; this is idempotent.
+    try {
+      const started = await this.core.engineStart();
+      hilog.info(DOMAIN, TAG, 'engine.start ok=%s', started ? 'true' : 'false');
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'engine.start failed (tun.start already started the engine)');
+    }
+
     this.store.vpnActive = true;
     this.store.notify();
     hilog.info(DOMAIN, TAG, 'tunnel + core running');
   }
 
+  /**
+   * Teardown in the planned order: tun.stop → engine.stop → conn.destroy() →
+   * listenStop (core.stop() stops the listener and removes the session file).
+   */
   private async cleanup(): Promise<void> {
     try {
       native.clearProtectCallback();
     } catch (err) {
       // ignore
+    }
+    const rpcUp = this.core.isConnected();
+    if (this.tunStarted && rpcUp) {
+      try {
+        await this.core.tunStop();
+        hilog.info(DOMAIN, TAG, 'tun.stop ok');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'tun.stop failed';
+        hilog.warn(DOMAIN, TAG, 'tun.stop failed: %s', message);
+      }
+    }
+    this.tunStarted = false;
+    if (rpcUp) {
+      try {
+        await this.core.engineStop();
+        hilog.info(DOMAIN, TAG, 'engine.stop ok');
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'engine.stop failed');
+      }
     }
     if (this.conn !== null) {
       try {
@@ -184,6 +238,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.tunFd = -1;
     this.adoptedSession = '';
     try {
+      // listenStop + remove filesDir/concord-session.json + close the rpc session.
       this.core.stop();
     } catch (err) {
       // ignore
@@ -203,8 +258,33 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   onDestroy(): void {
     this.destroyed = true;
     hilog.info(DOMAIN, TAG, 'onDestroy: tearing down tunnel + core');
-    this.cleanup().catch(() => {
-      // cleanup is best effort on destroy
+    this.cleanup().then(() => {
+      this.exitExtensionProcess();
+    }).catch(() => {
+      this.exitExtensionProcess();
     });
+  }
+
+  /**
+   * concord_listen_stop is final for a process's core ("a core listens once"):
+   * a second concord_listen in the same process returns -7. Exit this
+   * extension process after cleanup so the next VPN session gets a fresh core.
+   */
+  private exitExtensionProcess(): void {
+    if (!this.listenerOwned) {
+      return;
+    }
+    this.listenerOwned = false;
+    try {
+      setTimeout(() => {
+        try {
+          new process.ProcessManager().exit(0);
+        } catch (err) {
+          // process exit is best effort (e.g. in a test harness)
+        }
+      }, 200);
+    } catch (err) {
+      // ignore
+    }
   }
 }

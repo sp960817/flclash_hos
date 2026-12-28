@@ -1,8 +1,10 @@
 /**
- * UI-side control of the VPN extension ability.
+ * UI-side control of the VPN extension ability (WS0: single-core hand-over).
  */
 import { vpnExtension } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
+import { ConcordCore } from './ConcordCore';
+import { AppStore } from './AppStore';
 
 export const BUNDLE_NAME: string = 'com.flclash.harmony';
 export const VPN_ABILITY: string = 'FlClashVpnExtension';
@@ -12,11 +14,24 @@ export class VpnManager {
     return { bundleName: BUNDLE_NAME, abilityName: VPN_ABILITY };
   }
 
+  /**
+   * Starts the VPN extension. Single-core rule: the extension process owns the
+   * one Concord core while the VPN is on, so the UI process retires its own
+   * local core listener first (`concord_listen_stop`). The store monitor then
+   * dials the extension's listener as soon as it publishes
+   * `filesDir/concord-session.json` (`onVpnStartRequested` marks the UI state).
+   */
   static async start(): Promise<void> {
+    const core = ConcordCore.get();
+    if (core.isLocalActive()) {
+      core.releaseLocalForExtension();
+    }
     await vpnExtension.startVpnExtensionAbility(VpnManager.want());
+    AppStore.get().onVpnStartRequested();
   }
 
   static async stop(): Promise<void> {
     await vpnExtension.stopVpnExtensionAbility(VpnManager.want());
+    AppStore.get().onVpnStopRequested();
   }
 }

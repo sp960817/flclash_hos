@@ -5,15 +5,20 @@ import { AppStore } from '../services/AppStore';
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
     AppStorage.setOrCreate('appForeground', true);
-    // Boot the store (loads settings/profiles, starts the in-process core when
-    // libconcord.so is bundled, otherwise leaves the UI in "core not connected").
-    AppStore.get().init(this.context.filesDir).catch(() => {
+    // UI process (role 'ui'): dials the VPN extension's core when its
+    // filesDir/concord-session.json exists, otherwise starts the local core
+    // (single-core rule: at most one Concord core per filesDir).
+    AppStore.get().init(this.context.filesDir, 'ui').catch(() => {
       // store surfaces the failure state itself
     });
   }
 
   onForeground(): void {
     AppStorage.setOrCreate('appForeground', true);
+    // Follow the extension's session file right away after returning to the app.
+    AppStore.get().syncCoreOwner().catch(() => {
+      // the 2 s owner monitor retries
+    });
   }
 
   onBackground(): void {
