@@ -20,6 +20,7 @@
  *
  * Shapes mirror concord pin 75f4014 `schema/api.json` ($defs as noted above).
  */
+import { AppStore } from './AppStore';
 import { ConcordCore, Params } from './ConcordCore';
 import {
   DelayResult,
@@ -80,7 +81,20 @@ export class ProxyApi {
     const params = new Params().set('group', group).set('proxy', proxy).build();
     const result = await this.core().request('proxy.select', params, SELECT_TIMEOUT_MS);
     const rec = asRecord(result);
-    return rec !== null && rec['changed'] === true;
+    const changed = rec !== null && rec['changed'] === true;
+    // proxy.select is not reflected in the cached config.general snapshot
+    // until it is re-read. Refresh on every accepted select (changed or not:
+    // pinning the live member can report changed=false) so both copies of
+    // currentSelection() send the new pick on the next config.apply. A
+    // rejected select threw above and leaves the cache untouched.
+    const store: AppStore = AppStore.get();
+    try {
+      await store.refreshGeneral();
+    } catch (err) {
+      // The selection is already accepted; keep the last snapshot until
+      // the next refresh succeeds.
+    }
+    return changed;
   }
 
   /** proxy.definition {name} → the raw proxy config (null when not_found). */

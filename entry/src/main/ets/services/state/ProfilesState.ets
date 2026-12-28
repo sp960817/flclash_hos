@@ -320,6 +320,11 @@ export class ProfilesState extends FeatureState {
     this.store.notify();
   }
 
+  /**
+   * Selections sent with config.apply: the picks the core reported (an empty
+   * map is authoritative after a clear), else the watch state's `now` while no
+   * general snapshot is cached yet.
+   */
   currentSelection(): Record<string, Object> {
     const selection: Record<string, Object> = {};
     const general = this.store.general;
@@ -328,9 +333,7 @@ export class ProfilesState extends FeatureState {
       for (const k of keys) {
         selection[k] = general.selections[k];
       }
-      if (keys.length > 0) {
-        return selection;
-      }
+      return selection;
     }
     for (const g of this.store.proxyState.groups) {
       if (g.now !== undefined && g.now !== '') {
