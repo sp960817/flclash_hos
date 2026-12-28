@@ -31,7 +31,11 @@ export class VpnManager {
   }
 
   static async stop(): Promise<void> {
-    await vpnExtension.stopVpnExtensionAbility(VpnManager.want());
-    AppStore.get().onVpnStopRequested();
+    try {
+      await vpnExtension.stopVpnExtensionAbility(VpnManager.want());
+    } finally {
+      // Even a failed stop request means the UI must not keep claiming 运行中.
+      AppStore.get().onVpnStopRequested();
+    }
   }
 }

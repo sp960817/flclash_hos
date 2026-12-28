@@ -57,6 +57,16 @@ import { IpQualityPage } from './dashboard/IpQualityPage';
 import { registerWs6Pages } from './dashboard/register';
 import { BottomSheet } from './common/Sheet';
 
+/**
+ * Store notifications (traffic, logs, connections, engine events) arrive in
+ * bursts of hundreds per second while the core is starting. Rebuilding the
+ * whole dashboard (rev++) on every single one starved the JS thread for
+ * timers (the 2 s owner monitor never fired). Bursts are coalesced into at
+ * most one rebuild per SYNC_COALESCE_MS; the trailing notification always
+ * lands, so the last state is never lost.
+ */
+const SYNC_COALESCE_MS: number = 150;
+
 @Component
 export struct DashboardView {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
@@ -78,11 +88,13 @@ export struct DashboardView {
    */
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
+  private syncTimer: number = -1;
+  private slotsKey: string = '';
 
   aboutToAppear(): void {
     registerWs6Pages();
     this.unsub = this.store.subscribe(() => {
-      this.sync();
+      this.scheduleSync();
     });
     this.sync();
     if (DashboardState.peek() !== null) {
@@ -96,6 +108,21 @@ export struct DashboardView {
       this.unsub();
       this.unsub = null;
     }
+    if (this.syncTimer !== -1) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = -1;
+    }
+  }
+
+  /** Coalesce store-notification bursts (leading timer, trailing guarantee). */
+  private scheduleSync(): void {
+    if (this.syncTimer !== -1) {
+      return;
+    }
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = -1;
+      this.sync();
+    }, SYNC_COALESCE_MS);
   }
 
   private sync(): void {
@@ -103,8 +130,14 @@ export struct DashboardView {
     if (st === null) {
       return;
     }
-    this.slots = st.slots.slice();
-    this.cardStyle = st.statusCardStyle;
+    // Only write the @State slots when the layout really changed: assigning a
+    // fresh array on every notification rebuilt the whole list needlessly.
+    const key: string = st.slots.join('\u0001') + '|' + st.statusCardStyle;
+    if (key !== this.slotsKey) {
+      this.slotsKey = key;
+      this.slots = st.slots.slice();
+      this.cardStyle = st.statusCardStyle;
+    }
     this.rev++;
   }
 

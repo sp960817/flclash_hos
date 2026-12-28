@@ -32,6 +32,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { process } from '@kit.ArkTS';
 import native from 'libconcordbridge.so';
 import { ConcordCore } from '../services/ConcordCore';
+import { CoreSession } from '../services/CoreSession';
 import { AppStore } from '../services/AppStore';
 import { ProfilesState } from '../services/state/ProfilesState';
 import { AccessPolicy } from '../services/AccessPolicy';
@@ -276,6 +277,15 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
         hilog.warn(DOMAIN, TAG, 'engine.stop failed');
       }
     }
+    // Remove the hand-over file (+ socket) BEFORE conn.destroy(): the system
+    // kills this extension process ~3 ms after conn.destroy() resolves, so
+    // anything awaited after it (core.stop() -> CoreSession.clear) would never
+    // run and a stale concord-session.json would survive teardown (the UI
+    // process would then keep trying to dial a dead socket).
+    const dir: string = this.context.filesDir;
+    CoreSession.clear(dir);
+    CoreSession.clearSocket(dir);
+    hilog.info(DOMAIN, TAG, 'session file + socket cleared before conn.destroy');
     if (this.conn !== null) {
       try {
         await this.conn.destroy();
@@ -287,7 +297,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.tunFd = -1;
     this.adoptedSession = '';
     try {
-      // listenStop + remove filesDir/concord-session.json + close the rpc session.
+      // listenStop + close the rpc session (session file already removed above).
       this.core.stop();
     } catch (err) {
       // ignore

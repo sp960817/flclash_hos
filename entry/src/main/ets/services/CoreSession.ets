@@ -129,6 +129,29 @@ export class CoreSession {
     } catch (err) {
       // best effort
     }
+    try {
+      const tmp = CoreSession.path(filesDir) + '.tmp';
+      if (fs.accessSync(tmp)) {
+        fs.unlinkSync(tmp);
+      }
+    } catch (err) {
+      // best effort
+    }
+  }
+
+  /** Removes the listener socket file (extension teardown, before conn.destroy). */
+  static clearSocket(filesDir: string): void {
+    if (filesDir === '') {
+      return;
+    }
+    try {
+      const target = CoreSession.socketPath(filesDir);
+      if (fs.accessSync(target)) {
+        fs.unlinkSync(target);
+      }
+    } catch (err) {
+      // best effort
+    }
   }
 
   /** Stable identity of a session entry, used to avoid reconnect loops. */

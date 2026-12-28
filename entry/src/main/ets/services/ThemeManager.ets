@@ -361,6 +361,17 @@ export class ThemeManager {
   private appContext: common.ApplicationContext | null = null;
   private envCallbackId: number = -1;
   private initialized: boolean = false;
+  /**
+   * Last ColorMode handed to ApplicationContext.setColorMode (-1 = never).
+   * setColorMode fires an 'environment' configuration callback; calling it on
+   * every apply() made onSystemConfiguration → apply() → setColorMode a tight
+   * feedback loop (hundreds of onConfigurationUpdate / full rebuilds per
+   * second) that starved JS timers. Only call it when the requested mode
+   * actually changes.
+   */
+  private appliedColorMode: number = -1;
+  /** Re-entrancy guard for apply() (setColorMode may re-enter synchronously). */
+  private applying: boolean = false;
 
   /** Snapshot with default prefs + computed colors (cheap; for @StorageProp initializers). */
   static defaultSnapshot(): ThemeSnapshot {
@@ -522,11 +533,19 @@ export class ThemeManager {
 
   /** Applies color mode to the app, recomputes the palette, publishes the snapshot, applies locale. */
   private apply(): void {
-    this.applyColorMode();
-    this.revision++;
-    this.snapshotValue = ThemeManager.buildSnapshot(this.prefs, this.systemDark, this.revision);
-    AppStorage.setOrCreate(THEME_STORAGE_KEY, this.snapshotValue);
-    Strings.applyPreference(this.prefs.locale, this.systemLocaleTag);
+    if (this.applying) {
+      return;
+    }
+    this.applying = true;
+    try {
+      this.applyColorMode();
+      this.revision++;
+      this.snapshotValue = ThemeManager.buildSnapshot(this.prefs, this.systemDark, this.revision);
+      AppStorage.setOrCreate(THEME_STORAGE_KEY, this.snapshotValue);
+      Strings.applyPreference(this.prefs.locale, this.systemLocaleTag);
+    } finally {
+      this.applying = false;
+    }
   }
 
   private applyColorMode(): void {
@@ -540,8 +559,15 @@ export class ThemeManager {
       } else if (this.prefs.themeMode === 'dark') {
         mode = ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       }
+      if (mode === this.appliedColorMode) {
+        // Already applied: setColorMode fires an environment callback, so
+        // re-issuing the same mode loops apply() ↔ onSystemConfiguration forever.
+        return;
+      }
+      this.appliedColorMode = mode;
       this.appContext.setColorMode(mode);
     } catch (err) {
+      this.appliedColorMode = -1;
       // setColorMode unavailable: snapshot colors still reflect the mode
     }
   }
@@ -556,7 +582,7 @@ export class ThemeManager {
         changed = true;
       }
     }
-    if (config.language !== undefined && config.language !== '') {
+    if (config.language !== undefined && config.language !== '' && config.language !== this.systemLocaleTag) {
       this.systemLocaleTag = config.language;
       changed = true;
     }

@@ -24,6 +24,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { connection, http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
 import { CoreRole, CoreSession, CoreSessionInfo } from './CoreSession';
 import { FeatureHost, FeatureState } from './state/FeatureState';
@@ -67,6 +68,13 @@ export const MAX_CORE_EVENTS: number = 100;
 export const OWNER_POLL_MS: number = 2000;
 /** Dial attempts per session-file entry before treating it as stale. */
 export const MAX_SESSION_ATTEMPTS: number = 5;
+/** Fast owner-handover retry interval while the VPN extension is starting. */
+export const OWNER_FAST_POLL_MS: number = 300;
+/** How long a start/stop request keeps retrying the owner hand-over. */
+export const OWNER_ATTACH_WINDOW_MS: number = 15000;
+/** hilog domain/tag shared by the FlClash runtime logs (`[FlClash] ...`). */
+export const FLCLASH_LOG_DOMAIN: number = 0x0f1c;
+export const FLCLASH_LOG_TAG: string = 'FlClash';
 /** Debounce of @ohos.net.connection default-network events before network.update. */
 export const NET_REPORT_DEBOUNCE_MS: number = 300;
 
@@ -180,6 +188,10 @@ export class AppStore {
   private featureHost: StoreFeatureHost = new StoreFeatureHost(this);
   private ownerTimer: number = -1;
   private syncingOwner: boolean = false;
+  private attachTimer: number = -1;
+  private attachDeadline: number = 0;
+  private attachReason: string = '';
+  private syncPumpRunning: boolean = false;
   private localTried: boolean = false;
   private sessionAttemptKey: string = '';
   private sessionAttempts: number = 0;
@@ -210,6 +222,11 @@ export class AppStore {
     for (const listener of this.listeners) {
       listener();
     }
+  }
+
+  /** Runtime diagnostics (visible as `[FlClash] ...` in hilog, tag FlClash). */
+  private log(msg: string): void {
+    hilog.info(FLCLASH_LOG_DOMAIN, FLCLASH_LOG_TAG, '[FlClash] %{public}s', msg);
   }
 
   // ---- Feature registry hook (WS1..WS9 state containers) ------------------
@@ -261,6 +278,7 @@ export class AppStore {
     this.initDone = true;
     this.role = role;
     this.filesDir = filesDir;
+    this.log('init role=' + role + ' filesDir=' + filesDir);
     this.loadPersisted();
     this.wireCoreSinks();
     this.startNetworkMonitor();
@@ -274,20 +292,26 @@ export class AppStore {
     // UI process: dial the VPN extension's core when its session file exists.
     const session = CoreSession.read(filesDir);
     if (session !== null) {
+      this.log('init: session file present, dialling ' + session.socket);
       this.sessionAttemptKey = CoreSession.key(session);
       this.sessionAttempts = 1;
       const ok = await this.core.connectExternal(session.socket, session.token, filesDir);
       if (ok) {
+        this.log('init: attached to extension core');
         this.coreOwner = 'extension';
         this.vpnActive = true;
         this.notify();
         this.startOwnerMonitor();
         return;
       }
+      this.log('init: external dial failed, closing external session');
       this.core.closeExternal();
       this.notify();
+    } else {
+      this.log('init: no session file, starting local core');
     }
-    await this.tryStartLocalCore(false);
+    const localOk = await this.tryStartLocalCore(false);
+    this.log('init: local core started=' + (localOk ? 'true' : 'false') + ' state=' + this.core.getState());
     this.startOwnerMonitor();
   }
 
@@ -312,6 +336,7 @@ export class AppStore {
     if (this.ownerTimer !== -1) {
       return;
     }
+    this.log('owner monitor started every ' + OWNER_POLL_MS.toString() + ' ms');
     this.ownerTimer = setInterval(() => {
       this.syncCoreOwner().catch(() => {
         // monitor retries on the next tick
@@ -319,12 +344,79 @@ export class AppStore {
     }, OWNER_POLL_MS);
   }
 
-  /** Stops the session-file monitor (tests / teardown). */
+  /**
+   * Fast owner hand-over pump: called right after the VPN extension was asked
+   * to start/stop (and from core state changes). Retries syncCoreOwner every
+   * OWNER_FAST_POLL_MS until the UI is attached to the extension's core (or the
+   * window expires), so the UI never depends on the 2 s monitor timer alone.
+   */
+  requestOwnerSync(reason: string, windowMs: number = OWNER_ATTACH_WINDOW_MS): void {
+    if (this.role !== 'ui' || this.filesDir === '') {
+      return;
+    }
+    this.attachReason = reason;
+    this.attachDeadline = Date.now() + windowMs;
+    this.log('requestOwnerSync reason=' + reason + ' windowMs=' + windowMs.toString()
+      + ' owner=' + this.coreOwner + ' state=' + this.core.getState());
+    this.pumpOwnerSync();
+  }
+
+  private stopAttachPump(why: string): void {
+    if (this.attachTimer !== -1) {
+      clearTimeout(this.attachTimer);
+      this.attachTimer = -1;
+    }
+    this.syncPumpRunning = false;
+    this.attachDeadline = 0;
+    this.log('owner sync pump stopped (' + why + ') reason=' + this.attachReason
+      + ' owner=' + this.coreOwner + ' state=' + this.core.getState());
+  }
+
+  private pumpOwnerSync(): void {
+    if (this.syncPumpRunning || this.attachDeadline === 0) {
+      return;
+    }
+    this.syncPumpRunning = true;
+    const step = (): void => {
+      this.syncCoreOwner().then(() => {
+        if (this.coreOwner === 'extension' && this.core.isExternalConnected()) {
+          this.stopAttachPump('attached');
+          return;
+        }
+        if (this.attachDeadline !== 0 && Date.now() < this.attachDeadline) {
+          this.attachTimer = setTimeout(() => {
+            this.attachTimer = -1;
+            step();
+          }, OWNER_FAST_POLL_MS);
+          return;
+        }
+        this.stopAttachPump('window elapsed');
+      }).catch(() => {
+        if (this.attachDeadline !== 0 && Date.now() < this.attachDeadline) {
+          this.attachTimer = setTimeout(() => {
+            this.attachTimer = -1;
+            step();
+          }, OWNER_FAST_POLL_MS);
+        } else {
+          this.stopAttachPump('error');
+        }
+      });
+    };
+    step();
+  }
+
+  /** Stops the session-file monitor + any fast hand-over pump (tests / teardown). */
   stopOwnerMonitor(): void {
     if (this.ownerTimer !== -1) {
       clearInterval(this.ownerTimer);
       this.ownerTimer = -1;
     }
+    if (this.attachTimer !== -1) {
+      clearTimeout(this.attachTimer);
+      this.attachTimer = -1;
+    }
+    this.attachDeadline = 0;
+    this.syncPumpRunning = false;
   }
 
   /**
@@ -347,6 +439,7 @@ export class AppStore {
           return;
         }
         if (this.core.getState() === 'connecting') {
+          this.log('syncCoreOwner: dial already in progress (state=connecting)');
           return;
         }
         if (key !== this.sessionAttemptKey) {
@@ -359,10 +452,14 @@ export class AppStore {
           && this.sessionAttempts > 0;
         if (!localHealthy && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
           this.sessionAttempts++;
+          this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
+            + '/' + MAX_SESSION_ATTEMPTS.toString() + '), dialling ' + session.socket);
           if (this.core.isLocalActive()) {
             this.core.releaseLocalForExtension();
           }
           const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
+          this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
+            + ' state=' + this.core.getState());
           if (ok) {
             this.sessionAttemptKey = key;
             this.sessionAttempts = 0;
@@ -386,6 +483,7 @@ export class AppStore {
       this.sessionAttemptKey = '';
       this.sessionAttempts = 0;
       if (this.core.isExternalActive()) {
+        this.log('syncCoreOwner: no session file, closing external session');
         this.core.closeExternal();
         this.vpnActive = false;
         this.coreOwner = 'none';
@@ -404,12 +502,18 @@ export class AppStore {
   onVpnStartRequested(): void {
     this.vpnActive = true;
     this.notify();
+    // Dial the extension's core as soon as it publishes its session file; do not
+    // wait for the 2 s monitor timer to fire.
+    this.requestOwnerSync('vpn-start');
   }
 
   /** VpnManager.stop() calls this right after the extension was asked to stop. */
   onVpnStopRequested(): void {
     this.vpnActive = false;
+    this.engineStatus = null;
+    this.lastEngineState = '';
     this.notify();
+    this.log('onVpnStopRequested: vpnActive=false, engineStatus cleared');
   }
 
   // ---- Core sinks -----------------------------------------------------------
@@ -420,6 +524,9 @@ export class AppStore {
     });
     this.core.onEngineStatus((status: EngineStatus) => {
       const changed = status.state !== this.lastEngineState;
+      if (changed) {
+        this.log('engine status ' + (this.lastEngineState !== '' ? this.lastEngineState : '-') + ' -> ' + status.state + ' owner=' + this.coreOwner);
+      }
       this.lastEngineState = status.state;
       this.engineStatus = status;
       if (changed && this.role === 'ui' && !this.reloadingConfig
@@ -469,6 +576,10 @@ export class AppStore {
     const previous = this.coreState;
     this.coreState = state;
     this.coreDetail = detail;
+    this.log('core state ' + previous + ' -> ' + state + ' (' + detail + ') owner=' + this.coreOwner
+      + ' extActive=' + (this.core.isExternalActive() ? '1' : '0')
+      + ' external=' + (this.core.isExternalConnected() ? '1' : '0')
+      + ' local=' + (this.core.isLocalActive() ? '1' : '0'));
     if (previous === 'connected' && state !== 'connected') {
       this.features.forEach((feature: FeatureState) => {
         feature.onCoreDisconnected();
@@ -497,6 +608,18 @@ export class AppStore {
     if (state === 'disconnected' || state === 'error') {
       if (!this.core.isLocalActive() && !this.core.isExternalActive()) {
         this.coreOwner = 'none';
+      }
+      // No live core session: the engine cannot be running from this process.
+      // A stale `running` (e.g. the VPN extension died or was closed from the
+      // system UI) would otherwise keep the dashboard on 运行中 with a stop
+      // icon whose tap starts a new session.
+      if (this.engineStatus !== null || this.lastEngineState !== '') {
+        this.log('core state ' + state + ': clearing engineStatus=' + this.lastEngineState);
+      }
+      this.engineStatus = null;
+      this.lastEngineState = '';
+      if (!this.core.isLocalActive() && this.coreOwner !== 'local') {
+        this.vpnActive = false;
       }
     }
     this.notify();

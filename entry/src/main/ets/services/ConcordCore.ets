@@ -27,6 +27,7 @@
  */
 import native from 'libconcordbridge.so';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { JsonRpcClient, RpcCallHandle, RpcParams, bytesToHex } from './JsonRpc';
 import { CoreSession } from './CoreSession';
 import {
@@ -120,6 +121,8 @@ export type StreamKind =
   'engineState' | 'traffic' | 'proxies' | 'connections' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
 
 const WATCH_OPEN_TIMEOUT_MS: number = 30000;
+const LOG_DOMAIN: number = 0x0f1c;
+const LOG_TAG: string = 'FlClash';
 
 /** One active (or intended) stream subscription: sub id -> typed handler. */
 class WatchDef {
@@ -187,6 +190,11 @@ export class ConcordCore {
 
   // ---- state -------------------------------------------------------------
 
+  /** Runtime diagnostics (visible as `[FlClash] ...` in hilog, tag FlClash). */
+  private log(msg: string): void {
+    hilog.info(LOG_DOMAIN, LOG_TAG, '[FlClash] %{public}s', msg);
+  }
+
   getState(): CoreState {
     return this.state;
   }
@@ -221,6 +229,11 @@ export class ConcordCore {
     for (const listener of this.stateListeners) {
       listener(state, detail);
     }
+  }
+
+  /** Clears the cached engine status (no live session can observe it any more). */
+  private resetEngineStatus(): void {
+    this.engineStatus = null;
   }
 
   onEngineStatus(sink: EngineStatusSink): void {
@@ -316,6 +329,7 @@ export class ConcordCore {
       return false;
     }
     this.setState('connecting', 'starting core');
+    this.log('startLocal: concord_start (publishSession=' + (publishSession ? '1' : '0') + ')');
     if (!this.hasNativeCore()) {
       let why = 'libconcord.so is not bundled (stub bridge)';
       try {
@@ -330,11 +344,13 @@ export class ConcordCore {
     this.socketPath = CoreSession.socketPath(filesDir);
     this.token = this.makeToken();
     const startRet = native.startCore();
+    this.log('startLocal: concord_start -> ' + startRet.toString());
     if (startRet !== 0) {
       this.setState('error', 'concord_start failed: ' + native.lastError());
       return false;
     }
     const listenRet = native.listenStart(this.socketPath, this.token);
+    this.log('startLocal: concord_listen(' + this.socketPath + ') -> ' + listenRet.toString());
     if (listenRet !== 0) {
       if (listenRet === -7) {
         // "the core has listened and stopped already: a core listens once"
@@ -347,9 +363,11 @@ export class ConcordCore {
     this.externalActive = false;
     this.publishedSession = publishSession;
     if (publishSession) {
-      CoreSession.write(filesDir, this.socketPath, this.token);
+      const wrote = CoreSession.write(filesDir, this.socketPath, this.token);
+      this.log('startLocal: session file written=' + (wrote ? 'true' : 'false'));
     }
     const ok = await this.dial(this.socketPath, this.token, filesDir);
+    this.log('startLocal: dial ok=' + (ok ? 'true' : 'false'));
     if (!ok && publishSession) {
       this.publishedSession = false;
       CoreSession.clear(filesDir);
@@ -371,8 +389,10 @@ export class ConcordCore {
     this.usingNative = false;
     this.publishedSession = false;
     this.externalActive = true;
+    this.log('connectExternal: dialling extension core at ' + path);
     this.setState('connecting', 'dialing ' + path);
     const ok = await this.dial(path, token, filesDir);
+    this.log('connectExternal: dial ok=' + (ok ? 'true' : 'false'));
     if (!ok) {
       this.externalActive = false;
     }
@@ -417,6 +437,8 @@ export class ConcordCore {
     }
     this.rpc.close();
     this.detachSubs();
+    this.resetEngineStatus();
+    this.log('releaseLocalForExtension: local listener retired (hadListener=' + (hadListener ? '1' : '0') + ')');
     this.setState('disconnected', 'local core retired for the VPN extension');
   }
 
@@ -427,6 +449,8 @@ export class ConcordCore {
     this.publishedSession = false;
     this.rpc.close();
     this.detachSubs();
+    this.resetEngineStatus();
+    this.log('closeExternal: external session dropped');
     this.setState('disconnected', 'VPN extension core closed');
   }
 
@@ -457,6 +481,7 @@ export class ConcordCore {
       await client.connectUnix(path, token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ipc connect failed';
+      this.log('dial: ipc connect failed: ' + msg);
       this.externalActive = false;
       this.setState('error', 'ipc connect failed: ' + msg);
       return false;
@@ -475,6 +500,8 @@ export class ConcordCore {
 
   private onDisconnect(): void {
     this.detachSubs();
+    this.resetEngineStatus();
+    this.log('rpc disconnected (state=' + this.state + ' externalActive=' + (this.externalActive ? '1' : '0') + ')');
     if (this.state === 'connected' || this.state === 'connecting') {
       this.setState('disconnected', this.externalActive ? 'VPN extension core connection closed' : 'core session closed');
     }
@@ -511,6 +538,7 @@ export class ConcordCore {
     }
     this.connectedOnce = true;
     await this.resubscribeAll();
+    this.log('handshake done: ' + (this.usingNative ? 'in-process core' : 'external core'));
     this.setState('connected', this.usingNative ? 'in-process core' : 'external core');
     return true;
   }
@@ -541,6 +569,8 @@ export class ConcordCore {
     if (published && dir !== '') {
       CoreSession.clear(dir);
     }
+    this.resetEngineStatus();
+    this.log('stop: listener stopped, session cleared (published=' + (published ? '1' : '0') + ')');
     this.setState('disconnected', 'stopped');
   }
 

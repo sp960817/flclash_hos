@@ -49,7 +49,9 @@ export struct StatusCard {
     }
     this.busy = true;
     this.errorText = '';
-    const stop: boolean = this.store.vpnActive;
+    // Same condition as the icon/label (running()): an engine still reported
+    // running by the extension's events must be stoppable, not restartable.
+    const stop: boolean = this.store.vpnActive || isEngineRunning(this.store.engineStatus);
     const work: Promise<void> = stop ? VpnManager.stop() : VpnManager.start();
     work.then(() => {
       this.busy = false;
