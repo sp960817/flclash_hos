@@ -176,7 +176,7 @@ export struct DeveloperPage {
         Column() {
           if (this.banner !== '') {
             Column() {
-              Card({ inset: 12, fill: 'container' }) {
+              Card({ inset: 12, fill: 'container', cornerRadius: 16 }) {
                 Text(this.banner)
                   .fontSize(this.theme.scaled(13))
                   .fontColor(this.bannerError ? this.theme.colors.error : this.theme.colors.onSurface)
@@ -188,7 +188,6 @@ export struct DeveloperPage {
             .padding({ left: 16, right: 16, top: 8 })
           }
 
-          SectionHeader({ title: Strings.t(K.developerMode), inset: 18 })
           Column() {
             Card({ inset: 12 }) {
               SwitchRow({
@@ -202,7 +201,7 @@ export struct DeveloperPage {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
+          .padding({ left: 16, right: 16, top: 8 })
 
           if (this.developerMode) {
             SectionHeader({ title: Strings.t(K.options), inset: 18 })
@@ -216,7 +215,6 @@ export struct DeveloperPage {
                       this.messageTest();
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: Strings.t(K.logsTest),
                     showChevron: false,
@@ -224,18 +222,15 @@ export struct DeveloperPage {
                       this.logsTest();
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: Strings.t(K.crashTest),
                     subtitle: this.coreConnected ? '' : Strings.t(K.serviceComingSoon),
                     showChevron: false,
                     disabled: !this.coreConnected,
-                    destructive: true,
                     onTap: () => {
                       this.showCrashConfirm = true;
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: Strings.t(K.releaseMemory),
                     showChevron: false,
@@ -244,16 +239,13 @@ export struct DeveloperPage {
                       this.releaseMemory();
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: Strings.t(K.clearData),
                     showChevron: false,
-                    destructive: true,
                     onTap: () => {
                       this.showClearConfirm = true;
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: Strings.t(K.pruneCache),
                     showChevron: false,
@@ -261,7 +253,6 @@ export struct DeveloperPage {
                       this.pruneCache();
                     }
                   })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
                   ListRow({
                     title: 'Reset disclaimer consent',
                     showChevron: false,

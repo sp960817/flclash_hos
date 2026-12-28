@@ -117,14 +117,18 @@ struct ToolsViewBody {
   section(title: string, rows: ToolRow[]) {
     Column() {
       SectionHeader({ title: title, inset: 18 })
-      Card({ inset: 12 }) {
-        Column() {
-          ForEach(rows, (row: ToolRow) => {
-            this.rowItem(row)
-          }, (row: ToolRow) => row.label)
+      Column() {
+        Card({ inset: 12, cornerRadius: 20 }) {
+          Column() {
+            ForEach(rows, (row: ToolRow) => {
+              this.rowItem(row)
+            }, (row: ToolRow) => row.label)
+          }
+          .width('100%')
         }
-        .width('100%')
       }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
     }
     .width('100%')
   }
@@ -136,16 +140,16 @@ struct ToolsViewBody {
         Text(this.params.title !== '' ? this.params.title : Strings.t(K.tools))
           .fontSize(this.theme.scaled(26))
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme.colors.onSurface)
+          .fontColor(this.theme.colors.onBackground)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
         if (this.params.moreTitle !== '') {
           Row({ space: 4 }) {
-            Glyph({ icon: $r('app.media.ic_more'), iconSize: 20, tint: this.theme.colors.primary })
+            Glyph({ icon: $r('app.media.ic_more'), iconSize: 20, tint: this.theme.colors.onPrimaryContainer })
             Text(this.params.moreTitle)
               .fontSize(this.theme.scaled(14))
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.primary)
+              .fontColor(this.theme.colors.onPrimaryContainer)
               .fontFamily(this.theme.fontFamily)
           }
           .height(36)
@@ -159,7 +163,7 @@ struct ToolsViewBody {
         }
       }
       .width('100%')
-      .padding({ left: 18, right: 14, top: 14, bottom: 4 })
+      .padding({ left: 16, right: 16, top: 12, bottom: 4 })
       .alignItems(VerticalAlign.Center)
 
       Scroll() {
@@ -169,7 +173,7 @@ struct ToolsViewBody {
           this.section(Strings.t(K.other), this.otherRows())
         }
         .width('100%')
-        .padding({ bottom: 24 })
+        .padding({ bottom: 28 })
       }
       .width('100%')
       .layoutWeight(1)

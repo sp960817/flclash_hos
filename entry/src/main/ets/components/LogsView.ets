@@ -3,8 +3,8 @@
  *
  * Live `log.watch {level?, ignoreLogLevel?}` stream (ConcordCore.onLog →
  * AppStore.logs, LogEntry {level, time, text}), level chips
- * (all / debug / info / warning / error), search, clear, tap to expand the
- * full payload and copy an entry (pasteboard).
+ * (all / debug / info / warning / error), search, clear, tap to open the
+ * log detail sheet with the full payload and copy an entry (pasteboard).
  *
  * Level chips re-open the stream: the core's log.watch takes `level` (entries
  * below it are left out) and `ignoreLogLevel: true` so the chip alone filters
@@ -17,7 +17,11 @@ import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { RequestsApi, requestsErrorText } from '../services/RequestsApi';
 import { SearchField } from './common/SearchField';
-import { clamp, clockHmsMs, copyText } from './requests/Format';
+import { EmptyState } from './common/EmptyState';
+import { Card } from './common/Card';
+import { ActionButton } from './common/ActionButton';
+import { BottomSheet } from './common/Sheet';
+import { clockHmsMs, copyText } from './requests/Format';
 
 const LEVEL_ALL: string = 'all';
 const LEVELS: string[] = ['debug', 'info', 'warning', 'error'];
@@ -30,10 +34,14 @@ export struct LogsView {
   @State rev: number = 0;
   @State level: string = LEVEL_ALL;
   @State query: string = '';
-  @State expandedKey: string = '';
   @State busy: boolean = false;
   @State copiedKey: string = '';
   @State lastError: string = '';
+  @State detailVisible: boolean = false;
+  @State detailTime: number = 0;
+  @State detailLevel: string = '';
+  @State detailText: string = '';
+  @State detailCopied: boolean = false;
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
 
@@ -62,7 +70,7 @@ export struct LogsView {
     }
     this.busy = true;
     this.level = lv;
-    this.expandedKey = '';
+    this.detailVisible = false;
     try {
       await RequestsApi.watchLogs(lv === LEVEL_ALL ? '' : lv, lv !== LEVEL_ALL);
       this.store.logs = [];
@@ -76,7 +84,7 @@ export struct LogsView {
 
   private async clearLogs(): Promise<void> {
     this.store.logs = [];
-    this.expandedKey = '';
+    this.detailVisible = false;
     this.store.notify();
   }
 
@@ -88,20 +96,31 @@ export struct LogsView {
     if (lv === LEVEL_ALL) {
       return Strings.t(K.connectionsAll);
     }
-    return lv.toUpperCase();
+    return lv.toLowerCase();
   }
 
-  private levelColor(lv: string): string {
+  private tint(hex: string, alpha: string): string {
+    return hex.length === 7 ? '#' + alpha + hex.substring(1) : hex;
+  }
+
+  private levelToneText(lv: string): string {
     if (lv === 'error') {
       return this.theme.colors.error;
     }
     if (lv === 'warning') {
       return this.theme.colors.warning;
     }
-    if (lv === 'debug') {
-      return this.theme.colors.outline;
+    return this.theme.colors.onSurfaceVariant;
+  }
+
+  private levelToneBg(lv: string): string {
+    if (lv === 'error') {
+      return this.tint(this.theme.colors.error, '1F');
     }
-    return this.theme.colors.primary;
+    if (lv === 'warning') {
+      return this.tint(this.theme.colors.warning, '1F');
+    }
+    return this.theme.colors.surfaceContainer;
   }
 
   private rows(): LogItem[] {
@@ -143,15 +162,24 @@ export struct LogsView {
     return clockHmsMs(item.time) + ' [' + item.level + '] ' + item.text;
   }
 
+  private openDetail(item: LogItem): void {
+    this.detailTime = item.time;
+    this.detailLevel = item.level;
+    this.detailText = item.text;
+    this.detailCopied = false;
+    this.detailVisible = true;
+  }
+
   @Builder
   levelChip(lv: string) {
     Text(this.levelLabel(lv))
-      .fontSize(11)
+      .fontSize(this.theme.scaled(13))
       .fontWeight(this.level === lv ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(this.level === lv ? this.theme.colors.onPrimary : this.levelColor(lv))
+      .fontColor(this.level === lv ? this.theme.colors.onPrimary
+        : (lv === 'error' || lv === 'warning' ? this.levelToneText(lv) : this.theme.colors.onSurfaceVariant))
       .fontFamily(this.theme.fontFamily)
-      .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-      .borderRadius(14)
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(18)
       .backgroundColor(this.level === lv ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
       .onClick(() => {
         this.pickLevel(lv).catch(() => {
@@ -162,26 +190,27 @@ export struct LogsView {
 
   @Builder
   logRow(item: LogItem) {
-    Column({ space: 4 }) {
-      Row({ space: 6 }) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
         Text(clockHmsMs(item.time))
-          .fontSize(11)
+          .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-        Text(item.level.toUpperCase())
-          .fontSize(10)
+        Text(this.levelLabel(item.level))
+          .fontSize(this.theme.scaled(11))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.levelColor(item.level))
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-          .borderRadius(5)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-        Blank()
-        Text(this.copiedKey === this.keyOf(item) ? Strings.t(K.copySuccess) : Strings.t(K.copy))
-          .fontSize(11)
-          .fontColor(this.theme.colors.primary)
+          .fontColor(this.levelToneText(item.level))
           .fontFamily(this.theme.fontFamily)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(6)
+          .backgroundColor(this.levelToneBg(item.level))
+        Blank()
+        Text(this.copiedKey === this.keyOf(item) ? Strings.t(K.copySuccess) : Strings.t(K.copy))
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
           .onClick(() => {
             const ok = copyText(this.copyLine(item));
             this.copiedKey = ok ? this.keyOf(item) : '';
@@ -190,110 +219,192 @@ export struct LogsView {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Text(this.expandedKey === this.keyOf(item) ? item.text : clamp(item.text, 400))
-        .fontSize(11)
-        .fontColor(this.levelColor(item.level) === this.theme.colors.primary ? this.theme.colors.onSurface : this.levelColor(item.level))
+      Text(item.text)
+        .fontSize(this.theme.scaled(14))
+        .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(20))
         .copyOption(CopyOptions.LocalDevice)
-        .maxLines(this.expandedKey === this.keyOf(item) ? 200 : 2)
+        .maxLines(3)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
     }
     .width('100%')
-    .padding(10)
-    .borderRadius(10)
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(16)
     .backgroundColor(this.theme.colors.surface)
     .onClick(() => {
-      const k = this.keyOf(item);
-      this.expandedKey = this.expandedKey === k ? '' : k;
+      this.openDetail(item);
     })
   }
 
+  @Builder
+  detailRow(label: string, value: string) {
+    Row({ space: 12 }) {
+      Text(label)
+        .fontSize(this.theme.scaled(13))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('34%')
+      Text(value)
+        .fontSize(this.theme.scaled(14))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  detailContent() {
+    Column({ space: 10 }) {
+      Text(Strings.t(K.basicInfo))
+        .fontSize(this.theme.scaled(13))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.primary)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+      Card({ inset: 12 }) {
+        Column({ space: 10 }) {
+          this.detailRow(Strings.t(K.time), clockHmsMs(this.detailTime))
+          this.detailRow(Strings.t(K.logLevel), this.detailLevel.toLowerCase())
+        }
+        .width('100%')
+      }
+
+      Text(Strings.t(K.content))
+        .fontSize(this.theme.scaled(13))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.primary)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .margin({ top: 4 })
+      Card({ inset: 12 }) {
+        Text(this.detailText)
+          .fontSize(this.theme.scaled(14))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(22))
+          .copyOption(CopyOptions.LocalDevice)
+          .width('100%')
+      }
+
+      ActionButton({
+        label: this.detailCopied ? Strings.t(K.copySuccess) : Strings.t(K.copy),
+        variant: 'tonal',
+        stretch: true,
+        onTap: () => {
+          const ok = copyText(clockHmsMs(this.detailTime) + ' [' + this.detailLevel + '] ' + this.detailText);
+          this.detailCopied = ok;
+        }
+      })
+    }
+    .width('100%')
+    .padding({ top: 4 })
+  }
+
   build() {
-    Column() {
-      if (this.rev >= 0) {
-        Scroll() {
-          Row({ space: 6 }) {
-            ForEach(this.levelOptions(), (lv: string) => {
-              this.levelChip(lv)
-            }, (lv: string) => lv)
-            Text(Strings.t(K.clearData))
-              .fontSize(11)
+    Stack() {
+      Column() {
+        if (this.rev >= 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.levelOptions(), (lv: string) => {
+                this.levelChip(lv)
+              }, (lv: string) => lv)
+            }
+            .padding({ left: 16, right: 16 })
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .padding({ top: 8, bottom: 4 })
+
+          Row({ space: 8 }) {
+            Row() {
+              SearchField({
+                text: this.query,
+                placeholder: Strings.t(K.search),
+                onTextChange: (v: string) => {
+                  this.query = v;
+                }
+              })
+            }
+            .layoutWeight(1)
+
+            Text(this.rows().length.toString())
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+            Text(Strings.t(K.clearAll))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.error)
               .fontFamily(this.theme.fontFamily)
-              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-              .borderRadius(14)
-              .backgroundColor(this.theme.colors.surfaceContainer)
+              .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+              .opacity(this.store.logs.length > 0 ? 1 : 0.4)
               .onClick(() => {
                 this.clearLogs().catch(() => {
                   // nothing to report
                 });
               })
           }
-        }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 8 })
-
-        Row({ space: 6 }) {
-          Row() {
-            SearchField({
-              text: this.query,
-              placeholder: Strings.t(K.search),
-              onTextChange: (v: string) => {
-                this.query = v;
-              }
-            })
-          }
-          .layoutWeight(1)
-          Text(this.rows().length.toString())
-            .fontSize(11)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 8, bottom: 4 })
-        .alignItems(VerticalAlign.Center)
-
-        if (this.lastError !== '') {
-          Text(this.lastError)
-            .fontSize(11)
-            .fontColor(this.theme.colors.error)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 2, bottom: 2 })
-        }
-        if (this.coreHint() !== '') {
-          Text(this.coreHint())
-            .fontSize(11)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 2, bottom: 2 })
-        }
-
-        if (this.rows().length === 0) {
-          Text(Strings.t(K.noData))
-            .fontSize(this.theme.scaled(14))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 24 })
-            .layoutWeight(1)
-        } else {
-          List({ space: 4 }) {
-            ForEach(this.rows(), (item: LogItem, index: number) => {
-              ListItem() {
-                this.logRow(item)
-              }
-            }, (item: LogItem, index: number) => this.keyOf(item) + '#' + index.toString())
-          }
           .width('100%')
-          .layoutWeight(1)
-          .padding({ left: 14, right: 14, top: 4, bottom: 16 })
-          .scrollBar(BarState.Auto)
+          .padding({ left: 16, right: 16, top: 8, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.lastError !== '') {
+            Text(this.lastError)
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+          }
+          if (this.coreHint() !== '') {
+            Text(this.coreHint())
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+          }
+
+          if (this.rows().length === 0) {
+            Column() {
+              EmptyState({
+                title: Strings.t(K.nullTip, [Strings.t(K.logs)]),
+                icon: $r('app.media.ic_logs')
+              })
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+          } else {
+            List({ space: 8 }) {
+              ForEach(this.rows(), (item: LogItem, index: number) => {
+                ListItem() {
+                  this.logRow(item)
+                }
+              }, (item: LogItem, index: number) => this.keyOf(item) + '#' + index.toString())
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .padding({ left: 16, right: 16, top: 4, bottom: 16 })
+            .scrollBar(BarState.Auto)
+          }
         }
+      }
+      .width('100%')
+      .height('100%')
+
+      BottomSheet({
+        visible: $detailVisible,
+        title: Strings.t(K.details, [Strings.t(K.log)]),
+        maxHeightRatio: 0.8
+      }) {
+        this.detailContent()
       }
     }
     .width('100%')
