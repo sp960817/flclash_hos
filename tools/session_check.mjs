@@ -171,7 +171,11 @@ assert.equal(store.vpnActive, false);
 
 let destroys = 0;
 const protect = Promise.withResolvers();
-const conn = { create: async () => 8, protectProcessNet: () => protect.promise,
+let protectCalls = 0;
+kit.native.setProtectCallback = () => 0;
+const conn = { create: async () => 8, protectProcessNet: async () => {
+  if (++protectCalls === 2) await protect.promise;
+},
   destroy: async () => { destroys++; } };
 kit.vpnExtension = { createVpnConnection: () => conn };
 let adoptions = 0;
@@ -192,8 +196,11 @@ await tick();
 assert.equal(adoptions, 0, 'no fd adoption after destroy');
 assert.equal(destroys, 1);
 assert.equal(ext.store.vpnActive, false);
-for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', 'destroy-pending']) {
+for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', 'destroy-pending', 'pre-protect-fails', 'callback-fails', 'destroy-pre']) {
   const calls = [];
+  let callback;
+  let protects = 0;
+  const preGate = Promise.withResolvers();
   const applyGate = Promise.withResolvers();
   const metaOnly = mode.startsWith('meta-');
   const extensionStore = {
@@ -207,9 +214,10 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     if (metaOnly) extensionStore.selectedProfileId = 'from-meta';
     return { applySelectedForCore: async () => {
       calls.push('recipe');
+      if (!callback?.(42)) throw new Error('unprotected MMDB socket');
       if (mode === 'destroy-pending' || mode === 'ok') return applyGate.promise;
       if (mode === 'throw') throw new Error('recipe failed');
-      return mode === 'ok' || mode === 'meta-ok';
+      return mode === 'pre-protect-fails' || mode === 'meta-ok';
     } };
   } };
   kit.vpnExtension.stopVpnExtensionAbility = async () => calls.push('stop');
@@ -217,11 +225,21 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     calls.push('connection');
     return {
       create: async () => { calls.push('create'); return 8; },
-      protectProcessNet: async () => calls.push('protect'),
+      protectProcessNet: async () => {
+        calls.push('protect');
+        if (++protects === 1 && mode === 'pre-protect-fails') throw new Error('not created yet');
+        if (mode === 'destroy-pre') await preGate.promise;
+      },
+      protect: async fd => calls.push('fd:' + fd),
       destroy: async () => calls.push('destroy')
     };
   };
-  kit.native.setProtectCallback = () => calls.push('callback');
+  kit.native.setProtectCallback = cb => {
+    calls.push('callback');
+    if (mode === 'callback-fails') return -1;
+    callback = cb;
+    return 0;
+  };
   kit.native.adoptFd = () => { calls.push('adopt'); return '1'; };
   kit.native.clearProtectCallback = () => calls.push('clearCallback');
   kit.CoreSession.clear = () => calls.push('clearSession');
@@ -234,29 +252,33 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   const VPN = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
   const vpn = new VPN();
   const starting = vpn.onCreate({});
-  const cancelled = mode === 'destroy-pending';
+  const cancelled = mode === 'destroy-pending' || mode === 'destroy-pre';
+  const before = ['connection', 'protect'];
+  if (mode !== 'destroy-pre') before.push('callback');
+  if (!['none', 'destroy-pre', 'callback-fails'].includes(mode)) before.push('recipe', 'fd:42');
   if (cancelled || mode === 'ok') {
     await tick();
-    assert.deepEqual(calls, ['recipe'], 'no network takeover while recipe is pending');
+    assert.deepEqual(calls, before, 'no network takeover while recipe is pending');
     if (cancelled) vpn.onDestroy();
+    preGate.resolve();
     applyGate.resolve(true);
   }
   await starting;
-  const fail = mode === 'reject' || mode === 'throw' || mode === 'meta-reject';
+  const fail = mode === 'reject' || mode === 'throw' || mode === 'meta-reject' || mode === 'callback-fails';
   const cleanup = ['engineStop', 'clearSession', 'clearSocket'];
   if (fail || cancelled) {
     await tick();
-    assert.deepEqual(calls, ['recipe', 'clearCallback', ...cleanup, 'coreStop', ...(fail ? ['stop'] : [])], mode);
+    assert.deepEqual(calls, [...before, 'clearCallback', ...cleanup, 'destroy', 'coreStop', ...(fail ? ['stop'] : [])], mode);
     assert.equal(extensionStore.vpnActive, false);
   } else {
-    assert.deepEqual(calls, [...(mode === 'none' ? [] : ['recipe']), 'connection', 'create',
-      'protect', 'callback', 'adopt', 'tun', 'engine'], mode);
+    assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'engine'], mode);
     assert.equal(extensionStore.vpnActive, true);
     calls.length = 0;
     vpn.onDestroy();
     await tick();
     assert.deepEqual(calls, ['clearCallback', 'tunStop', ...cleanup, 'destroy', 'coreStop'], mode);
   }
+  if (callback) assert.equal(callback(43), false, 'no protection after teardown');
 }
 const legacy = new Store();
 legacy.role = 'extension';

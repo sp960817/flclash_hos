@@ -9,9 +9,9 @@
  *        publishSession=true): concord_start + concord_listen on
  *        filesDir/concord.sock, then the session file filesDir/concord-session.json
  *        {socket, token} is written for the UI process (connectExternal).
- *     2. Apply the selected recipe before redirecting network traffic.
- *     3. @ohos.net.vpnExtension VpnConnection → create(VpnConfig) → TUN fd.
- *     4. protectProcessNet() + per-fd protect callback (concord_set_platform_host).
+ *     2. Allocate VpnConnection, attempt process protection and install the socket callback.
+ *     3. Apply the selected recipe while the physical network is still available.
+ *     4. create(VpnConfig) → TUN fd, then reapply process protection.
  *     5. native.adoptFd(fd) → concord_adopt_fd → handle.
  *     6. tun.start {source:{kind:'inherited', handle}} → core starts the TUN and
  *        the engine; engine.start makes sure listeners are reconciled too.
@@ -156,7 +156,39 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     // recipe apply below carries this profile's WS2 overrides (dns/sniffer/ntp/…).
     installIntegrationHooks();
 
-    // 2. Keep the physical network available for provider and geo downloads.
+    // 2. Concord requires a platform host even for pre-TUN MMDB downloads.
+    // Allocating the connection object does not yet redirect any traffic.
+    const conn = vpnExtension.createVpnConnection(this.context);
+    this.conn = conn;
+    try {
+      await conn.protectProcessNet();
+    } catch (err) {
+      // Some systems require a created tunnel. Retry immediately after create.
+      hilog.warn(DOMAIN, TAG, 'protectProcessNet unavailable before TUN creation');
+    }
+    if (this.destroyed) {
+      return;
+    }
+    const result = native.setProtectCallback((socketFd: number): boolean => {
+      if (this.destroyed || this.cleanupTask !== null || this.conn !== conn) {
+        return false;
+      }
+      // The native host callback is synchronous. Dispatch per-fd protection
+      // best-effort alongside process protection, including during apply.
+      try {
+        conn.protect(socketFd).catch(() => {
+          // Process protection is requested independently.
+        });
+        return true;
+      } catch (err) {
+        return false;
+      }
+    });
+    if (result !== 0) {
+      throw new Error('setProtectCallback failed: ' + result.toString());
+    }
+
+    // 3. Keep the physical network available for provider and geo downloads.
     // ProfilesState.attach restores metadata-only selections before the check.
     const profiles = ProfilesState.ensure();
     if (this.store.selectedProfileId !== '') {
@@ -170,9 +202,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.info(DOMAIN, TAG, 'selected profile applied');
     }
 
-    // 3. Create the TUN device only after any selected recipe has succeeded.
-    const conn = vpnExtension.createVpnConnection(this.context);
-    this.conn = conn;
+    // 4. Do not redirect traffic until the selected recipe has succeeded.
     const fd: number = await conn.create(this.buildConfig());
     if (this.destroyed) {
       // create may finish after teardown already tried to destroy the pending connection.
@@ -184,7 +214,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.tunFd = fd;
     hilog.info(DOMAIN, TAG, 'TUN created, fd=%d', fd);
 
-    // 4. Exclude the whole extension process from the tunnel so every socket the
+    // 5. Exclude the whole extension process from the tunnel so every socket the
     //    core opens goes out over the physical network (API 22+).
     try {
       await conn.protectProcessNet();
@@ -196,23 +226,6 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     if (this.destroyed) {
       return;
     }
-    // 5. Register the per-fd protect host callback with the core. The JS thread
-    //    cannot await `conn.protect()` inside a synchronous callback, so the
-    //    process-level protection above is the guarantee; per-fd protect is
-    //    dispatched best-effort.
-    try {
-      native.setProtectCallback((socketFd: number): boolean => {
-        if (this.conn !== null) {
-          this.conn.protect(socketFd).catch(() => {
-            // process-level protection still applies
-          });
-        }
-        return true;
-      });
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'setProtectCallback failed');
-    }
-
     // 6. Hand the TUN fd to concord (concord_adopt_fd registers the descriptor and
     //    returns its u64 handle).
     const session = native.adoptFd(fd);
