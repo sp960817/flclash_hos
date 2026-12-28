@@ -98,6 +98,7 @@ export class ProxiesState extends FeatureState {
   unfoldNames: string[] = [];
 
   private session: number = 0;
+  private profileId: string = '';
   private probesByGroup: Map<string, GroupInfo> = new Map<string, GroupInfo>();
   private defaultUrl: string = DEFAULT_DELAY_URL;
   delayRunning: boolean = false;
@@ -141,14 +142,18 @@ export class ProxiesState extends FeatureState {
 
   onCoreDisconnected(): void {
     this.connected = false;
+    this.resetProbes();
+    this.lastMessage = '';
+    this.render();
+  }
+
+  private resetProbes(): void {
     this.testing.clear();
     this.testingGroups.clear();
     this.delayRunning = false;
     this.delayRunLabel = '';
     this.session++;
     this.delays.clear();
-    this.lastMessage = '';
-    this.render();
   }
 
   dispose(): void {
@@ -157,7 +162,30 @@ export class ProxiesState extends FeatureState {
 
   // ---- state reduction ----------------------------------------------------
 
+  // A watch can replace nodes without reconnecting. Group selection changes
+  // and additions alone preserve existing results, including early history.
+  private nodesReplaced(nodes: NodeInfo[]): boolean {
+    let retained = 0;
+    for (const node of nodes) {
+      if (!this.nodeType.has(node.name)) {
+        continue;
+      }
+      if (this.nodeType.get(node.name) !== node.type ||
+        (this.nodeProvider.get(node.name) ?? '') !== (node.provider ?? '')) {
+        return true;
+      }
+      retained++;
+    }
+    return retained !== this.nodeType.size;
+  }
+
   private applyState(state: ProxyGroups): void {
+    const profile = AppStore.get().selectedProfileId;
+    if (profile !== this.profileId || this.nodesReplaced(state.nodes)) {
+      this.resetProbes();
+      this.defaultUrl = this.delaySettings().url;
+      this.profileId = profile;
+    }
     this.proxyState = state;
     const ui: ProxyGroup[] = proxyGroupsToUi(state);
     this.probesByGroup.clear();

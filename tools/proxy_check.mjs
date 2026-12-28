@@ -37,7 +37,8 @@ import { defaultProxiesStyle, normalizeProxiesStyle, cloneProxiesStyle, latestHi
   from './ProxyModels.ts';
 class FeatureState {}
 const SettingsStore = { get: () => ({ getNumber: () => 0 }) };
-const AppStore = { get: () => ({ selectedProfileId: '', general: null }) };
+export const app = { selectedProfileId: '', general: null };
+const AppStore = { get: () => app };
 const Strings = { t: key => key };
 const K = { notSelectedTip: 'unsupported' };
 export const transport = {};
@@ -371,6 +372,50 @@ check('RPC failure clears batch and node indicators', () => {
   eq(early.delayOf('A', 'main'), -2);
   eq(early.lastMessage, 'probe failed');
 });
+
+const switched = new ProxiesState();
+switched.connected = true;
+switched.style.hideTimeoutProxies = true;
+const one = (type, provider = 'p') => ({
+  order: [], groups: [{ name: 'g', type: 'Selector', now: 'A', all: ['A'], testUrl: '' }],
+  nodes: [{ name: 'A', type, provider }]
+});
+switched.applyState(one('HTTP'));
+transport.request = async () => ({ value: -1 });
+await switched.testNode('A', 'g');
+switched.applyState(one('HTTP'));
+check('unchanged watch keeps timeout', () => eq(switched.displayNodes(switched.groups[0]), []));
+switched.applyState(one('Socks5'));
+check('replacement node with same name is visible', () => {
+  eq(switched.hasDelay('A', 'g'), false);
+  eq(switched.displayNodes(switched.groups[0]).map(n => n.type), ['Socks5']);
+});
+let historyDone, probeDone;
+transport.request = method => new Promise(resolve => {
+  if (method === 'proxy.states') historyDone = resolve;
+  else probeDone = resolve;
+});
+const historyRead = switched.refreshStates();
+const obsolete = switched.testGroup('g');
+switched.applyState(one('Socks5', 'q'));
+check('provider change releases batch immediately', () => {
+  eq(switched.delayRunning, false);
+  eq(switched.isTesting('A'), false);
+});
+probeDone({ value: -1 });
+await obsolete;
+historyDone({ proxies: [{ name: 'A', history: [{ time: 1, delay: 0 }] }] });
+await historyRead;
+check('obsolete history and probe ignored', () => eq(switched.hasDelay('A'), false));
+transport.request = async () => ({ value: 23 });
+await switched.testNode('A');
+session.app.selectedProfileId = 'another';
+switched.applyState(one('Socks5', 'q'));
+check('profile switch isolates identical node metadata', () => eq(switched.hasDelay('A'), false));
+await switched.testNode('A');
+switched.applyState({ order: [], groups: [], nodes: [] });
+switched.applyState(one('Socks5', 'q'));
+check('removed and reintroduced node starts fresh', () => eq(switched.hasDelay('A'), false));
 
 if (failures.length > 0) {
   console.error('FAILED ' + failures.length + ' check(s):');
