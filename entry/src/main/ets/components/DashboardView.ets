@@ -1,35 +1,94 @@
+/**
+ * Dashboard (WS6 rewrite) — FlClash v0.9.7 views/dashboard/dashboard.dart:
+ * a configurable list of widget cards (DashboardState.slots) with an edit page
+ * (add / remove / reorder), per-slot replacement sheet, status card settings
+ * (classic / bloom + exit address), memory card settings (distribution / trend)
+ * and the IP-quality sheet opened from the status card's exit address.
+ *
+ * Widgets live in ./dashboard/WidgetCards.ets + ./dashboard/WidgetCards2.ets and
+ * read real core state: engine.state / traffic.watch / proxy.watch / config.general
+ * / core.stats / core.lastWarnings / probe.outboundIp / probe.services /
+ * mitm.certificate+mitm.moduleStatus / mesh.status + the local usage store.
+ */
+import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
+import { Strings, K } from '../services/Strings';
 import { AppStore } from '../services/AppStore';
-import { VpnManager } from '../services/VpnManager';
-import { CoreStats, ProfileItem, ProxyNode, formatBytes, formatSpeed } from '../services/Models';
-import { findSelectedNode } from '../services/ConcordCore';
+import { DashboardState } from '../services/state/DashboardState';
+import { UsageState } from '../services/state/UsageState';
+import {
+  WIDGET_CONFIG_WARNINGS,
+  WIDGET_CONNECTION_STATS,
+  WIDGET_CURRENT_OUTBOUND,
+  WIDGET_INTRANET_IP,
+  WIDGET_MEMORY_INFO,
+  WIDGET_MITM_STATUS,
+  WIDGET_OUTBOUND_MODE,
+  WIDGET_PROFILES,
+  WIDGET_PROXY_GROUPS,
+  WIDGET_NETWORK_SPEED,
+  WIDGET_SERVICE_STATUS,
+  WIDGET_TAILNET_STATUS,
+  WIDGET_USAGE_TODAY
+} from '../services/models/DashboardModels';
+import {
+  OutboundModeCard,
+  ProfilesCard,
+  ProxyGroupsCard,
+  StatusCard,
+  TrafficCard
+} from './dashboard/WidgetCards';
+import {
+  ConfigWarningsCard,
+  ConnectionStatsCard,
+  IntranetIpCard,
+  MemoryCard,
+  MitmCard,
+  ServiceStatusCard,
+  TailnetCard,
+  UsageTodayCard
+} from './dashboard/WidgetCards2';
+import {
+  DashboardEditPage,
+  MemorySettingsSheet,
+  SlotSheet,
+  StatusSettingsSheet
+} from './dashboard/DashboardEditPage';
+import { IpQualityPage } from './dashboard/IpQualityPage';
+import { registerWs6Pages } from './dashboard/register';
+import { BottomSheet } from './common/Sheet';
 
 @Component
 export struct DashboardView {
-  @State coreState: string = 'disconnected';
-  @State coreDetail: string = '';
-  @State vpnActive: boolean = false;
-  @State selectedProfile: string = '未选择配置';
-  @State currentNode: string = '未选择节点';
-  @State nodeDelay: number = -1;
-  @State upSpeed: number = 0;
-  @State downSpeed: number = 0;
-  @State upHistory: number[] = [];
-  @State downHistory: number[] = [];
-  @State connections: number = 0;
-  @State memoryBytes: number = 0;
-  @State uptimeMs: number = 0;
-  @State busy: boolean = false;
-  @State errorText: string = '';
-  @State bridgeLabel: string = '';
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @State rev: number = 0;
+  @State slots: string[] = [];
+  @State cardStyle: string = 'bloom';
+  @State editVisible: boolean = false;
+  @State statusSheet: boolean = false;
+  @State memorySheet: boolean = false;
+  @State slotSheet: boolean = false;
+  @State slotIndex: number = 0;
+  @State ipSheet: boolean = false;
+  @State ipAddr: string = '';
+  /**
+   * Slot to replace by a long-press / replace affordance. The dashboard list is
+   * single-column on a phone; every card carries an edit handle when edit mode
+   * is off (hidden) — replacement is offered from the edit page's card row.
+   */
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
+    registerWs6Pages();
     this.unsub = this.store.subscribe(() => {
       this.sync();
     });
-    this.bridgeLabel = this.store.core.nativeVersion();
     this.sync();
+    if (DashboardState.peek() !== null) {
+      (DashboardState.peek() as DashboardState).ensureTimer();
+    }
+    UsageState.ensure().collectNow();
   }
 
   aboutToDisappear(): void {
@@ -39,213 +98,193 @@ export struct DashboardView {
     }
   }
 
-  sync(): void {
-    this.coreState = this.store.coreState;
-    this.coreDetail = this.store.coreDetail;
-    this.vpnActive = this.store.vpnActive;
-    const p = this.store.profiles.find((it: ProfileItem) => it.id === this.store.selectedProfileId);
-    this.selectedProfile = p !== undefined ? p.name : '未选择配置';
-    const node: ProxyNode | null = findSelectedNode(this.store.groups);
-    this.currentNode = node !== null ? node.name : '未选择节点';
-    this.nodeDelay = node !== null && node.delay !== undefined ? node.delay : -1;
-    this.upSpeed = this.store.traffic.up;
-    this.downSpeed = this.store.traffic.down;
-    this.upHistory = this.store.trafficHistoryUp.slice();
-    this.downHistory = this.store.trafficHistoryDown.slice();
-    this.connections = this.store.connections.length;
+  private sync(): void {
+    const st: DashboardState | null = DashboardState.peek();
+    if (st === null) {
+      return;
+    }
+    this.slots = st.slots.slice();
+    this.cardStyle = st.statusCardStyle;
+    this.rev++;
   }
 
-  private maxOf(values: number[]): number {
-    let max = 1;
-    for (const v of values) {
-      if (v > max) {
-        max = v;
+  private openIpQuality(): void {
+    const st: DashboardState | null = DashboardState.peek();
+    this.ipAddr = st !== null && st.outboundInfo !== null ? st.outboundInfo.ip : '';
+    this.ipSheet = true;
+  }
+
+  @Builder
+  widgetCard(id: string, index: number) {
+    if (id === WIDGET_CURRENT_OUTBOUND) {
+      StatusCard({
+        rev: this.rev,
+        cardStyle: this.cardStyle,
+        onOpenStatusSettings: () => {
+          this.statusSheet = true;
+        },
+        onOpenIpQuality: () => {
+          this.openIpQuality();
+        }
+      })
+    } else if (id === WIDGET_NETWORK_SPEED) {
+      TrafficCard({ rev: this.rev })
+    } else if (id === WIDGET_OUTBOUND_MODE) {
+      OutboundModeCard({ rev: this.rev })
+    } else if (id === WIDGET_PROFILES) {
+      ProfilesCard({ rev: this.rev })
+    } else if (id === WIDGET_PROXY_GROUPS) {
+      ProxyGroupsCard({ rev: this.rev })
+    } else if (id === WIDGET_CONNECTION_STATS) {
+      ConnectionStatsCard({ rev: this.rev })
+    } else if (id === WIDGET_INTRANET_IP) {
+      IntranetIpCard({ rev: this.rev })
+    } else if (id === WIDGET_MEMORY_INFO) {
+      MemoryCard({
+        rev: this.rev,
+        onOpenMemorySettings: () => {
+          this.memorySheet = true;
+        }
+      })
+    } else if (id === WIDGET_USAGE_TODAY) {
+      UsageTodayCard({ rev: this.rev })
+    } else if (id === WIDGET_SERVICE_STATUS) {
+      ServiceStatusCard({ rev: this.rev })
+    } else if (id === WIDGET_CONFIG_WARNINGS) {
+      ConfigWarningsCard({ rev: this.rev })
+    } else if (id === WIDGET_TAILNET_STATUS) {
+      TailnetCard({ rev: this.rev })
+    } else if (id === WIDGET_MITM_STATUS) {
+      MitmCard({ rev: this.rev })
+    }
+  }
+
+  @Builder
+  statusSheetContent() {
+    StatusSettingsSheet({ rev: this.rev })
+  }
+
+  @Builder
+  memorySheetContent() {
+    MemorySettingsSheet({ rev: this.rev })
+  }
+
+  @Builder
+  slotSheetContent() {
+    SlotSheet({
+      slotIndex: this.slotIndex,
+      rev: this.rev,
+      onPicked: () => {
+        this.slotSheet = false;
+        this.sync();
       }
-    }
-    return max;
+    })
   }
 
-  private async refreshStats(): Promise<void> {
-    const stats: CoreStats = await this.store.core.stats();
-    this.memoryBytes = stats.memoryBytes !== undefined ? stats.memoryBytes : 0;
-    this.uptimeMs = stats.uptimeMs !== undefined ? stats.uptimeMs : 0;
-    this.sync();
-  }
-
-  private async toggleVpn(): Promise<void> {
-    this.busy = true;
-    this.errorText = '';
-    try {
-      if (this.store.vpnActive) {
-        await VpnManager.stop();
-        this.store.vpnActive = false;
-      } else {
-        await VpnManager.start();
-        this.store.vpnActive = true;
-      }
-    } catch (err) {
-      this.errorText = err instanceof Error ? err.message : String(err);
-    }
-    this.busy = false;
-    this.store.notify();
-  }
-
-  private stateLabel(): string {
-    if (this.coreState === 'connected') {
-      return '内核已连接';
-    }
-    if (this.coreState === 'connecting') {
-      return '内核启动中…';
-    }
-    if (this.coreState === 'error') {
-      return '内核不可用';
-    }
-    return '内核未连接';
-  }
-
-  private stateColor(): ResourceColor {
-    if (this.coreState === 'connected') {
-      return $r('app.color.connected');
-    }
-    if (this.coreState === 'error') {
-      return $r('app.color.error_text');
-    }
-    return $r('app.color.secondary_text');
+  @Builder
+  ipSheetContent() {
+    IpQualityPage({ ip: this.ipAddr })
   }
 
   build() {
-    Scroll() {
-      Column({ space: 12 }) {
-        // --- status card ---
-        Column({ space: 10 }) {
-          Row() {
-            Text('FlClash').fontSize(24).fontWeight(FontWeight.Bold).fontColor($r('app.color.primary_text'))
-            Blank()
-            Text(this.stateLabel())
-              .fontSize(13)
-              .fontColor(this.stateColor())
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-              .backgroundColor($r('app.color.surface_secondary'))
-              .borderRadius(10)
-          }.width('100%')
-
-          Text(this.coreState === 'connected' ? this.coreDetail : (this.coreDetail === '' ? '等待内核…' : this.coreDetail))
-            .fontSize(12)
-            .fontColor($r('app.color.secondary_text'))
-            .width('100%')
-
-          Row({ space: 10 }) {
-            Button(this.vpnActive ? '断开 VPN' : '连接 VPN')
-              .type(ButtonType.Capsule)
-              .backgroundColor(this.vpnActive ? $r('app.color.error_text') : $r('app.color.accent'))
-              .fontColor($r('app.color.on_accent'))
-              .height(44)
+    Stack() {
+      Scroll() {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Text(Strings.t(K.dashboard))
+              .fontSize(this.theme.scaled(24))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.theme.colors.onBackground)
+              .fontFamily(this.theme.fontFamily)
               .layoutWeight(1)
-              .enabled(!this.busy)
+            Text(Strings.t(K.edit))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.primary)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surface)
               .onClick(() => {
-                this.toggleVpn();
+                this.editVisible = true;
               })
-            Button('刷新内核')
-              .type(ButtonType.Capsule)
-              .backgroundColor($r('app.color.surface_secondary'))
-              .fontColor($r('app.color.primary_text'))
-              .height(44)
-              .onClick(() => {
-                this.store.refreshAll();
-                this.refreshStats();
-              })
-          }.width('100%')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ top: 4, bottom: 2 })
 
-          if (this.errorText !== '') {
-            Text(this.errorText).fontSize(12).fontColor($r('app.color.error_text')).width('100%')
+          ForEach(this.slots, (id: string, index: number) => {
+            Column() {
+              this.widgetCard(id, index)
+            }
+            .width('100%')
+          }, (id: string, index: number) => id + ':' + index.toString() + ':' + this.rev.toString())
+
+          if (this.store.coreState !== 'connected') {
+            Text(this.store.coreDetail !== '' ? this.store.coreDetail : Strings.t(K.coreStatus))
+              .fontSize(this.theme.scaled(11))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 4, bottom: 8 })
           }
         }
         .width('100%')
-        .padding(16)
-        .backgroundColor($r('app.color.card'))
-        .borderRadius(16)
-
-        // --- traffic card ---
-        Column({ space: 10 }) {
-          Text('实时流量').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.primary_text')).width('100%')
-          Row() {
-            Column({ space: 2 }) {
-              Text('上传').fontSize(12).fontColor($r('app.color.secondary_text'))
-              Text(formatSpeed(this.upSpeed)).fontSize(18).fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.accent'))
-            }.alignItems(HorizontalAlign.Start)
-            Blank()
-            Column({ space: 2 }) {
-              Text('下载').fontSize(12).fontColor($r('app.color.secondary_text'))
-              Text(formatSpeed(this.downSpeed)).fontSize(18).fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.connected'))
-            }.alignItems(HorizontalAlign.End)
-          }.width('100%')
-
-          Row({ space: 2 }) {
-            ForEach(this.upHistory, (v: number, i: number) => {
-              Rect().width(4).height(Math.max(2, v / this.maxOf(this.upHistory) * 36)).fill($r('app.color.accent')).radius(1)
-            }, (v: number, i: number) => 'u' + i.toString())
-            ForEach(this.downHistory, (v: number, i: number) => {
-              Rect().width(4).height(Math.max(2, v / this.maxOf(this.downHistory) * 36)).fill($r('app.color.connected')).radius(1)
-            }, (v: number, i: number) => 'd' + i.toString())
-          }.width('100%').height(40).alignItems(VerticalAlign.Bottom)
-
-          Row() {
-            Text('活跃连接 ' + this.connections.toString())
-              .fontSize(12).fontColor($r('app.color.secondary_text'))
-            Blank()
-            Text('内存 ' + formatBytes(this.memoryBytes))
-              .fontSize(12).fontColor($r('app.color.secondary_text'))
-          }.width('100%')
-        }
-        .width('100%')
-        .padding(16)
-        .backgroundColor($r('app.color.card'))
-        .borderRadius(16)
-
-        // --- current profile / node ---
-        Column({ space: 8 }) {
-          Text('当前状态').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.primary_text')).width('100%')
-          Row() {
-            Text('配置').fontSize(13).fontColor($r('app.color.secondary_text'))
-            Blank()
-            Text(this.selectedProfile).fontSize(14).fontColor($r('app.color.primary_text'))
-          }.width('100%')
-          Divider().color($r('app.color.divider'))
-          Row() {
-            Text('节点').fontSize(13).fontColor($r('app.color.secondary_text'))
-            Blank()
-            Text(this.currentNode).fontSize(14).fontColor($r('app.color.primary_text'))
-          }.width('100%')
-          Divider().color($r('app.color.divider'))
-          Row() {
-            Text('延迟').fontSize(13).fontColor($r('app.color.secondary_text'))
-            Blank()
-            Text(this.nodeDelay > 0 ? this.nodeDelay.toString() + ' ms' : '--')
-              .fontSize(14).fontColor($r('app.color.primary_text'))
-          }.width('100%')
-          Divider().color($r('app.color.divider'))
-          Row() {
-            Text('核心桥接').fontSize(13).fontColor($r('app.color.secondary_text'))
-            Blank()
-            Text(this.bridgeLabel).fontSize(12).fontColor($r('app.color.secondary_text'))
-          }.width('100%')
-        }
-        .width('100%')
-        .padding(16)
-        .backgroundColor($r('app.color.card'))
-        .borderRadius(16)
-
-        Text('FlClash for HarmonyOS 0.9.7 · Concord core')
-          .fontSize(11).fontColor($r('app.color.secondary_text')).width('100%').textAlign(TextAlign.Center)
+        .padding({ left: 16, right: 16, top: 10, bottom: 28 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 24 })
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .align(Alignment.Top)
+
+      if (this.editVisible) {
+        DashboardEditPage({
+          onClose: () => {
+            this.editVisible = false;
+            this.sync();
+          },
+          onReplace: (index: number) => {
+            this.slotIndex = index;
+            this.slotSheet = true;
+          }
+        })
+      }
+
+      BottomSheet({
+        visible: $statusSheet,
+        title: Strings.t(K.statusCardSettings),
+        maxHeightRatio: 0.9
+      }) {
+        this.statusSheetContent()
+      }
+
+      BottomSheet({
+        visible: $memorySheet,
+        title: Strings.t(K.memoryCardSettings),
+        maxHeightRatio: 0.6
+      }) {
+        this.memorySheetContent()
+      }
+
+      BottomSheet({
+        visible: $slotSheet,
+        title: Strings.t(K.dashboard),
+        maxHeightRatio: 0.6
+      }) {
+        this.slotSheetContent()
+      }
+
+      BottomSheet({
+        visible: $ipSheet,
+        title: Strings.t(K.outboundIp),
+        maxHeightRatio: 0.9
+      }) {
+        this.ipSheetContent()
+      }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.window_background'))
-    .align(Alignment.Top)
+    .backgroundColor(this.theme.colors.background)
   }
 }
