@@ -89,8 +89,9 @@ Implemented in the port (all rewritten in ArkTS/ArkUI, no Flutter):
 
 ### Verification caveat
 
-- Everything is **compile- and static-verified only**: `bash scripts/build-hap.sh` → BUILD SUCCESSFUL (HAP `entry/build/default/outputs/default/entry-default-unsigned.hap`, ~40 MB, **unsigned** — sign it in DevEco with your Huawei account to install); `node tools/protocol_check.mjs` (43), `tools/proxy_check.mjs` (16), `tools/ws5_requests_check.mjs` (56), `tools/editor_syntax_check.mjs` (62) all pass; RPC shapes were sampled against the concord pin schema `75f4014`.
-- **No device or emulator was attached** (`hdc list targets` empty): VPN extension lifecycle, the HMAC handshake against the real core, TUN fd hand-off, streams, ScanKit, file pickers, clipboard, bundleManager, WebDAV and per-app VPN have not been exercised at runtime. The first signed device run is the remaining verification step.
+- **Build / static checks**: `bash scripts/build-hap.sh` → BUILD SUCCESSFUL (HAP `entry/build/default/outputs/default/entry-default-unsigned.hap`, ~40 MB, **unsigned** — sign it in DevEco with your Huawei account to install); `node tools/protocol_check.mjs` (43), `tools/proxy_check.mjs` (16), `tools/ws5_requests_check.mjs` (56), `tools/editor_syntax_check.mjs` (62) all pass; RPC shapes were sampled against the concord pin schema `75f4014`.
+- **Device-verified on ACO-AL00 (API 26)** with a signed HAP: install / cold launch, first-run disclaimer gate, tabs and Tools pages smoke, connect → UI auto-attaches to the VPN extension core (session → TUN → `tun.start` → `engine.start`), stop → session/socket cleared and extension exits, repeat. Details in [`docs/PARITY-REPORT.md`](docs/PARITY-REPORT.md) — "Device verification (2026-12-28)".
+- **Still NOT verified at runtime**: a real subscription profile — `config.apply` compose and actual traffic (no profile is stored on the device); ScanKit, file pickers, clipboard, WebDAV and per-app VPN remain compile-only. HarmonyOS allows one VPN at a time: turn off any other VPN app (e.g. MeshRoute) before connecting, otherwise `conn.create()` fails with "tunnel start failed: unknown error".
 
 ## License
 

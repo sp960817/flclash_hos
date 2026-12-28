@@ -147,6 +147,25 @@ export struct DashboardView {
     this.ipSheet = true;
   }
 
+  /**
+   * Footer under the widget list. Reading store.coreState / store.coreDetail
+   * directly in build() was not tracked by rev, so the footer rendered once at
+   * first build (e.g. "starting core") and never re-evaluated after the store
+   * connected. Gate both reads on the subscribed @State rev (same idiom as
+   * RequestsView / ConnectionDetail) so the if and the Text re-evaluate on
+   * every store notification.
+   */
+  private footerVisible(): boolean {
+    return this.rev >= 0 && this.store.coreState !== 'connected';
+  }
+
+  private footerText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return this.store.coreDetail !== '' ? this.store.coreDetail : Strings.t(K.coreStatus);
+  }
+
   @Builder
   widgetCard(id: string, index: number) {
     if (id === WIDGET_CURRENT_OUTBOUND) {
@@ -253,8 +272,8 @@ export struct DashboardView {
             .width('100%')
           }, (id: string, index: number) => id + ':' + index.toString() + ':' + this.rev.toString())
 
-          if (this.store.coreState !== 'connected') {
-            Text(this.store.coreDetail !== '' ? this.store.coreDetail : Strings.t(K.coreStatus))
+          if (this.footerVisible()) {
+            Text(this.footerText())
               .fontSize(this.theme.scaled(11))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)

@@ -380,3 +380,28 @@ Auditor: REV · Date: 2026-12-28 · main @ `d9545a0` (`de76e87` feat(proxies): r
 Remaining 7 SIMPLIFIED rows: P8, D4, F13, S9, S11, S22, T10.
 
 **Verification (REV, main @ d9545a0):** `bash scripts/build-hap.sh` → BUILD SUCCESSFUL, HAP `entry-default-unsigned.hap` 42,620,472 B (40.6 MiB); `protocol_check` 43/43; `proxy_check` 16/16; `ws5_requests_check` 56/56; `editor_syntax_check` 62/62. Nothing has been run on a device — all runtime behaviour remains compile-only.
+
+---
+
+# Device verification (2026-12-28)
+
+First runtime pass on a real device — **ACO-AL00** (HarmonyOS NEXT, API 26), signed HAP installed over `hdc`
+(`hdc install -r`, `aa start -a EntryAbility -b com.flclash.harmony`). Verified on the runtime chain (FINAL-VERIFY on
+main @ `7c96d21`, plus the dashboard footer fix that followed):
+
+- install / cold launch; first-run disclaimer gate; bottom tabs and Tools pages smoke.
+- connect → the UI dials the VPN extension and auto-attaches to its core: `concord_start` → listen → session file →
+  TUN (172.19.0.1, MTU 9000) → `tun.start` → `engine.start`; no markNeedUpdate / onConfigurationUpdate storm, no
+  JSERROR.
+- stop → session file and socket cleared, extension process exits, UI back to 未运行; a second connect/stop cycle
+  reproduces the same result.
+- Dashboard footer fix: the core-state footer under the widget list read `store.coreState` / `store.coreDetail` in
+  `DashboardView.build()` without a `rev` dependency, so the first-render "starting core" stayed after connect. It
+  now goes through `footerVisible()` / `footerText()` gated on the subscribed `@State rev` (same idiom as
+  `RequestsView`); on device the footer is gone once connected and comes back with the live detail
+  ("VPN extension core closed") after stop.
+
+**Still NOT verified at runtime:** a real subscription profile — `config.apply` compose and real traffic (no profile
+is stored on the device). Device note: HarmonyOS allows **one VPN at a time** — disable any other VPN app (e.g.
+MeshRoute `xyz.siiloo.meshroute:vpn`) before connecting, otherwise `conn.create()` fails after ~6 ms with
+`tunnel start failed: unknown error` (and nothing useful in the system log).
