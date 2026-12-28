@@ -323,84 +323,120 @@ export struct ProfileResourcesPage {
   }
 
   @Builder
+  rowDivider() {
+    Divider()
+      .color(this.theme.colors.outlineVariant)
+      .strokeWidth(0.5)
+      .opacity(0.6)
+      .margin({ left: 12, right: 12 })
+  }
+
+  @Builder
   hub() {
     Scroll() {
-      Column({ space: 4 }) {
-        SectionHeader({ title: Strings.t(K.resourcesBasic), inset: 4 })
-        ListRow({
-          title: Strings.t(K.addedRules),
-          icon: $r('app.media.ic_logs'),
-          subtitle: this.addedRulesCountLabel(),
-          onTap: () => {
-            this.openRuleForm();
+      Column({ space: 12 }) {
+        Column() {
+          SectionHeader({ title: Strings.t(K.resourcesBasic), inset: 4 })
+          Card({ inset: 4, cornerRadius: 20 }) {
+            Column() {
+              ListRow({
+                title: Strings.t(K.addedRules),
+                icon: $r('app.media.ic_logs'),
+                subtitle: this.addedRulesCountLabel(),
+                onTap: () => {
+                  this.openRuleForm();
+                }
+              })
+              this.rowDivider()
+              ListRow({
+                title: Strings.t(K.script),
+                icon: $r('app.media.ic_edit'),
+                subtitle: this.state.scripts.length > 0 ? this.state.scripts.length.toString() : '',
+                onTap: () => {
+                  this.openRoute('scripts', '');
+                }
+              })
+            }
+            .width('100%')
           }
-        })
+          .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
         if (this.ruleApplyError !== '') {
           Text(Strings.t(K.applyNow) + ' · ' + Strings.t(K.error) + ': ' + this.ruleApplyError)
             .fontSize(this.theme.scaled(13))
             .fontColor(this.theme.colors.error)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 4, right: 4, bottom: 8 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
-        ListRow({
-          title: Strings.t(K.script),
-          icon: $r('app.media.ic_edit'),
-          subtitle: this.state.scripts.length > 0 ? this.state.scripts.length.toString() : '',
-          onTap: () => {
-            this.openRoute('scripts', '');
-          }
-        })
 
-        SectionHeader({ title: Strings.t(K.resourcesAdvanced), inset: 4 })
-        ListRow({
-          title: Strings.t(K.proxies),
-          icon: $r('app.media.ic_tab_proxies'),
-          onTap: () => {
-            this.openRoute('custom_profile', '');
+        Column() {
+          SectionHeader({ title: Strings.t(K.resourcesAdvanced), inset: 4 })
+          Card({ inset: 4, cornerRadius: 20 }) {
+            Column() {
+              ListRow({
+                title: Strings.t(K.proxies),
+                icon: $r('app.media.ic_tab_proxies'),
+                onTap: () => {
+                  this.openRoute('custom_profile', '');
+                }
+              })
+              this.rowDivider()
+              ListRow({
+                title: Strings.t(K.ruleProviders) + ' / ' + Strings.t(K.providers),
+                icon: $r('app.media.ic_resources'),
+                subtitle: this.providersLoaded ? this.providers.length.toString() : '',
+                showChevron: true,
+                onTap: () => {
+                  this.loadProviders();
+                }
+              })
+              this.rowDivider()
+              ListRow({
+                title: Strings.t(K.filters),
+                icon: $r('app.media.ic_settings'),
+                subtitle: this.filtersCountLabel(),
+                onTap: () => {
+                  this.openFilterForm();
+                }
+              })
+              this.rowDivider()
+              ListRow({
+                title: Strings.t(K.iconSets),
+                icon: $r('app.media.ic_theme'),
+                onTap: () => {
+                  this.openRoute('icon_sets', '');
+                }
+              })
+            }
+            .width('100%')
           }
-        })
-        ListRow({
-          title: Strings.t(K.ruleProviders) + ' / ' + Strings.t(K.providers),
-          icon: $r('app.media.ic_resources'),
-          subtitle: this.providersLoaded ? this.providers.length.toString() : '',
-          showChevron: true,
-          onTap: () => {
-            this.loadProviders();
-          }
-        })
-        ListRow({
-          title: Strings.t(K.filters),
-          icon: $r('app.media.ic_settings'),
-          subtitle: this.filtersCountLabel(),
-          onTap: () => {
-            this.openFilterForm();
-          }
-        })
-        ListRow({
-          title: Strings.t(K.iconSets),
-          icon: $r('app.media.ic_theme'),
-          onTap: () => {
-            this.openRoute('icon_sets', '');
-          }
-        })
+          .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
 
         if (this.providersLoaded) {
           Column({ space: 8 }) {
             ForEach(this.providers, (p: ProviderInfo) => {
-              Card({ inset: 12, cornerRadius: 16, fill: 'container' }) {
-                Column({ space: 6 }) {
+              Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
+                Column({ space: 8 }) {
                   Row({ space: 8 }) {
                     Column({ space: 2 }) {
                       Text(p.name)
-                        .fontSize(this.theme.scaled(14))
+                        .fontSize(this.theme.scaled(15))
                         .fontWeight(FontWeight.Medium)
                         .fontColor(this.theme.colors.onSurface)
                         .fontFamily(this.theme.fontFamily)
                       Text(p.type + ' · ' + p.vehicleType + ' · ' + p.count.toString()
                         + (p.behavior !== '' ? ' · ' + p.behavior : '')
                         + (p.format !== '' ? ' / ' + p.format : ''))
-                        .fontSize(this.theme.scaled(11))
+                        .fontSize(this.theme.scaled(12))
                         .fontColor(this.theme.colors.onSurfaceVariant)
                         .fontFamily(this.theme.fontFamily)
                     }
@@ -408,7 +444,8 @@ export struct ProfileResourcesPage {
                     .layoutWeight(1)
                     if (p.subscriptionInfo !== null) {
                       Text(p.subscriptionInfo.total > 0 ? (p.subscriptionInfo.used() / p.subscriptionInfo.total * 100).toFixed(0) + '%' : '')
-                        .fontSize(this.theme.scaled(11))
+                        .fontSize(this.theme.scaled(12))
+                        .fontWeight(FontWeight.Medium)
                         .fontColor(this.theme.colors.primary)
                     }
                   }
@@ -442,6 +479,31 @@ export struct ProfileResourcesPage {
                           }
                         })
                       }
+                    }
+                    .width('100%')
+                    Row({ space: 8 }) {
+                      TextArea({ text: this.sideLoadText, placeholder: Strings.t(K.paste) })
+                        .layoutWeight(1)
+                        .height(84)
+                        .fontSize(this.theme.scaled(12))
+                        .fontColor(this.theme.colors.onSurface)
+                        .placeholderColor(this.theme.colors.outline)
+                        .backgroundColor(this.theme.colors.surface)
+                        .borderRadius(10)
+                        .onChange((value: string) => {
+                          this.sideLoadText = value;
+                        })
+                    }
+                    .width('100%')
+                    Row({ space: 8 }) {
+                      ActionButton({
+                        label: 'provider.sideLoad',
+                        variant: 'tonal',
+                        isEnabled: this.busy === '' && this.sideLoadText.trim() !== '',
+                        onTap: () => {
+                          this.doProviderSideLoad(p);
+                        }
+                      })
                       ActionButton({
                         label: Strings.t(K.close),
                         variant: 'text',
@@ -450,24 +512,7 @@ export struct ProfileResourcesPage {
                         }
                       })
                     }
-                    TextArea({ text: this.sideLoadText, placeholder: Strings.t(K.paste) })
-                      .height(84)
-                      .fontSize(this.theme.scaled(12))
-                      .fontColor(this.theme.colors.onSurface)
-                      .placeholderColor(this.theme.colors.outline)
-                      .backgroundColor(this.theme.colors.surface)
-                      .borderRadius(10)
-                      .onChange((value: string) => {
-                        this.sideLoadText = value;
-                      })
-                    ActionButton({
-                      label: 'provider.sideLoad',
-                      variant: 'tonal',
-                      isEnabled: this.busy === '' && this.sideLoadText.trim() !== '',
-                      onTap: () => {
-                        this.doProviderSideLoad(p);
-                      }
-                    })
+                    .width('100%')
                   }
                 }
                 .width('100%')
@@ -481,49 +526,65 @@ export struct ProfileResourcesPage {
           .width('100%')
         }
 
-        SectionHeader({ title: Strings.t(K.geoResources), inset: 4 })
-        Row({ space: 8 }) {
-          ForEach(GEO_KINDS, (kind: string) => {
+        Column() {
+          SectionHeader({ title: Strings.t(K.geoResources), inset: 4 })
+          Row({ space: 8 }) {
+            ForEach(GEO_KINDS, (kind: string) => {
+              Row() {
+                ActionButton({
+                  label: kind,
+                  variant: 'tonal',
+                  isEnabled: this.busy === '',
+                  onTap: () => {
+                    this.doGeo(kind);
+                  }
+                })
+              }
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+            }, (kind: string) => kind)
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Column() {
+          SectionHeader({ title: Strings.t(K.tools), inset: 4 })
+          Row({ space: 8 }) {
             ActionButton({
-              label: kind,
+              label: 'validate',
               variant: 'tonal',
               isEnabled: this.busy === '',
               onTap: () => {
-                this.doGeo(kind);
+                this.doValidate();
               }
             })
-          }, (kind: string) => kind)
+            ActionButton({
+              label: 'ruleSet.dump',
+              variant: 'tonal',
+              isEnabled: this.busy === '',
+              onTap: () => {
+                this.doDump();
+              }
+            })
+          }
+          .width('100%')
+          Row({ space: 8 }) {
+            ActionButton({
+              label: 'convert',
+              variant: 'tonal',
+              isEnabled: this.busy === '',
+              onTap: () => {
+                this.doConvertSubscription();
+              }
+            })
+          }
+          .width('100%')
+          .margin({ top: 8 })
         }
         .width('100%')
-
-        SectionHeader({ title: Strings.t(K.tools), inset: 4 })
-        Row({ space: 8 }) {
-          ActionButton({
-            label: 'validate',
-            variant: 'tonal',
-            isEnabled: this.busy === '',
-            onTap: () => {
-              this.doValidate();
-            }
-          })
-          ActionButton({
-            label: 'ruleSet.dump',
-            variant: 'tonal',
-            isEnabled: this.busy === '',
-            onTap: () => {
-              this.doDump();
-            }
-          })
-          ActionButton({
-            label: 'convert',
-            variant: 'tonal',
-            isEnabled: this.busy === '',
-            onTap: () => {
-              this.doConvertSubscription();
-            }
-          })
-        }
-        .width('100%')
+        .alignItems(HorizontalAlign.Start)
 
         if (this.status !== '') {
           Text(this.status)
@@ -531,15 +592,20 @@ export struct ProfileResourcesPage {
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 4, top: 8 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         if (this.dumpText !== '') {
-          Text(this.dumpText)
-            .fontSize(this.theme.scaled(11))
-            .fontFamily(this.theme.fontFamily)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .width('100%')
-            .padding({ left: 4, top: 4 })
+          Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
+            Text(this.dumpText)
+              .fontSize(this.theme.scaled(11))
+              .fontFamily('monospace')
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .width('100%')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+          .width('100%')
         }
       }
       .width('100%')

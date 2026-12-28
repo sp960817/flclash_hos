@@ -26,6 +26,7 @@ import { EmptyState } from './common/EmptyState';
 import { BottomSheet } from './common/Sheet';
 import { AppDialog } from './common/Dialog';
 import { Glyph } from './common/Glyph';
+import { ActionButton } from './common/ActionButton';
 
 @Component
 export struct ProfilesView {
@@ -143,17 +144,17 @@ export struct ProfilesView {
     this.optionsProfileId = item.id;
     this.optionsTitle = item.label;
     const items: OptionItem[] = [
-      new OptionItem('preview', Strings.t(K.preview)),
-      new OptionItem('extend', Strings.t(K.extend))
+      new OptionItem('preview', Strings.t(K.preview), false, $r('app.media.ic_search')),
+      new OptionItem('extend', Strings.t(K.extend), false, $r('app.media.ic_settings'))
     ];
     if (item.type === 'custom') {
-      items.push(new OptionItem('custom', Strings.t(K.customProfile)));
+      items.push(new OptionItem('custom', Strings.t(K.customProfile), false, $r('app.media.ic_edit')));
     }
     if (item.type === 'url') {
-      items.push(new OptionItem('copy_url', Strings.t(K.originalUrl)));
+      items.push(new OptionItem('copy_url', Strings.t(K.originalUrl), false, $r('app.media.ic_resources')));
     }
-    items.push(new OptionItem('export', Strings.t(K.exportFile)));
-    items.push(new OptionItem('delete', Strings.t(K.delete), true));
+    items.push(new OptionItem('export', Strings.t(K.exportFile), false, $r('app.media.ic_tools_backup')));
+    items.push(new OptionItem('delete', Strings.t(K.delete), true, $r('app.media.ic_delete')));
     this.optionsItems = items;
     this.optionsVisible = true;
   }
@@ -253,43 +254,46 @@ export struct ProfilesView {
   }
 
   @Builder
-  chip(label: string, enabled: boolean, onTap: () => void) {
-    Text(label)
-      .fontSize(this.theme.scaled(13))
-      .fontWeight(FontWeight.Medium)
-      .fontColor(enabled ? this.theme.colors.primary : this.theme.colors.outline)
-      .fontFamily(this.theme.fontFamily)
-      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-      .borderRadius(18)
-      .backgroundColor(this.theme.colors.primaryContainer)
-      .onClick(() => {
-        if (enabled) {
-          onTap();
-        }
-      })
+  iconButton(icon: Resource, tint: string, onTap: () => void) {
+    Row() {
+      Glyph({ icon: icon, iconSize: 22, tint: tint })
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(20)
+    .justifyContent(FlexAlign.Center)
+    .onClick(() => {
+      onTap();
+    })
   }
 
   @Builder
   header() {
-    Row({ space: 6 }) {
+    Row({ space: 4 }) {
       Text(Strings.t(K.profiles))
         .fontSize(this.theme.scaled(24))
         .fontWeight(FontWeight.Bold)
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
         .layoutWeight(1)
-      this.chip(Strings.t(K.edit), !this.busy && this.cards.length > 0, () => {
-        this.sortVisible = true;
-      })
-      this.chip(Strings.t(K.resources), true, () => {
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.cards.length > 0) {
+        this.iconButton($r('app.media.ic_logs'), this.busy ? this.theme.colors.outline : this.theme.colors.onSurfaceVariant, () => {
+          if (!this.busy && this.cards.length > 0) {
+            this.sortVisible = true;
+          }
+        })
+      }
+      this.iconButton($r('app.media.ic_resources'), this.theme.colors.onSurfaceVariant, () => {
         ProfileNav.open('profile_resources', '');
       })
       Row() {
         Glyph({ icon: $r('app.media.ic_add'), iconSize: 22, tint: this.theme.colors.onPrimary })
       }
-      .width(38)
-      .height(38)
-      .borderRadius(19)
+      .width(40)
+      .height(40)
+      .borderRadius(20)
       .justifyContent(FlexAlign.Center)
       .backgroundColor(this.theme.colors.primary)
       .onClick(() => {
@@ -297,36 +301,74 @@ export struct ProfilesView {
       })
     }
     .width('100%')
-    .padding({ left: 16, right: 14, top: 14, bottom: 8 })
+    .padding({ left: 16, right: 12, top: 12, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 
   @Builder
   sortSheet() {
     BottomSheet({ visible: $sortVisible, title: Strings.t(K.profilesSort), maxHeightRatio: 0.72 }) {
-      Column() {
-        ForEach(this.cards, (card: ProfileCardModel) => {
+      Column({ space: 8 }) {
+        ForEach(this.cards, (card: ProfileCardModel, index: number) => {
           Row({ space: 8 }) {
+            Text((index + 1).toString())
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.outline)
+              .fontFamily(this.theme.fontFamily)
+              .width(20)
             Text(card.label)
               .fontSize(this.theme.scaled(15))
+              .fontWeight(card.selected ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            this.chip('↑', true, () => {
+            Row() {
+              Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.theme.colors.surfaceContainerHigh)
+            .rotate({ angle: 270 })
+            .onClick(() => {
               this.state.moveProfile(card.id, -1);
               this.sync();
             })
-            this.chip('↓', true, () => {
+            Row() {
+              Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.theme.colors.surfaceContainerHigh)
+            .rotate({ angle: 90 })
+            .onClick(() => {
               this.state.moveProfile(card.id, 1);
               this.sync();
             })
           }
           .width('100%')
-          .padding({ top: 6, bottom: 6 })
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .borderRadius(12)
+          .backgroundColor(this.theme.colors.surfaceContainer)
           .alignItems(VerticalAlign.Center)
         }, (card: ProfileCardModel) => card.id)
+        Row() {
+          ActionButton({
+            label: Strings.t(K.save),
+            variant: 'filled',
+            onTap: () => {
+              this.sortVisible = false;
+            }
+          })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .margin({ top: 4 })
       }
       .width('100%')
     }
@@ -335,12 +377,16 @@ export struct ProfilesView {
   @Builder
   list() {
     Scroll() {
-      Column({ space: 10 }) {
+      Column({ space: 12 }) {
         if (!this.coreConnected) {
           Text('Core not connected — profiles can be imported and edited locally')
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
             .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius(12)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         if (this.message !== '') {
           Text(this.message)
@@ -348,6 +394,9 @@ export struct ProfilesView {
             .fontColor(this.theme.colors.error)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius(12)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         if (this.applyError() !== '') {
           Text(Strings.t(K.error) + ': ' + this.applyError())
@@ -355,6 +404,9 @@ export struct ProfilesView {
             .fontColor(this.theme.colors.error)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius(12)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         ForEach(this.cards, (card: ProfileCardModel) => {
           ProfileCard({
@@ -379,18 +431,26 @@ export struct ProfilesView {
             title: Strings.t(K.nullTip, [Strings.t(K.profiles)]),
             description: Strings.t(K.nullProfileDesc),
             actionLabel: Strings.t(K.addProfile),
+            icon: $r('app.media.ic_tab_profiles'),
             onAction: () => {
               this.addVisible = true;
             }
           })
         } else {
-          Row({ space: 8 }) {
-            this.chip(this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.update), !this.busy, () => {
-              this.updateAll();
+          Row() {
+            ActionButton({
+              label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.update),
+              variant: 'tonal',
+              icon: $r('app.media.ic_reset'),
+              isEnabled: !this.busy,
+              onTap: () => {
+                this.updateAll();
+              }
             })
           }
           .width('100%')
-          .padding({ top: 4 })
+          .justifyContent(FlexAlign.Center)
+          .padding({ top: 8 })
         }
       }
       .width('100%')

@@ -39,7 +39,9 @@ import { GroupIcon } from '../proxies/GroupIcon';
 import { GroupIconPicker } from './GroupIconPicker';
 import { Card } from '../common/Card';
 import { ActionButton } from '../common/ActionButton';
+import { Glyph } from '../common/Glyph';
 import { RuleEditor } from '../editor/RuleFormPage';
+import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from '../profiles/ProfileTheme';
 
 const PROXY_TYPES: string[] = ['ss', 'vmess', 'vless', 'trojan', 'socks5', 'http', 'hysteria2', 'tuic'];
 const PROVIDER_TYPES: string[] = ['http', 'file', 'inline'];
@@ -785,19 +787,22 @@ export struct CustomProfilePage {
   @Builder
   textField(label: string, value: string, placeholder: string, numeric: boolean,
     onText: (v: string) => void) {
-    Column({ space: 4 }) {
+    Column({ space: 6 }) {
       Text(label)
         .fontSize(this.theme.scaled(12))
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
         .width('100%')
       TextInput({ text: value, placeholder: placeholder })
         .type(numeric ? InputType.Number : InputType.Normal)
-        .height(40)
+        .height(44)
         .fontSize(this.theme.scaled(14))
         .fontColor(this.theme.colors.onSurface)
         .placeholderColor(this.theme.colors.outline)
         .backgroundColor(this.theme.colors.surfaceContainer)
-        .borderRadius(10)
+        .borderRadius(PROFILE_INPUT_RADIUS)
+        .padding({ left: 12, right: 12 })
         .onChange((v: string) => {
           onText(v);
         })
@@ -807,19 +812,23 @@ export struct CustomProfilePage {
 
   @Builder
   choiceRow(label: string, options: string[], selected: string, onPick: (v: string) => void) {
-    Column({ space: 5 }) {
+    Column({ space: 6 }) {
       Text(label)
         .fontSize(this.theme.scaled(12))
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
         .width('100%')
       Scroll() {
-        Row({ space: 6 }) {
+        Row({ space: 8 }) {
           ForEach(options, (opt: string) => {
             Text(opt === '' ? 'none' : opt)
               .fontSize(this.theme.scaled(13))
-              .fontColor(opt === selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-              .borderRadius(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(opt === selected ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+              .borderRadius(18)
               .backgroundColor(opt === selected ? this.theme.colors.primary
                 : this.theme.colors.surfaceContainerHigh)
               .onClick(() => {
@@ -837,27 +846,31 @@ export struct CustomProfilePage {
 
   @Builder
   multiChoice(title: string, options: string[], selected: string[], onToggle: (v: string) => void) {
-    Column({ space: 5 }) {
+    Column({ space: 6 }) {
       Text(title + ' (' + selected.length.toString() + ' selected)')
         .fontSize(this.theme.scaled(12))
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
         .width('100%')
       Scroll() {
-        Column() {
+        Column({ space: 4 }) {
           ForEach(options, (opt: string) => {
-            Row({ space: 8 }) {
+            Row({ space: 10 }) {
               Text(selected.indexOf(opt) >= 0 ? '✓' : '·')
                 .fontSize(this.theme.scaled(14))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(selected.indexOf(opt) >= 0 ? this.theme.colors.primary : this.theme.colors.outline)
                 .width(18)
               Text(opt)
                 .fontSize(this.theme.scaled(14))
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
                 .layoutWeight(1)
             }
             .width('100%')
-            .padding({ left: 8, right: 8, top: 7, bottom: 7 })
-            .borderRadius(8)
+            .padding({ left: 10, right: 10, top: 9, bottom: 9 })
+            .borderRadius(10)
             .backgroundColor(selected.indexOf(opt) >= 0 ? this.theme.colors.primaryContainer
               : this.theme.colors.surfaceContainer)
             .onClick(() => {
@@ -869,7 +882,7 @@ export struct CustomProfilePage {
       }
       .width('100%')
       .scrollBar(BarState.Off)
-      .constraintSize({ maxHeight: 170 })
+      .constraintSize({ maxHeight: 180 })
     }
     .width('100%')
   }
@@ -878,27 +891,31 @@ export struct CustomProfilePage {
   switchLine(title: string, value: boolean, onToggle: (v: boolean) => void) {
     Row({ space: 8 }) {
       Text(title)
-        .fontSize(this.theme.scaled(14))
+        .fontSize(this.theme.scaled(15))
         .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
         .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: value })
         .selectedColor(this.theme.colors.primary)
+        .switchPointColor(this.theme.colors.onPrimary)
         .onChange((v: boolean) => {
           onToggle(v);
         })
     }
     .width('100%')
-    .padding({ top: 6, bottom: 6 })
+    .padding({ top: 8, bottom: 8 })
   }
 
   @Builder
   stepChip(key: string, label: string) {
     Text(label)
       .fontSize(this.theme.scaled(13))
-      .fontColor(this.step === key ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-      .borderRadius(16)
-      .backgroundColor(this.step === key ? this.theme.colors.primary : this.theme.colors.surfaceContainerHigh)
+      .fontWeight(this.step === key ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.step === key ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .borderRadius(18)
+      .backgroundColor(this.step === key ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
       .onClick(() => {
         this.step = key;
         this.message = '';
@@ -928,22 +945,28 @@ export struct CustomProfilePage {
 
   @Builder
   subHeader(title: string, onBack: () => void) {
-    Row({ space: 10 }) {
-      Text('‹')
-        .fontSize(this.theme.scaled(22))
-        .fontColor(this.theme.colors.primary)
-        .padding({ left: 6, right: 6 })
-        .onClick(() => {
-          onBack();
-        })
+    Row({ space: 4 }) {
+      Row() {
+        Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+      }
+      .width(44)
+      .height(44)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(22)
+      .onClick(() => {
+        onBack();
+      })
       Text(title)
-        .fontSize(this.theme.scaled(18))
+        .fontSize(this.theme.scaled(20))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
         .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .padding({ left: 10, right: 16, top: 8, bottom: 8 })
+    .padding({ left: 8, right: 16, top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -954,9 +977,9 @@ export struct CustomProfilePage {
         this.proxyEditing = false;
       })
       Scroll() {
-        Column({ space: 10 }) {
-          Card({ inset: 14 }) {
-            Column({ space: 10 }) {
+        Column({ space: 12 }) {
+          Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column({ space: 14 }) {
               this.textField(Strings.t(K.nameKey), this.fName, '', false, (v: string) => {
                 this.fName = v;
               })
@@ -1018,7 +1041,11 @@ export struct CustomProfilePage {
             Text(this.formError)
               .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           // ActionButton `stretch` is width('100%'); inside a multi-button Row it pushes
           // every sibling off-screen, so stretch is dropped and each button is centered
@@ -1072,23 +1099,33 @@ export struct CustomProfilePage {
           Text('Paste share links, one per line (ss://, vmess://, vless://, trojan://, …). Decoded through convert.decodeLinks.')
             .fontSize(this.theme.scaled(13))
             .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
             .width('100%')
-          TextArea({ text: this.linkText, placeholder: 'ss://…' })
-            .height(180)
-            .fontSize(13)
-            .fontFamily('monospace')
-            .fontColor(this.theme.colors.onSurface)
-            .placeholderColor(this.theme.colors.outline)
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
-            .onChange((v: string) => {
-              this.linkText = v;
-            })
+            .padding({ left: 4, right: 4 })
+          Card({ inset: 12, cornerRadius: PROFILE_CARD_RADIUS, fill: 'container' }) {
+            TextArea({ text: this.linkText, placeholder: 'ss://…' })
+              .height(180)
+              .fontSize(13)
+              .fontFamily('monospace')
+              .fontColor(this.theme.colors.onSurface)
+              .placeholderColor(this.theme.colors.outline)
+              .backgroundColor(this.theme.colors.surface)
+              .borderRadius(PROFILE_INPUT_RADIUS)
+              .padding(10)
+              .onChange((v: string) => {
+                this.linkText = v;
+              })
+          }
+          .width('100%')
           if (this.formError !== '') {
             Text(this.formError)
               .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           Row({ space: 10 }) {
             Row() {
@@ -1136,22 +1173,26 @@ export struct CustomProfilePage {
         this.groupEditing = false;
       })
       Scroll() {
-        Column({ space: 10 }) {
-          Card({ inset: 14 }) {
-            Column({ space: 10 }) {
+        Column({ space: 12 }) {
+          Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column({ space: 14 }) {
               this.textField(Strings.t(K.nameKey), this.gName, '', false, (v: string) => {
                 this.gName = v;
               })
               Row({ space: 10 }) {
                 Text(Strings.t(K.icon))
-                  .fontSize(this.theme.scaled(14))
+                  .fontSize(this.theme.scaled(15))
                   .fontColor(this.theme.colors.onSurface)
+                  .fontFamily(this.theme.fontFamily)
                   .layoutWeight(1)
                 GroupIcon({ src: this.gIcon, groupName: this.gName, boxSize: 36 })
-                Text('›').fontSize(22).fontColor(this.theme.colors.primary)
+                Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 20, tint: this.theme.colors.outline })
               }
               .width('100%')
               .height(48)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(PROFILE_INPUT_RADIUS)
+              .backgroundColor(this.theme.colors.surfaceContainer)
               .onClick(() => {
                 this.pickingIcon = true;
               })
@@ -1180,7 +1221,11 @@ export struct CustomProfilePage {
             Text(this.formError)
               .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           Row({ space: 10 }) {
             Row() {
@@ -1261,9 +1306,9 @@ export struct CustomProfilePage {
         this.providerEditing = false;
       })
       Scroll() {
-        Column({ space: 10 }) {
-          Card({ inset: 14 }) {
-            Column({ space: 10 }) {
+        Column({ space: 12 }) {
+          Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column({ space: 14 }) {
               this.textField(Strings.t(K.nameKey), this.pName, '', false, (v: string) => {
                 this.pName = v;
               })
@@ -1281,15 +1326,19 @@ export struct CustomProfilePage {
               if (this.pType === 'inline') {
                 Text('payload (one entry per line)')
                   .fontSize(this.theme.scaled(12))
+                  .fontWeight(FontWeight.Medium)
                   .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
                   .width('100%')
                 TextArea({ text: this.pPayload, placeholder: 'DOMAIN-SUFFIX,example.com' })
                   .height(120)
                   .fontSize(13)
                   .fontFamily('monospace')
                   .fontColor(this.theme.colors.onSurface)
+                  .placeholderColor(this.theme.colors.outline)
                   .backgroundColor(this.theme.colors.surfaceContainer)
-                  .borderRadius(12)
+                  .borderRadius(PROFILE_INPUT_RADIUS)
+                  .padding(10)
                   .onChange((v: string) => {
                     this.pPayload = v;
                   })
@@ -1317,7 +1366,11 @@ export struct CustomProfilePage {
             Text(this.formError)
               .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           Row({ space: 10 }) {
             Row() {
@@ -1364,9 +1417,9 @@ export struct CustomProfilePage {
         this.dialerEditing = false;
       })
       Scroll() {
-        Column({ space: 10 }) {
-          Card({ inset: 14 }) {
-            Column({ space: 10 }) {
+        Column({ space: 12 }) {
+          Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column({ space: 14 }) {
               this.choiceRow(Strings.t(K.dialerProxy), this.dialerCandidates(), this.dDialerProxy,
                 (v: string) => {
                   this.dDialerProxy = v;
@@ -1425,9 +1478,9 @@ export struct CustomProfilePage {
 
   @Builder
   proxiesStep() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Scroll() {
-        Row({ space: 6 }) {
+        Row({ space: 8 }) {
           this.stepAction(Strings.t(K.addCustomProxy), () => {
             this.startAddProxy();
           })
@@ -1453,8 +1506,8 @@ export struct CustomProfilePage {
           .fontFamily('monospace')
           .fontColor(this.theme.colors.onSurfaceVariant)
           .width('100%')
-          .padding(8)
-          .borderRadius(10)
+          .padding(12)
+          .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
       }
       if (this.shareText !== '') {
@@ -1463,31 +1516,40 @@ export struct CustomProfilePage {
           .fontFamily('monospace')
           .fontColor(this.theme.colors.onSurface)
           .width('100%')
-          .padding(8)
-          .borderRadius(10)
+          .padding(12)
+          .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .copyOption(CopyOptions.LocalDevice)
       }
       if (this.draft.proxies.length === 0) {
         Text(Strings.t(K.nullTip, [Strings.t(K.proxies)]))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
+          .padding({ top: 28, bottom: 28 })
           .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
       ForEach(this.draft.proxies, (p: CustomProxyDef, i: number) => {
-        Card({ inset: 12 }) {
-          Row({ space: 8 }) {
-            Column({ space: 2 }) {
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
               Text(p.name())
-                .fontSize(this.theme.scaled(15))
+                .fontSize(this.theme.scaled(16))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
               Text(p.type() + ' · ' + p.server() + ':' + p.port())
                 .fontSize(this.theme.scaled(12))
                 .fontFamily('monospace')
                 .fontColor(this.theme.colors.onSurfaceVariant)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
             }
             .alignItems(HorizontalAlign.Start)
@@ -1496,9 +1558,11 @@ export struct CustomProfilePage {
               this.startEditProxy(i);
             })
             Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.error)
-              .padding(6)
+              .fontFamily(this.theme.fontFamily)
+              .padding(8)
               .onClick(() => {
                 this.deleteProxy(i);
               })
@@ -1515,10 +1579,12 @@ export struct CustomProfilePage {
   stepAction(label: string, onTap: () => void) {
     Text(label)
       .fontSize(this.theme.scaled(13))
+      .fontWeight(FontWeight.Medium)
       .fontColor(this.theme.colors.primary)
-      .padding({ left: 11, right: 11, top: 7, bottom: 7 })
-      .borderRadius(12)
-      .backgroundColor(this.theme.colors.surfaceContainerHigh)
+      .fontFamily(this.theme.fontFamily)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .borderRadius(18)
+      .backgroundColor(this.theme.colors.primaryContainer)
       .onClick(() => {
         onTap();
       })
@@ -1526,7 +1592,7 @@ export struct CustomProfilePage {
 
   @Builder
   groupsStep() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Row() {
         this.stepAction(Strings.t(K.addProxyGroup), () => {
           this.startAddGroup();
@@ -1535,20 +1601,27 @@ export struct CustomProfilePage {
       .width('100%')
       if (this.draft.groups.length === 0) {
         Text(Strings.t(K.nullTip, [Strings.t(K.proxyGroup)]))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
+          .padding({ top: 28, bottom: 28 })
           .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
       ForEach(this.draft.groups, (g: CustomGroupDef, i: number) => {
-        Card({ inset: 12 }) {
-          Row({ space: 8 }) {
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Row({ space: 10 }) {
             GroupIcon({ src: g.icon, groupName: g.name })
-            Column({ space: 2 }) {
+            Column({ space: 3 }) {
               Text(g.name)
-                .fontSize(this.theme.scaled(15))
+                .fontSize(this.theme.scaled(16))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
               Text(g.type + ' · ' + g.members.length.toString() + ' members' +
                 (g.use.length > 0 ? ' · use ' + g.use.join(', ') : ''))
@@ -1565,9 +1638,11 @@ export struct CustomProfilePage {
               this.startEditGroup(i);
             })
             Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.error)
-              .padding(6)
+              .fontFamily(this.theme.fontFamily)
+              .padding(8)
               .onClick(() => {
                 this.deleteGroup(i);
               })
@@ -1582,7 +1657,7 @@ export struct CustomProfilePage {
 
   @Builder
   rulesStep() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Row() {
         this.stepAction(Strings.t(K.addRule), () => {
           this.startAddRule();
@@ -1591,15 +1666,18 @@ export struct CustomProfilePage {
       .width('100%')
       if (this.draft.rules.length === 0) {
         Text(Strings.t(K.nullTip, [Strings.t(K.rules)]))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
+          .padding({ top: 28, bottom: 28 })
           .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
       ForEach(this.draft.rules, (r: RuleDef, i: number) => {
-        Card({ inset: 12 }) {
-          Row({ space: 8 }) {
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Row({ space: 10 }) {
             Text(r.rawValue())
               .fontSize(this.theme.scaled(13))
               .fontFamily('monospace')
@@ -1609,9 +1687,11 @@ export struct CustomProfilePage {
                 this.startEditRule(i);
               })
             Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.error)
-              .padding(6)
+              .fontFamily(this.theme.fontFamily)
+              .padding(8)
               .onClick(() => {
                 this.deleteRule(i);
               })
@@ -1626,7 +1706,7 @@ export struct CustomProfilePage {
 
   @Builder
   providerList(kind: string, list: CustomProviderDef[]) {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Row() {
         this.stepAction(Strings.t(K.add) + ' · ' +
           (kind === 'rule' ? Strings.t(K.ruleProviders) : Strings.t(K.proxyProviders)), () => {
@@ -1636,19 +1716,26 @@ export struct CustomProfilePage {
       .width('100%')
       if (list.length === 0) {
         Text(Strings.t(K.nullTip, [kind === 'rule' ? Strings.t(K.ruleProviders) : Strings.t(K.proxyProviders)]))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ top: 12, bottom: 12 })
+          .padding({ top: 20, bottom: 20 })
           .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
       ForEach(list, (p: CustomProviderDef, i: number) => {
-        Card({ inset: 12 }) {
-          Row({ space: 8 }) {
-            Column({ space: 2 }) {
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
               Text(p.name)
-                .fontSize(this.theme.scaled(15))
+                .fontSize(this.theme.scaled(16))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
               Text(p.type + (p.type === 'inline' ? ' · ' + p.payload.length.toString() + ' entries' : ' · ' + p.url))
                 .fontSize(this.theme.scaled(12))
@@ -1664,9 +1751,11 @@ export struct CustomProfilePage {
               this.startEditProvider(kind, i);
             })
             Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.error)
-              .padding(6)
+              .fontFamily(this.theme.fontFamily)
+              .padding(8)
               .onClick(() => {
                 this.deleteProvider(kind, i);
               })
@@ -1681,39 +1770,52 @@ export struct CustomProfilePage {
 
   @Builder
   dialersStep() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       Text('Dialer options are written into each proxy definition (dialer-proxy, interface-name, routing-mark, mptcp).')
         .fontSize(this.theme.scaled(12))
         .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
         .width('100%')
+        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
       if (this.draft.proxies.length === 0) {
         Text(Strings.t(K.nullTip, [Strings.t(K.proxies)]))
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
+          .padding({ top: 28, bottom: 28 })
           .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
       ForEach(this.draft.proxies, (p: CustomProxyDef, i: number) => {
-        Card({ inset: 12 }) {
-          Row({ space: 8 }) {
-            Column({ space: 2 }) {
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
               Text(p.name())
-                .fontSize(this.theme.scaled(15))
+                .fontSize(this.theme.scaled(16))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
               Text(this.dialerSummary(p.name()))
                 .fontSize(this.theme.scaled(12))
                 .fontFamily('monospace')
                 .fontColor(this.theme.colors.onSurfaceVariant)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             Text(Strings.t(K.edit))
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.primary)
-              .padding(6)
+              .fontFamily(this.theme.fontFamily)
+              .padding(8)
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
@@ -1749,17 +1851,17 @@ export struct CustomProfilePage {
 
   @Builder
   previewStep() {
-    Column({ space: 10 }) {
-      Text(EditorApi.buildProfileYaml(this.draft) === '' ? Strings.t(K.noData) :
-        EditorApi.buildProfileYaml(this.draft))
-        .fontSize(12)
-        .fontFamily('monospace')
-        .fontColor(this.theme.colors.onSurface)
-        .width('100%')
-        .padding(12)
-        .borderRadius(12)
-        .backgroundColor(this.theme.colors.surfaceContainer)
-        .copyOption(CopyOptions.LocalDevice)
+    Column({ space: 12 }) {
+      Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS, fill: 'container' }) {
+        Text(EditorApi.buildProfileYaml(this.draft) === '' ? Strings.t(K.noData) :
+          EditorApi.buildProfileYaml(this.draft))
+          .fontSize(12)
+          .fontFamily('monospace')
+          .fontColor(this.theme.colors.onSurface)
+          .width('100%')
+          .copyOption(CopyOptions.LocalDevice)
+      }
+      .width('100%')
       Row({ space: 10 }) {
         ActionButton({
           label: Strings.t(K.save),
@@ -1775,7 +1877,11 @@ export struct CustomProfilePage {
         Text(this.message)
           .fontSize(this.theme.scaled(13))
           .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .borderRadius(14)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       }
     }
     .width('100%')
@@ -1808,14 +1914,18 @@ export struct CustomProfilePage {
       } else if (this.dialerEditing) {
         this.dialerFormView()
       } else {
-        Column({ space: 8 }) {
+        Column({ space: 10 }) {
           TextInput({ text: this.draft.name, placeholder: Strings.t(K.addProfile) })
-            .height(42)
-            .fontSize(this.theme.scaled(15))
+            .height(48)
+            .fontSize(this.theme.scaled(17))
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.onSurface)
             .placeholderColor(this.theme.colors.outline)
+            .fontFamily(this.theme.fontFamily)
             .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
+            .borderRadius(PROFILE_INPUT_RADIUS)
+            .padding({ left: 14, right: 14 })
+            .margin({ left: 16, right: 16, top: 8 })
             .onChange((v: string) => {
               const next: CustomProfileDraft = this.draftClone();
               next.name = v;
@@ -1823,7 +1933,7 @@ export struct CustomProfilePage {
               CustomProfileSession.setDraft(next.clone());
             })
           Scroll() {
-            Row({ space: 6 }) {
+            Row({ space: 8 }) {
               ForEach(STEP_KEYS, (key: string) => {
                 this.stepChip(key, this.stepLabel(key))
               }, (key: string) => key)
@@ -1843,9 +1953,10 @@ export struct CustomProfilePage {
               } else if (this.step === 'rules') {
                 this.rulesStep()
               } else if (this.step === 'providers') {
-                Column({ space: 10 }) {
+                Column({ space: 14 }) {
                   this.providerList('proxy', this.draft.proxyProviders)
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
+                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                    .margin({ left: 4, right: 4 })
                   this.providerList('rule', this.draft.ruleProviders)
                 }
                 .width('100%')
@@ -1856,12 +1967,14 @@ export struct CustomProfilePage {
               }
             }
             .width('100%')
-            .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+            .padding({ left: 16, right: 16, top: 6, bottom: 28 })
           }
           .layoutWeight(1)
           .width('100%')
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+
+          Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
 
           Row({ space: 10 }) {
             Row() {
@@ -1893,7 +2006,7 @@ export struct CustomProfilePage {
             .justifyContent(FlexAlign.Center)
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 14 })
+          .padding({ left: 16, right: 16, top: 8, bottom: 14 })
         }
         .width('100%')
         .height('100%')

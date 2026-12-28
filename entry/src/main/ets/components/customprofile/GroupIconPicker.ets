@@ -5,6 +5,10 @@ import { IconSet, IconSetIcon } from '../../services/models/ProfileModels';
 import { ProfilesState } from '../../services/state/ProfilesState';
 import { GroupIcon } from '../proxies/GroupIcon';
 import { ActionButton } from '../common/ActionButton';
+import { Card } from '../common/Card';
+import { Glyph } from '../common/Glyph';
+import { SearchField } from '../common/SearchField';
+import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from '../profiles/ProfileTheme';
 
 const PAGE_SIZE: number = 24;
 
@@ -57,59 +61,155 @@ export struct GroupIconPicker {
 
   build() {
     Column({ space: 12 }) {
-      Row({ space: 12 }) {
-        Text('‹').fontSize(24).fontColor(this.theme.colors.primary)
-          .padding(8).onClick(() => this.onClose())
-        Text(Strings.t(K.icon)).fontSize(this.theme.scaled(18))
-          .fontColor(this.theme.colors.onSurface).layoutWeight(1)
+      Row({ space: 4 }) {
+        Row() {
+          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+        }
+        .width(44)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(22)
+        .onClick(() => this.onClose())
+        Text(Strings.t(K.icon))
+          .fontSize(this.theme.scaled(20))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.value !== '') {
-          Text(Strings.t(K.remove)).fontColor(this.theme.colors.primary)
+          Text(Strings.t(K.remove))
+            .fontSize(this.theme.scaled(14))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.primary)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 8, right: 8, top: 8, bottom: 8 })
             .onClick(() => this.onPick(''))
         }
-      }.width('100%')
-      Row({ space: 10 }) {
-        GroupIcon({ src: this.value, groupName: this.groupName, boxSize: 44 })
-        TextInput({ text: this.value, placeholder: Strings.t(K.iconUrl) })
-          .layoutWeight(1).onChange((v: string) => {
-            this.value = v.trim();
-          })
-        ActionButton({ label: Strings.t(K.confirm), variant: 'filled', onTap: () => this.onPick(this.value) })
-      }.width('100%')
+      }
+      .width('100%')
+      .padding({ left: 8, right: 12, top: 6, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
+
+      Card({ inset: 12, cornerRadius: PROFILE_CARD_RADIUS }) {
+        Row({ space: 12 }) {
+          GroupIcon({ src: this.value, groupName: this.groupName, boxSize: 44 })
+          TextInput({ text: this.value, placeholder: Strings.t(K.iconUrl) })
+            .layoutWeight(1)
+            .height(44)
+            .fontSize(this.theme.scaled(14))
+            .fontColor(this.theme.colors.onSurface)
+            .placeholderColor(this.theme.colors.outline)
+            .fontFamily(this.theme.fontFamily)
+            .backgroundColor(this.theme.colors.surfaceContainer)
+            .borderRadius(PROFILE_INPUT_RADIUS)
+            .padding({ left: 12, right: 12 })
+            .onChange((v: string) => {
+              this.value = v.trim();
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+
       if (this.sets.length === 0) {
-        Text(Strings.t(K.iconSetsEmptyTip)).fontColor(this.theme.colors.onSurfaceVariant)
+        Text(Strings.t(K.iconSetsEmptyTip))
+          .fontSize(this.theme.scaled(14))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+          .padding({ top: 28, bottom: 28 })
+          .textAlign(TextAlign.Center)
+          .borderRadius(PROFILE_CARD_RADIUS)
+          .backgroundColor(this.theme.colors.surfaceContainer)
       } else {
-        TextInput({ text: this.query, placeholder: Strings.t(K.search) })
-          .onChange((v: string) => this.filterIcons(v))
+        Row({ space: 10 }) {
+          Row() {
+            SearchField({
+              text: this.query,
+              placeholder: Strings.t(K.search),
+              onTextChange: (v: string) => {
+                this.filterIcons(v);
+              }
+            })
+          }
+          .layoutWeight(1)
+          ActionButton({ label: Strings.t(K.confirm), variant: 'filled', onTap: () => this.onPick(this.value) })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
         if (this.choices.length === 0) {
-          Text(Strings.t(K.noData)).fontColor(this.theme.colors.onSurfaceVariant)
+          Text(Strings.t(K.noData))
+            .fontSize(this.theme.scaled(14))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .padding({ top: 24, bottom: 24 })
+            .textAlign(TextAlign.Center)
         }
         Grid() {
           ForEach(this.choices.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE), (icon: IconSetIcon) => {
             GridItem() {
               Column({ space: 6 }) {
                 GroupIcon({ src: icon.url, groupName: icon.name, boxSize: 44 })
-                Text(icon.name).fontSize(this.theme.scaled(12)).maxLines(2)
-                  .textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(icon.name)
+                  .fontSize(this.theme.scaled(11))
                   .fontColor(this.theme.colors.onSurface)
-              }.width('100%').padding(6).borderRadius(12)
-                .backgroundColor(this.value === icon.url ? this.theme.colors.surfaceContainer : Color.Transparent)
-                .onClick(() => this.onPick(icon.url))
-            }.height(100)
-          }, (icon: IconSetIcon) => icon.url + '|' + icon.name)
-        }.columnsTemplate('1fr 1fr 1fr').columnsGap(8).rowsGap(8).layoutWeight(1)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(2)
+                  .textAlign(TextAlign.Center)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .padding({ left: 6, right: 6, top: 10, bottom: 10 })
+              .borderRadius(16)
+              .backgroundColor(this.value === icon.url ? this.theme.colors.primaryContainer : this.theme.colors.surface)
+              .border({ width: this.value === icon.url ? 1.5 : 0, color: this.theme.colors.primary })
+              .onClick(() => this.onPick(icon.url))
+            }
+            .height(104)
+          }, (icon: IconSetIcon) => icon.url + '|' + icon.name + '|' + (this.value === icon.url ? '1' : '0'))
+        }
+        .columnsTemplate('1fr 1fr 1fr')
+        .columnsGap(8)
+        .rowsGap(8)
+        .layoutWeight(1)
+        .width('100%')
+
         if (this.choices.length > PAGE_SIZE) {
-          Row({ space: 20 }) {
-            Button('‹').enabled(this.page > 0).onClick(() => {
-              this.page--;
+          Row({ space: 16 }) {
+            ActionButton({
+              label: '‹',
+              variant: 'tonal',
+              isEnabled: this.page > 0,
+              onTap: () => {
+                this.page--;
+              }
             })
             Text((this.page + 1).toString() + ' / ' + Math.ceil(this.choices.length / PAGE_SIZE).toString())
-              .fontColor(this.theme.colors.onSurface)
-            Button('›').enabled((this.page + 1) * PAGE_SIZE < this.choices.length).onClick(() => {
-              this.page++;
+              .fontSize(this.theme.scaled(13))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+            ActionButton({
+              label: '›',
+              variant: 'tonal',
+              isEnabled: (this.page + 1) * PAGE_SIZE < this.choices.length,
+              onTap: () => {
+                this.page++;
+              }
             })
           }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
         }
       }
-    }.padding(16).width('100%').height('100%')
+    }
+    .padding({ left: 16, right: 16, top: 8, bottom: 16 })
+    .width('100%')
+    .height('100%')
   }
 }

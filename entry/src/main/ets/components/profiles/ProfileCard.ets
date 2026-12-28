@@ -1,12 +1,14 @@
 /**
- * Profile card (FlClash v0.9.7 profiles list item): label + selection badge,
- * type / last update line, subscription usage bar + expiry (url profiles),
- * and the per-profile actions (update / edit / more).
+ * Profile card (FlClash v0.9.7 profiles list item):
+ * a tonal card with headline label + expiry chip, footnote subtitle
+ * (usage / total for url profiles, otherwise Remote / Local / Custom),
+ * trailing last-update time + selection badge, optional usage bar, and the
+ * per-profile actions (apply / update / edit / more).
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
-import { Card } from '../common/Card';
 import { Glyph } from '../common/Glyph';
+import { PROFILE_CARD_RADIUS } from './ProfileTheme';
 
 /** Snapshot of everything a card renders (rebuilt by ProfilesView on every store change). */
 export class ProfileCardModel {
@@ -67,6 +69,17 @@ export struct ProfileCard {
     return Strings.t(K.local);
   }
 
+  private subtitleText(): string {
+    if (this.model.hasUserinfo) {
+      return this.model.usedText + (this.model.totalText !== '' ? ' / ' + this.model.totalText : '');
+    }
+    return this.typeLabel();
+  }
+
+  private expireColor(): string {
+    return this.model.expireSoon ? this.theme.colors.error : this.theme.colors.primary;
+  }
+
   private barColor(): string {
     if (this.model.usageRatio >= 0.9) {
       return this.theme.colors.error;
@@ -84,9 +97,10 @@ export struct ProfileCard {
       .fontWeight(FontWeight.Medium)
       .fontColor(enabled ? this.theme.colors.primary : this.theme.colors.outline)
       .fontFamily(this.theme.fontFamily)
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .borderRadius(14)
-      .backgroundColor(this.theme.colors.surfaceContainer)
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(16)
+      .backgroundColor(enabled ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+      .opacity(enabled ? 1 : 0.7)
       .onClick(() => {
         if (enabled) {
           onTap();
@@ -94,11 +108,36 @@ export struct ProfileCard {
       })
   }
 
+  @Builder
+  selectionBadge() {
+    Row() {
+      Glyph({ icon: $r('app.media.ic_check'), iconSize: 15, tint: this.theme.colors.onPrimary })
+    }
+    .width(24)
+    .height(24)
+    .borderRadius(12)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.theme.colors.primary)
+  }
+
+  @Builder
+  expireChip() {
+    Text(this.model.expireText)
+      .fontSize(this.theme.scaled(11))
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.expireColor())
+      .fontFamily(this.theme.fontFamily)
+      .maxLines(1)
+      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+      .borderRadius(10)
+      .backgroundColor(this.model.expireSoon ? this.theme.colors.surfaceContainerHigh : this.theme.colors.primaryContainer)
+  }
+
   build() {
-    Card({ inset: 14, cornerRadius: 18 }) {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Column({ space: 3 }) {
+          Row({ space: 6 }) {
             Text(this.model.label)
               .fontSize(this.theme.scaled(16))
               .fontWeight(FontWeight.Medium)
@@ -106,103 +145,105 @@ export struct ProfileCard {
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.typeLabel() + (this.model.agoText !== '' ? ' · ' + this.model.agoText : ''))
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          if (this.model.updating) {
-            LoadingProgress()
-              .width(20)
-              .height(20)
-              .color(this.theme.colors.primary)
-          }
-          if (this.model.selected) {
-            Row() {
-              Glyph({ icon: $r('app.media.ic_check'), iconSize: 16, tint: this.theme.colors.onPrimary })
+              .layoutWeight(1)
+            if (this.model.hasUserinfo && this.model.expireText !== '') {
+              this.expireChip()
             }
-            .width(24)
-            .height(24)
-            .borderRadius(12)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.theme.colors.primary)
-          }
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        if (this.model.hasUserinfo) {
-          Column({ space: 4 }) {
-            if (this.model.usageRatio >= 0) {
-              Stack({ alignContent: Alignment.Start }) {
-                Row()
-                  .width('100%')
-                  .height(5)
-                  .borderRadius(3)
-                  .backgroundColor(this.theme.colors.outlineVariant)
-                Row()
-                  .width((this.model.usageRatio * 100).toFixed(1) + '%')
-                  .height(5)
-                  .borderRadius(3)
-                  .backgroundColor(this.barColor())
-              }
-              .width('100%')
-              .height(5)
-            }
-            Row({ space: 8 }) {
-              Text(this.model.usedText + (this.model.totalText !== '' ? ' / ' + this.model.totalText : ''))
-                .fontSize(this.theme.scaled(11))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .fontFamily(this.theme.fontFamily)
-                .layoutWeight(1)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              if (this.model.expireText !== '') {
-                Text(this.model.expireText)
-                  .fontSize(this.theme.scaled(11))
-                  .fontColor(this.model.expireSoon ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
-                  .fontFamily(this.theme.fontFamily)
-                  .maxLines(1)
-              }
-            }
-            .width('100%')
           }
           .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.subtitleText())
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+
+          if (this.model.hasUserinfo && this.model.usageRatio >= 0) {
+            Stack({ alignContent: Alignment.Start }) {
+              Row()
+                .width('100%')
+                .height(4)
+                .borderRadius(2)
+                .backgroundColor(this.theme.colors.outlineVariant)
+              Row()
+                .width((this.model.usageRatio * 100).toFixed(1) + '%')
+                .height(4)
+                .borderRadius(2)
+                .backgroundColor(this.barColor())
+            }
+            .width('100%')
+            .height(4)
+            .margin({ top: 5 })
+          }
         }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
 
         Row({ space: 8 }) {
-          if (!this.model.selected) {
-            this.chip(Strings.t(K.applyNow), true, () => {
-              this.onApply();
-            })
+          if (this.model.updating) {
+            LoadingProgress()
+              .width(22)
+              .height(22)
+              .color(this.theme.colors.primary)
+          } else if (this.model.agoText !== '') {
+            Text(this.model.agoText)
+              .fontSize(this.theme.scaled(11))
+              .fontColor(this.theme.colors.outline)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
           }
-          if (this.isUrl()) {
-            this.chip(Strings.t(K.update), !this.model.updating, () => {
-              this.onUpdate();
-            })
+          if (this.model.selected) {
+            this.selectionBadge()
           }
-          Blank()
-          this.chip(Strings.t(K.edit), true, () => {
-            this.onEdit();
-          })
-          this.chip(Strings.t(K.more), true, () => {
-            this.onMore();
-          })
         }
-        .width('100%')
         .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .onClick(() => {
-        if (!this.model.selected && !this.model.updating) {
-          this.onApply();
+      .alignItems(VerticalAlign.Top)
+
+      Row({ space: 8 }) {
+        if (!this.model.selected) {
+          this.chip(Strings.t(K.applyNow), true, () => {
+            this.onApply();
+          })
         }
-      })
+        if (this.isUrl()) {
+          this.chip(Strings.t(K.update), !this.model.updating, () => {
+            this.onUpdate();
+          })
+        }
+        Blank()
+        this.chip(Strings.t(K.edit), true, () => {
+          this.onEdit();
+        })
+        Text(Strings.t(K.more))
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.onMore();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding(14)
+    .borderRadius(PROFILE_CARD_RADIUS)
+    .backgroundColor(this.model.selected ? this.theme.colors.surfaceContainer : this.theme.colors.surface)
+    .border({ width: this.model.selected ? 1.5 : 0, color: this.theme.colors.primary })
+    .onClick(() => {
+      if (!this.model.selected && !this.model.updating) {
+        this.onApply();
+      }
+    })
   }
 }

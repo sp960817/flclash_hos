@@ -22,6 +22,8 @@ import { ActionButton } from '../common/ActionButton';
 import { EmptyState } from '../common/EmptyState';
 import { FormRow } from '../common/FormRow';
 import { SectionHeader } from '../common/SectionHeader';
+import { Glyph } from '../common/Glyph';
+import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from './ProfileTheme';
 
 const ICON_PREVIEW_LIMIT: number = 8;
 
@@ -150,7 +152,7 @@ export struct IconSetsPage {
 
   @Builder
   addPanel() {
-    Column({ space: 8 }) {
+    Column({ space: 12 }) {
       Row({ space: 8 }) {
         ActionButton({
           label: Strings.t(K.importUrl),
@@ -170,6 +172,9 @@ export struct IconSetsPage {
             this.status = '';
           }
         })
+      }
+      .width('100%')
+      Row({ space: 8 }) {
         ActionButton({
           label: Strings.t(K.importFile),
           variant: 'tonal',
@@ -181,59 +186,70 @@ export struct IconSetsPage {
       }
       .width('100%')
 
-      if (this.mode === 'url') {
-        FormRow({
-          label: Strings.t(K.url),
-          text: this.urlInput,
-          placeholder: 'https://…/icons.json',
-          onTextChange: (value: string) => {
-            this.urlInput = value;
+      if (this.mode === 'url' || this.mode === 'paste') {
+        Card({ inset: 8, cornerRadius: PROFILE_CARD_RADIUS, fill: 'container' }) {
+          Column({ space: 6 }) {
+            if (this.mode === 'url') {
+              FormRow({
+                label: Strings.t(K.url),
+                text: this.urlInput,
+                placeholder: 'https://…/icons.json',
+                onTextChange: (value: string) => {
+                  this.urlInput = value;
+                }
+              })
+            }
+            FormRow({
+              label: Strings.t(K.nameKey),
+              text: this.nameInput,
+              placeholder: Strings.t(K.options),
+              onTextChange: (value: string) => {
+                this.nameInput = value;
+              }
+            })
+            if (this.mode === 'paste') {
+              TextArea({ text: this.pasteInput, placeholder: '{"name":"…","icons":[{"name":"…","url":"https://…"}]}' })
+                .height(120)
+                .margin({ left: 4, right: 4 })
+                .fontSize(this.theme.scaled(12))
+                .fontFamily('monospace')
+                .fontColor(this.theme.colors.onSurface)
+                .placeholderColor(this.theme.colors.outline)
+                .backgroundColor(this.theme.colors.surface)
+                .borderRadius(PROFILE_INPUT_RADIUS)
+                .padding(10)
+                .onChange((value: string) => {
+                  this.pasteInput = value;
+                })
+            }
+            Row() {
+              if (this.mode === 'url') {
+                ActionButton({
+                  label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.add),
+                  variant: 'filled',
+                  isEnabled: !this.busy,
+                  onTap: () => {
+                    this.addFromUrl();
+                  }
+                })
+              } else {
+                ActionButton({
+                  label: Strings.t(K.save),
+                  variant: 'filled',
+                  isEnabled: !this.busy && this.pasteInput.trim() !== '',
+                  onTap: () => {
+                    this.addFromContent(this.nameInput, this.pasteInput);
+                  }
+                })
+              }
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.End)
+            .padding({ left: 4, right: 4, top: 4, bottom: 4 })
           }
-        })
-        FormRow({
-          label: Strings.t(K.nameKey),
-          text: this.nameInput,
-          placeholder: Strings.t(K.options),
-          onTextChange: (value: string) => {
-            this.nameInput = value;
-          }
-        })
-        ActionButton({
-          label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.add),
-          variant: 'filled',
-          isEnabled: !this.busy,
-          onTap: () => {
-            this.addFromUrl();
-          }
-        })
-      }
-      if (this.mode === 'paste') {
-        FormRow({
-          label: Strings.t(K.nameKey),
-          text: this.nameInput,
-          placeholder: Strings.t(K.options),
-          onTextChange: (value: string) => {
-            this.nameInput = value;
-          }
-        })
-        TextArea({ text: this.pasteInput, placeholder: '{"name":"…","icons":[{"name":"…","url":"https://…"}]}' })
-          .height(110)
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.onSurface)
-          .placeholderColor(this.theme.colors.outline)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .borderRadius(12)
-          .onChange((value: string) => {
-            this.pasteInput = value;
-          })
-        ActionButton({
-          label: Strings.t(K.save),
-          variant: 'filled',
-          isEnabled: !this.busy && this.pasteInput.trim() !== '',
-          onTap: () => {
-            this.addFromContent(this.nameInput, this.pasteInput);
-          }
-        })
+          .width('100%')
+        }
+        .width('100%')
       }
     }
     .width('100%')
@@ -241,107 +257,151 @@ export struct IconSetsPage {
   }
 
   @Builder
-  setCard(set: IconSet) {
-    Card({ inset: 12, cornerRadius: 16, fill: 'container' }) {
-      Column({ space: 6 }) {
-        Row({ space: 8 }) {
+  setRow(set: IconSet, index: number) {
+    Column() {
+      if (index > 0) {
+        Divider()
+          .color(this.theme.colors.outlineVariant)
+          .strokeWidth(0.5)
+          .opacity(0.6)
+          .margin({ left: 12, right: 12 })
+      }
+      Column({ space: 8 }) {
+        Row({ space: 12 }) {
+          Row() {
+            Glyph({ icon: $r('app.media.ic_theme'), iconSize: 20, tint: this.theme.colors.primary })
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(12)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.theme.colors.primaryContainer)
+
           Column({ space: 2 }) {
-            Text(set.name)
-              .fontSize(this.theme.scaled(14))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-            Text((set.isRemote() ? Strings.t(K.remote) : Strings.t(K.local)) + ' · '
-              + set.icons.length.toString() + ' icons'
+            Row({ space: 8 }) {
+              Text(set.name)
+                .fontSize(this.theme.scaled(16))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(set.icons.length.toString())
+                .fontSize(this.theme.scaled(11))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.theme.colors.primary)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .borderRadius(10)
+                .backgroundColor(this.theme.colors.primaryContainer)
+            }
+            Text((set.isRemote() ? Strings.t(K.remote) : Strings.t(K.local))
               + (set.lastUpdateMs > 0 ? ' · ' + formatDateTime(set.lastUpdateMs) : ''))
-              .fontSize(this.theme.scaled(11))
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text(this.expandedId === set.id ? '▾' : '▸')
-            .fontSize(this.theme.scaled(14))
-            .fontColor(this.theme.colors.onSurfaceVariant)
+
+          Image($r('app.media.ic_chevron_right'))
+            .width(20)
+            .height(20)
+            .fillColor(this.theme.colors.outline)
+            .objectFit(ImageFit.Contain)
+            .rotate({ angle: this.expandedId === set.id ? 90 : 0 })
         }
         .width('100%')
+        .padding({ left: 10, right: 10, top: 12, bottom: 12 })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          if (this.expandedId === set.id) {
+            this.expandedId = '';
+          } else {
+            this.expandedId = set.id;
+            this.renameInput = set.name;
+          }
+        })
 
         if (this.expandedId === set.id) {
-          Text(this.iconSummary(set))
-            .fontSize(this.theme.scaled(11))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-          FormRow({
-            label: Strings.t(K.nameKey),
-            text: this.renameInput,
-            placeholder: set.name,
-            onTextChange: (value: string) => {
-              this.renameInput = value;
-            }
-          })
-          Row({ space: 8 }) {
-            ActionButton({
-              label: Strings.t(K.rename),
-              variant: 'tonal',
-              isEnabled: this.renameInput.trim() !== '',
-              onTap: () => {
-                this.state.renameIconSet(set.id, this.renameInput);
-                this.status = '';
-                this.sync();
+          Column({ space: 8 }) {
+            Text(this.iconSummary(set))
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+            FormRow({
+              label: Strings.t(K.nameKey),
+              text: this.renameInput,
+              placeholder: set.name,
+              onTextChange: (value: string) => {
+                this.renameInput = value;
               }
             })
-            if (set.isRemote()) {
+            Row({ space: 8 }) {
               ActionButton({
-                label: Strings.t(K.sync),
+                label: Strings.t(K.rename),
                 variant: 'tonal',
+                isEnabled: this.renameInput.trim() !== '',
+                onTap: () => {
+                  this.state.renameIconSet(set.id, this.renameInput);
+                  this.status = '';
+                  this.sync();
+                }
+              })
+              if (set.isRemote()) {
+                ActionButton({
+                  label: Strings.t(K.sync),
+                  variant: 'tonal',
+                  isEnabled: !this.busy,
+                  onTap: () => {
+                    this.syncSet(set);
+                  }
+                })
+              }
+            }
+            .width('100%')
+            Row({ space: 8 }) {
+              ActionButton({
+                label: Strings.t(K.delete),
+                variant: 'text',
                 isEnabled: !this.busy,
                 onTap: () => {
-                  this.syncSet(set);
+                  this.state.removeIconSet(set.id);
+                  if (this.expandedId === set.id) {
+                    this.expandedId = '';
+                  }
+                  this.sync();
                 }
               })
             }
-            Blank()
-            ActionButton({
-              label: Strings.t(K.delete),
-              variant: 'text',
-              isEnabled: !this.busy,
-              onTap: () => {
-                this.state.removeIconSet(set.id);
-                if (this.expandedId === set.id) {
-                  this.expandedId = '';
-                }
-                this.sync();
-              }
-            })
+            .width('100%')
+            .justifyContent(FlexAlign.Start)
           }
           .width('100%')
+          .padding({ left: 10, right: 10, bottom: 12 })
+          .alignItems(HorizontalAlign.Start)
         }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .onClick(() => {
-        if (this.expandedId === set.id) {
-          this.expandedId = '';
-        } else {
-          this.expandedId = set.id;
-          this.renameInput = set.name;
-        }
-      })
     }
+    .width('100%')
   }
 
   build() {
     Scroll() {
-      Column({ space: 6 }) {
+      Column({ space: 12 }) {
         SectionHeader({ title: Strings.t(K.iconSets), inset: 4 })
         Text('Icon sets are kept on this device for the UI gallery (FlClash stores them in its local database too). '
           + 'They are not part of the core config.')
-          .fontSize(this.theme.scaled(11))
+          .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ left: 4, bottom: 4 })
+          .padding({ left: 4, right: 4 })
         this.addPanel()
         if (this.status !== '') {
           Text(this.status)
@@ -349,18 +409,28 @@ export struct IconSetsPage {
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 4, top: 4 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         if (this.sets.length === 0) {
           EmptyState({
             title: Strings.t(K.iconSetsEmptyTip),
-            description: Strings.t(K.iconSets)
+            description: Strings.t(K.iconSets),
+            icon: $r('app.media.ic_theme')
           })
         } else {
-          ForEach(this.sets, (set: IconSet) => {
-            this.setCard(set)
-          }, (set: IconSet) => set.id + '|' + set.name + '|' + set.icons.length.toString() + '|'
-            + set.lastUpdateMs.toString() + '|' + (this.expandedId === set.id ? '1' : '0') + '|' + this.renameInput)
+          Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column() {
+              ForEach(this.sets, (set: IconSet, index: number) => {
+                this.setRow(set, index)
+              }, (set: IconSet, index: number) => set.id + '|' + set.name + '|' + set.icons.length.toString()
+                + '|' + index.toString() + '|'
+                + set.lastUpdateMs.toString() + '|' + (this.expandedId === set.id ? '1' : '0') + '|' + this.renameInput)
+            }
+            .width('100%')
+          }
+          .width('100%')
         }
       }
       .width('100%')
