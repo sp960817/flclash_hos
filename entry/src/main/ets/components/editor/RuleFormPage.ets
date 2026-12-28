@@ -377,23 +377,32 @@ export struct RuleEditor {
           .width('100%')
       }
 
+      // ActionButton `stretch` is width('100%'); inside a multi-button Row it pushes
+      // every sibling off-screen, so stretch is dropped and each button is centered
+      // in its own weighted cell (same fix as DisclaimerPage consent bar).
       Row({ space: 10 }) {
-        ActionButton({
-          label: Strings.t(K.cancel),
-          variant: 'tonal',
-          stretch: true,
-          onTap: () => {
-            this.onCancel();
-          }
-        })
-        ActionButton({
-          label: Strings.t(K.save),
-          variant: 'filled',
-          stretch: true,
-          onTap: () => {
-            this.submit();
-          }
-        })
+        Row() {
+          ActionButton({
+            label: Strings.t(K.cancel),
+            variant: 'tonal',
+            onTap: () => {
+              this.onCancel();
+            }
+          })
+        }
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        Row() {
+          ActionButton({
+            label: Strings.t(K.save),
+            variant: 'filled',
+            onTap: () => {
+              this.submit();
+            }
+          })
+        }
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
       }
       .width('100%')
     }
@@ -704,30 +713,39 @@ export struct RuleFormPage {
         .scrollBar(BarState.Off)
 
         Row({ space: 10 }) {
-          ActionButton({
-            label: Strings.t(K.cancel),
-            variant: 'tonal',
-            stretch: true,
-            onTap: () => {
-              this.cancel();
-            }
-          })
-          ActionButton({
-            label: Strings.t(K.addRule),
-            variant: 'tonal',
-            stretch: true,
-            onTap: () => {
-              this.startAdd();
-            }
-          })
-          ActionButton({
-            label: Strings.t(K.save),
-            variant: 'filled',
-            stretch: true,
-            onTap: () => {
-              this.save();
-            }
-          })
+          Row() {
+            ActionButton({
+              label: Strings.t(K.cancel),
+              variant: 'tonal',
+              onTap: () => {
+                this.cancel();
+              }
+            })
+          }
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          Row() {
+            ActionButton({
+              label: Strings.t(K.addRule),
+              variant: 'tonal',
+              onTap: () => {
+                this.startAdd();
+              }
+            })
+          }
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          Row() {
+            ActionButton({
+              label: Strings.t(K.save),
+              variant: 'filled',
+              onTap: () => {
+                this.save();
+              }
+            })
+          }
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 14 })
@@ -778,23 +796,29 @@ export struct RuleFormPage {
           .constraintSize({ maxHeight: 440 })
 
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.presetsOpen = false;
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.confirm),
-              variant: 'filled',
-              isEnabled: this.presetSelected.length > 0,
-              stretch: true,
-              onTap: () => {
-                this.confirmPresets();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.presetsOpen = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.confirm),
+                variant: 'filled',
+                isEnabled: this.presetSelected.length > 0,
+                onTap: () => {
+                  this.confirmPresets();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 16 })

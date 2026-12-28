@@ -1006,23 +1006,32 @@ export struct CustomProfilePage {
               .fontColor(this.theme.colors.error)
               .width('100%')
           }
+          // ActionButton `stretch` is width('100%'); inside a multi-button Row it pushes
+          // every sibling off-screen, so stretch is dropped and each button is centered
+          // in its own weighted cell (same fix as DisclaimerPage consent bar).
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.proxyEditing = false;
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'filled',
-              stretch: true,
-              onTap: () => {
-                this.submitProxy();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.proxyEditing = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.save),
+                variant: 'filled',
+                onTap: () => {
+                  this.submitProxy();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
         }
@@ -1068,23 +1077,29 @@ export struct CustomProfilePage {
               .width('100%')
           }
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.linkOpen = false;
-              }
-            })
-            ActionButton({
-              label: 'Import',
-              variant: 'filled',
-              isEnabled: !this.busy,
-              stretch: true,
-              onTap: () => {
-                this.importLinks();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.linkOpen = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: 'Import',
+                variant: 'filled',
+                isEnabled: !this.busy,
+                onTap: () => {
+                  this.importLinks();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
         }
@@ -1141,22 +1156,28 @@ export struct CustomProfilePage {
               .width('100%')
           }
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.groupEditing = false;
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'filled',
-              stretch: true,
-              onTap: () => {
-                this.submitGroup();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.groupEditing = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.save),
+                variant: 'filled',
+                onTap: () => {
+                  this.submitGroup();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
         }
@@ -1272,22 +1293,28 @@ export struct CustomProfilePage {
               .width('100%')
           }
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.providerEditing = false;
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'filled',
-              stretch: true,
-              onTap: () => {
-                this.submitProvider();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.providerEditing = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.save),
+                variant: 'filled',
+                onTap: () => {
+                  this.submitProvider();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
         }
@@ -1330,22 +1357,28 @@ export struct CustomProfilePage {
             .width('100%')
           }
           Row({ space: 10 }) {
-            ActionButton({
-              label: Strings.t(K.cancel),
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.dialerEditing = false;
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'filled',
-              stretch: true,
-              onTap: () => {
-                this.submitDialer();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: Strings.t(K.cancel),
+                variant: 'tonal',
+                onTap: () => {
+                  this.dialerEditing = false;
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.save),
+                variant: 'filled',
+                onTap: () => {
+                  this.submitDialer();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
         }
@@ -1791,27 +1824,33 @@ export struct CustomProfilePage {
           .scrollBar(BarState.Off)
 
           Row({ space: 10 }) {
-            ActionButton({
-              label: 'New draft',
-              variant: 'tonal',
-              stretch: true,
-              onTap: () => {
-                this.editingId = '';
-                this.draft = CustomProfileSession.ensureDraft(true);
-                this.message = '';
-                this.issueText = '';
-                this.shareText = '';
-                this.step = 'proxies';
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'filled',
-              stretch: true,
-              onTap: () => {
-                this.saveProfile();
-              }
-            })
+            Row() {
+              ActionButton({
+                label: 'New draft',
+                variant: 'tonal',
+                onTap: () => {
+                  this.editingId = '';
+                  this.draft = CustomProfileSession.ensureDraft(true);
+                  this.message = '';
+                  this.issueText = '';
+                  this.shareText = '';
+                  this.step = 'proxies';
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            Row() {
+              ActionButton({
+                label: Strings.t(K.save),
+                variant: 'filled',
+                onTap: () => {
+                  this.saveProfile();
+                }
+              })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 4, bottom: 14 })

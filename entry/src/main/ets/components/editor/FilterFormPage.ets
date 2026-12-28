@@ -301,24 +301,33 @@ export struct FilterFormPage {
                 .width('100%')
             }
 
+            // ActionButton `stretch` is width('100%'); inside a multi-button Row it pushes
+            // every sibling off-screen, so stretch is dropped and each button is centered
+            // in its own weighted cell (same fix as DisclaimerPage consent bar).
             Row({ space: 10 }) {
-              ActionButton({
-                label: Strings.t(K.cancel),
-                variant: 'tonal',
-                stretch: true,
-                onTap: () => {
-                  this.editing = false;
-                  this.errorMsg = '';
-                }
-              })
-              ActionButton({
-                label: Strings.t(K.save),
-                variant: 'filled',
-                stretch: true,
-                onTap: () => {
-                  this.submitFilter();
-                }
-              })
+              Row() {
+                ActionButton({
+                  label: Strings.t(K.cancel),
+                  variant: 'tonal',
+                  onTap: () => {
+                    this.editing = false;
+                    this.errorMsg = '';
+                  }
+                })
+              }
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              Row() {
+                ActionButton({
+                  label: Strings.t(K.save),
+                  variant: 'filled',
+                  onTap: () => {
+                    this.submitFilter();
+                  }
+                })
+              }
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
             }
             .width('100%')
           }
@@ -410,22 +419,28 @@ export struct FilterFormPage {
         .scrollBar(BarState.Off)
 
         Row({ space: 10 }) {
-          ActionButton({
-            label: Strings.t(K.cancel),
-            variant: 'tonal',
-            stretch: true,
-            onTap: () => {
-              this.cancel();
-            }
-          })
-          ActionButton({
-            label: Strings.t(K.save),
-            variant: 'filled',
-            stretch: true,
-            onTap: () => {
-              this.saveAll();
-            }
-          })
+          Row() {
+            ActionButton({
+              label: Strings.t(K.cancel),
+              variant: 'tonal',
+              onTap: () => {
+                this.cancel();
+              }
+            })
+          }
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          Row() {
+            ActionButton({
+              label: Strings.t(K.save),
+              variant: 'filled',
+              onTap: () => {
+                this.saveAll();
+              }
+            })
+          }
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 14 })
