@@ -9,10 +9,10 @@
  *   TailnetCard          (tailnet_status.dart: mesh.status / mesh.watch, degrade gracefully)
  *   MitmCard             (mitm_consent_status.dart: certificate + module status)
  */
+import { copyText } from '../requests/Format';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
-import { AppStore } from '../../services/AppStore';
-import { DashboardState } from '../../services/state/DashboardState';
+import { cardStore, DashboardState } from '../../services/state/DashboardState';
 import { UsageState, UsageSum } from '../../services/state/UsageState';
 import {
   groupCount,
@@ -33,19 +33,18 @@ export struct ConnectionStatsCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private statOpen(): number {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null || st.stats === null || st.stats.connections === undefined) {
-      return this.store.connections.length;
+      return cardStore(this.rev).connections.length;
     }
     const s: CoreStats = st.stats;
     return s.connections !== undefined ? s.connections.open : 0;
   }
 
   private udpFlows(): number {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null || st.stats === null || st.stats.connections === undefined) {
       return 0;
     }
@@ -53,7 +52,7 @@ export struct ConnectionStatsCard {
   }
 
   private natSlots(): number {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null || st.stats === null || st.stats.connections === undefined) {
       return 0;
     }
@@ -136,13 +135,20 @@ export struct IntranetIpCard {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
 
+  private copyAddress(ip: string): void {
+    const ok: boolean = copyText(ip);
+    this.getUIContext().getPromptAction().showToast({
+      message: Strings.t(ok ? K.copySuccess : K.clipboardWriteFailed)
+    });
+  }
+
   private ips(): string[] {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     return st !== null ? st.localIps : [];
   }
 
   private refresh(): void {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st !== null) {
       st.refreshLocalIp();
     }
@@ -181,12 +187,22 @@ export struct IntranetIpCard {
           .width('100%')
       } else {
         ForEach(this.ips(), (ip: string) => {
-          Text(ip)
-            .fontSize(this.theme.scaled(18))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
+          Row({ space: 8 }) {
+            Text(ip)
+              .fontSize(this.theme.scaled(18))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .layoutWeight(1)
+            Text(Strings.t(K.copy))
+              .fontSize(this.theme.scaled(13))
+              .fontColor(this.theme.colors.primary)
+              .padding(8)
+          }
+          .width('100%')
+          .onClick(() => {
+            this.copyAddress(ip);
+          })
         }, (ip: string) => ip)
       }
     }
@@ -206,7 +222,7 @@ export struct MemoryCard {
   };
 
   private state(): DashboardState | null {
-    return DashboardState.peek();
+    return DashboardState.peek(this.rev);
   }
 
   private trend(): boolean {
@@ -381,16 +397,16 @@ export struct UsageTodayCard {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
 
-  private state(): UsageState {
+  private state(_revision: number): UsageState {
     return UsageState.ensure();
   }
 
   private today(): UsageSum {
-    return this.state().today();
+    return this.state(this.rev).today();
   }
 
   private recent(): UsageSum[] {
-    return this.state().recent(7);
+    return this.state(this.rev).recent(7);
   }
 
   private maxOf(values: UsageSum[]): number {
@@ -463,7 +479,7 @@ export struct UsageTodayCard {
       .height(40)
       .alignItems(VerticalAlign.Bottom)
 
-      if (!this.state().statsOn) {
+      if (!this.state(this.rev).statsOn) {
         Text(Strings.t(K.usageNotRecording))
           .fontSize(this.theme.scaled(11))
           .fontColor(this.theme.colors.error)
@@ -485,7 +501,7 @@ export struct ServiceStatusCard {
   @Prop rev: number = 0;
 
   private state(): DashboardState | null {
-    return DashboardState.peek();
+    return DashboardState.peek(this.rev);
   }
 
   private items(): ServiceCheck[] {
@@ -604,10 +620,9 @@ export struct ConfigWarningsCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private warnings(): WarningInfo[] {
-    return this.store.lastWarnings.slice(0, 6);
+    return cardStore(this.rev).lastWarnings.slice(0, 6);
   }
 
   private levelColor(level: string): string {
@@ -629,10 +644,10 @@ export struct ConfigWarningsCard {
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
-        Text(groupCount(this.store.lastWarnings.length))
+        Text(groupCount(cardStore(this.rev).lastWarnings.length))
           .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.store.lastWarnings.length > 0 ? this.theme.colors.warning : this.theme.colors.onSurfaceVariant)
+          .fontColor(cardStore(this.rev).lastWarnings.length > 0 ? this.theme.colors.warning : this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
       }
       .width('100%')
@@ -683,18 +698,17 @@ export struct TailnetCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private status(): MeshStatus | null {
-    if (this.store.meshStatus !== null) {
-      return this.store.meshStatus;
+    if (cardStore(this.rev).meshStatus !== null) {
+      return cardStore(this.rev).meshStatus;
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     return st !== null ? st.mesh : null;
   }
 
   private errorText(): string {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     return st !== null ? st.meshError : '';
   }
 
@@ -808,7 +822,7 @@ export struct MitmCard {
   @Prop rev: number = 0;
 
   private state(): DashboardState | null {
-    return DashboardState.peek();
+    return DashboardState.peek(this.rev);
   }
 
   private cert(): MitmCertificateInfo | null {

@@ -59,7 +59,7 @@ export class DashboardWidgetDef {
 
 /** Every card FlClash v0.9.7 registers for the dashboard (the starter card is never removable). */
 export const DASHBOARD_WIDGETS: DashboardWidgetDef[] = [
-  new DashboardWidgetDef(WIDGET_CURRENT_OUTBOUND, 'status', '', false),
+  new DashboardWidgetDef(WIDGET_CURRENT_OUTBOUND, 'status', 'currentOutboundDesc', false),
   new DashboardWidgetDef(WIDGET_NETWORK_SPEED, 'networkSpeed', '', true),
   new DashboardWidgetDef(WIDGET_OUTBOUND_MODE, 'outboundMode', '', true),
   new DashboardWidgetDef(WIDGET_PROFILES, 'profile', '', true),
