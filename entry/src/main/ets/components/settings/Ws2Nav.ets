@@ -122,7 +122,7 @@ export struct Ws2NestedFrame {
         })
 
         Text(ws2RouteTitle(this.route))
-          .fontSize(this.theme.scaled(20))
+          .fontSize(this.theme.scaled(17))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
@@ -131,7 +131,7 @@ export struct Ws2NestedFrame {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
-      .padding({ left: 8, right: 16, top: 6, bottom: 6 })
+      .padding({ left: 6, right: 16, top: 2, bottom: 2 })
       .alignItems(VerticalAlign.Center)
 
       Stack() {

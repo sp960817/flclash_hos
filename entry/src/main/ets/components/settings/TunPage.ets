@@ -22,12 +22,9 @@ import { SettingsState } from '../../services/state/SettingsState';
 import { OverrideState, OVERRIDE_DEFAULT_PROFILE } from '../../services/state/OverrideState';
 import { tunPatchOf } from '../../services/models/ConfigModels';
 import { Ws2Nav } from './Ws2Nav';
-import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
-import { SwitchRow } from '../common/SwitchRow';
-import { ListRow } from '../common/ListRow';
-import { FormRow } from '../common/FormRow';
 import { ActionButton } from '../common/ActionButton';
+import { SettingsSection, SettingsDivider, SettingsToggleRow, SettingsInputRow, SettingsInfoRow,
+  SettingsLinkRow } from './SettingsKit';
 
 @Component
 export struct TunPage {
@@ -135,10 +132,9 @@ export struct TunPage {
 
   @Builder
   coreTunSection() {
-    SectionHeader({ title: 'TUN · config.patch' })
-    Card({ inset: 12 }) {
+    SettingsSection({ title: 'TUN · config.patch' }) {
       Column() {
-        SwitchRow({
+        SettingsToggleRow({
           title: 'TUN',
           subtitle: 'config.patch {tun:{enable}}',
           isOn: this.tunEnable,
@@ -147,7 +143,8 @@ export struct TunPage {
             this.patchEnable(v);
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: 'Auto Route',
           subtitle: 'config.patch {tun:{enable, autoRoute}}',
           isOn: this.tunAutoRoute,
@@ -156,7 +153,8 @@ export struct TunPage {
             this.patchAutoRoute(v);
           }
         })
-        FormRow({
+        SettingsDivider()
+        SettingsInputRow({
           label: 'Device',
           text: this.deviceDraft,
           placeholder: 'utun / tun0',
@@ -165,6 +163,7 @@ export struct TunPage {
             this.deviceDraft = v;
           }
         })
+        SettingsDivider()
         Row() {
           ActionButton({
             label: Strings.t(K.save),
@@ -177,7 +176,7 @@ export struct TunPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ bottom: 6 })
+        .padding({ left: 16, right: 16, top: 2, bottom: 12 })
       }
       .width('100%')
     }
@@ -185,44 +184,43 @@ export struct TunPage {
 
   @Builder
   appliedSection() {
-    SectionHeader({ title: 'Applied TUN (config.general)', caption: 'read-only · comes from the profile / Recipe patch' })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: 'Applied TUN (config.general)',
+      footer: 'read-only · comes from the profile / Recipe patch'
+    }) {
       Column() {
-        this.infoRow('autoDetectInterface', this.connected ? (this.tunAutoDetect ? 'true' : 'false') : '--')
-        this.infoRow('mtu', this.connected ? this.tunMtu.toString() : '--')
-        this.infoRow('dnsHijack', this.connected ? (this.tunDnsHijack.length > 0 ? this.tunDnsHijack.join(', ') : '--') : '--')
-        this.infoRow('device', this.connected && this.tunDevice !== '' ? this.tunDevice : '--')
+        SettingsInfoRow({
+          title: 'autoDetectInterface',
+          value: this.connected ? (this.tunAutoDetect ? 'true' : 'false') : '--'
+        })
+        SettingsDivider()
+        SettingsInfoRow({
+          title: 'mtu',
+          value: this.connected ? this.tunMtu.toString() : '--'
+        })
+        SettingsDivider()
+        SettingsInfoRow({
+          title: 'dnsHijack',
+          value: this.connected ? (this.tunDnsHijack.length > 0 ? this.tunDnsHijack.join(', ') : '--') : '--'
+        })
+        SettingsDivider()
+        SettingsInfoRow({
+          title: 'device',
+          value: this.connected && this.tunDevice !== '' ? this.tunDevice : '--'
+        })
       }
       .width('100%')
     }
   }
 
   @Builder
-  infoRow(label: string, value: string) {
-    Row() {
-      Text(label)
-        .fontSize(this.theme.scaled(14))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .layoutWeight(1)
-      Text(value)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .constraintSize({ maxWidth: '55%' })
-        .textAlign(TextAlign.End)
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
   localSection() {
-    SectionHeader({ title: 'Local TUN', caption: 'local · VpnExtension conn.create + tun.start (not config.patch)' })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: 'Local TUN',
+      footer: 'local · VpnExtension conn.create + tun.start (not config.patch)'
+    }) {
       Column() {
-        FormRow({
+        SettingsInputRow({
           label: 'MTU',
           text: this.mtuDraft,
           hint: 'local · tun.start mtu (1280–65535)',
@@ -231,7 +229,8 @@ export struct TunPage {
             this.mtuDraft = v;
           }
         })
-        FormRow({
+        SettingsDivider()
+        SettingsInputRow({
           label: 'Address',
           text: this.addressDraft,
           placeholder: '172.19.0.1',
@@ -240,7 +239,8 @@ export struct TunPage {
             this.addressDraft = v;
           }
         })
-        FormRow({
+        SettingsDivider()
+        SettingsInputRow({
           label: 'DNS',
           text: this.dnsDraft,
           placeholder: '223.5.5.5',
@@ -249,7 +249,8 @@ export struct TunPage {
             this.dnsDraft = v;
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: 'IPv6',
           subtitle: 'local · adds fdfe:dcba:9876::1/126 + dns ::2 to VpnConfig',
           isOn: this.state.localSettings().ipv6Enabled,
@@ -258,6 +259,7 @@ export struct TunPage {
             this.rev = this.rev + 1;
           }
         })
+        SettingsDivider()
         Row({ space: 8 }) {
           ActionButton({
             label: Strings.t(K.save) + ' MTU',
@@ -283,7 +285,7 @@ export struct TunPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ top: 4, bottom: 6 })
+        .padding({ left: 16, right: 16, top: 2, bottom: 12 })
       }
       .width('100%')
     }
@@ -291,12 +293,14 @@ export struct TunPage {
 
   @Builder
   overrideSection() {
-    SectionHeader({ title: 'TUN overrides', caption: Strings.t(K.tunOverrideDesc) })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: 'TUN overrides',
+      footer: Strings.t(K.tunOverrideDesc)
+    }) {
       Column() {
-        ListRow({
+        SettingsLinkRow({
           title: Strings.t(K.overrideEntries),
-          value: OverrideState.get().keysOf(this.pid()).length > 0 ? '✓' : '',
+          subtitle: OverrideState.get().keysOf(this.pid()).length > 0 ? '✓' : '',
           onTap: () => {
             Ws2Nav.open('tun_override', this.profileId);
           }
@@ -308,14 +312,15 @@ export struct TunPage {
 
   build() {
     Scroll() {
-      Column({ space: 4 }) {
+      Column() {
         if (this.statusText !== '') {
           Text(this.statusText)
-            .fontSize(this.theme.scaled(12))
+            .fontSize(this.theme.scaled(13))
             .fontColor(this.state.lastError !== '' ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(17))
             .width('100%')
-            .padding({ left: 4, right: 4, top: 2 })
+            .padding({ left: 16, right: 16, top: 2 })
         }
         this.coreTunSection()
         this.appliedSection()
@@ -323,7 +328,7 @@ export struct TunPage {
         this.overrideSection()
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 28 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
