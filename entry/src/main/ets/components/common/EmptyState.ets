@@ -1,7 +1,7 @@
 /**
  * Empty / coming-soon placeholder: glyph, title, description, optional action.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 import { ActionButton } from './ActionButton';
 
 @Component
@@ -15,26 +15,29 @@ export struct EmptyState {
   };
 
   build() {
-    Column({ space: 10 }) {
+    Column({ space: 8 }) {
       if (this.icon !== null) {
         Image(this.icon)
           .width(44)
           .height(44)
-          .fillColor(this.theme.colors.outline)
+          .fillColor(this.theme.colors.onSurfaceVariant)
           .objectFit(ImageFit.Contain)
+          .opacity(0.6)
           .margin({ bottom: 4 })
       }
       Text(this.title)
-        .fontSize(this.theme.scaled(17))
+        .fontSize(this.theme.scaled(ThemeType.HEADLINE))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .textAlign(TextAlign.Center)
       if (this.description !== '') {
         Text(this.description)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
           .textAlign(TextAlign.Center)
       }
       if (this.actionLabel !== '') {

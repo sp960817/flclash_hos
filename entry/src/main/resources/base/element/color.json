@@ -1,17 +1,17 @@
 {
   "color": [
-    {"name": "window_background", "value": "#F5F6F8"},
-    {"name": "card", "value": "#FFFFFF"},
-    {"name": "surface_secondary", "value": "#EEF0F4"},
-    {"name": "primary_text", "value": "#141C24"},
-    {"name": "secondary_text", "value": "#5B6673"},
-    {"name": "accent", "value": "#F44847"},
-    {"name": "accent_surface", "value": "#FFE3E0"},
+    {"name": "window_background", "value": "#F2ECEC"},
+    {"name": "card", "value": "#FDF8F7"},
+    {"name": "surface_secondary", "value": "#ECE7E6"},
+    {"name": "primary_text", "value": "#1F1A1A"},
+    {"name": "secondary_text", "value": "#726B6B"},
+    {"name": "accent", "value": "#F14544"},
+    {"name": "accent_surface", "value": "#FED8D4"},
     {"name": "connected", "value": "#107647"},
     {"name": "connected_surface", "value": "#E6F6EE"},
     {"name": "warning", "value": "#A65B00"},
     {"name": "error_text", "value": "#BA1A1A"},
-    {"name": "divider", "value": "#14000000"},
+    {"name": "divider", "value": "#241F1A1A"},
     {"name": "on_accent", "value": "#FFFFFF"}
   ]
 }

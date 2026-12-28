@@ -6,6 +6,7 @@ import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { BottomSheet } from './common/Sheet';
 import { ListRow } from './common/ListRow';
+import { Card } from './common/Card';
 
 export class MoreEntry {
   route: string = '';
@@ -44,18 +45,32 @@ export struct MoreSheet {
     this.onSelect(route);
   }
 
+  private toneOf(route: string): string {
+    if (route === 'resources' || route === 'usage') {
+      return 'data';
+    }
+    if (route === 'logs') {
+      return 'system';
+    }
+    return 'connection';
+  }
+
   build() {
     BottomSheet({ visible: $visible, title: Strings.t(K.more), maxHeightRatio: 0.72 }) {
-      Column() {
-        ForEach(this.entries(), (entry: MoreEntry) => {
-          ListRow({
-            title: entry.label,
-            icon: entry.icon,
-            onTap: () => {
-              this.pick(entry.route);
-            }
-          })
-        }, (entry: MoreEntry) => entry.route)
+      Card({ inset: 12 }) {
+        Column() {
+          ForEach(this.entries(), (entry: MoreEntry) => {
+            ListRow({
+              title: entry.label,
+              icon: entry.icon,
+              tone: this.toneOf(entry.route),
+              onTap: () => {
+                this.pick(entry.route);
+              }
+            })
+          }, (entry: MoreEntry) => entry.route)
+        }
+        .width('100%')
       }
       .width('100%')
     }

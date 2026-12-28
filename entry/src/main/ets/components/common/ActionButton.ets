@@ -1,7 +1,9 @@
 /**
  * Action button with FlClash-like variants: filled | tonal | outlined | text | destructive.
+ * Filled: primary capsule with onPrimary label. Tonal: neutral gray capsule with primary label
+ * (iOS gray button), never a tonal container fill. Outline only stays for outlined/destructive.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
 @Component
 export struct ActionButton {
@@ -19,7 +21,7 @@ export struct ActionButton {
       return this.theme.colors.primary;
     }
     if (this.variant === 'tonal') {
-      return this.theme.colors.primaryContainer;
+      return this.theme.colors.surfaceContainer;
     }
     return '#00000000';
   }
@@ -27,9 +29,6 @@ export struct ActionButton {
   private fg(): string {
     if (this.variant === 'filled') {
       return this.theme.colors.onPrimary;
-    }
-    if (this.variant === 'tonal') {
-      return this.theme.colors.onPrimaryContainer;
     }
     if (this.variant === 'destructive') {
       return this.theme.colors.error;
@@ -69,17 +68,19 @@ export struct ActionButton {
           .objectFit(ImageFit.Contain)
       }
       Text(this.label)
-        .fontSize(this.theme.scaled(15))
+        .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.fg())
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
     }
+    .height(44)
     .justifyContent(FlexAlign.Center)
-    .padding({ left: 18, right: 18, top: 11, bottom: 11 })
-    .borderRadius(24)
+    .padding({ left: 20, right: 20 })
+    .borderRadius(22)
     .backgroundColor(this.bg())
     .border({ width: this.strokeWidth(), color: this.strokeColor() })
-    .opacity(this.isEnabled ? 1 : 0.45)
+    .opacity(this.isEnabled ? 1 : 0.4)
     .onClick(() => {
       this.click();
     })

@@ -9,7 +9,7 @@
  * services/SubPageRegistry.ets (route id -> WrappedBuilder).
  */
 import { common } from '@kit.AbilityKit';
-import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { SubPageArg, SubPageEntry, SubPageRegistry } from '../services/SubPageRegistry';
 import { registerBuiltInPages } from './SubPageBuilders';
@@ -242,25 +242,34 @@ export struct Shell {
 
   // ---- builders -----------------------------------------------------------
 
+  /** Neutral platter behind the selected destination, one level above the dock. */
+  private platterColor(): string {
+    return this.theme.isDark ? this.theme.colors.surfaceContainerHigh : this.theme.colors.surfaceContainer;
+  }
+
   @Builder
   tabItem(item: TabItem) {
-    Column({ space: 3 }) {
+    Column({ space: 2 }) {
       Glyph({
         icon: item.icon,
-        iconSize: 24,
+        iconSize: 22,
         tint: this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant
       })
       Text(item.label)
-        .fontSize(11)
+        .fontSize(10)
         .fontWeight(this.activeTab === item.key ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(12)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
-    .padding({ top: 8, bottom: 8 })
+    .height(54)
+    .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
+    .borderRadius(20)
+    .backgroundColor(this.activeTab === item.key ? this.platterColor() : '#00000000')
     .onClick(() => {
       this.switchTab(item.key);
     })
@@ -309,11 +318,16 @@ export struct Shell {
           }, (item: TabItem) => item.key)
         }
         .width('100%')
-        .padding({ left: 6, right: 6 })
-        .borderRadius(28)
-        .backgroundColor(this.theme.colors.surfaceContainer)
-        .border({ width: 1, color: this.theme.colors.outlineVariant })
-        .shadow({ radius: 18, color: '#26000000', offsetY: 4 })
+        .height(62)
+        .padding({ left: 4, right: 4 })
+        .borderRadius(31)
+        .backgroundColor(this.theme.floatingColor())
+        .shadow({
+          radius: 20,
+          color: this.theme.isDark ? '#33000000' : '#1F000000',
+          offsetY: 6
+        })
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 4, bottom: 10 })
@@ -324,9 +338,10 @@ export struct Shell {
         }, (item: TabItem) => item.key)
       }
       .width('100%')
-      .padding({ left: 6, right: 6, bottom: 4 })
-      .backgroundColor(this.theme.colors.surface)
-      .border({ width: { top: 1 }, color: this.theme.colors.outlineVariant })
+      .height(62)
+      .padding({ left: 6, right: 6 })
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.theme.floatingColor())
     }
   }
 
@@ -345,14 +360,20 @@ export struct Shell {
   @Builder
   subPage() {
     Column() {
-      Row({ space: 4 }) {
+      Row() {
         Row() {
-          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
         }
         .width(44)
         .height(44)
         .justifyContent(FlexAlign.Center)
         .borderRadius(22)
+        .backgroundColor(this.theme.floatingColor())
+        .shadow({
+          radius: 10,
+          color: this.theme.isDark ? '#26000000' : '#14000000',
+          offsetY: 2
+        })
         .onClick(() => {
           if (!RouteBack.dispatch()) {
             this.pop();
@@ -360,16 +381,24 @@ export struct Shell {
         })
 
         Text(this.topTitle())
-          .fontSize(this.theme.scaled(20))
+          .fontSize(this.theme.scaled(ThemeType.HEADLINE))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .layoutWeight(1)
+          .textAlign(TextAlign.Center)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .padding({ left: 8, right: 8 })
+
+        Row()
+          .width(44)
+          .height(44)
       }
       .width('100%')
-      .padding({ left: 8, right: 16, top: 6, bottom: 6 })
+      .height(54)
+      .padding({ left: 8, right: 8 })
       .alignItems(VerticalAlign.Center)
 
       Stack() {

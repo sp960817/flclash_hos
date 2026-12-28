@@ -1,7 +1,8 @@
 /**
- * Section title with optional caption and trailing action text.
+ * Grouped list section header (footnote 13 onSurfaceVariant like iOS inset
+ * grouped headers) with optional caption and trailing action text.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeSpace, ThemeType } from '../../services/ThemeManager';
 
 @Component
 export struct SectionHeader {
@@ -17,18 +18,20 @@ export struct SectionHeader {
     Column() {
       Row() {
         Text(this.title)
-          .fontSize(this.theme.scaled(14))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
+          .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .layoutWeight(1)
         if (this.action !== '') {
           Text(this.action)
-            .fontSize(this.theme.scaled(13))
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
             .fontFamily(this.theme.fontFamily)
-            .padding({ left: 8, right: 4, top: 4, bottom: 4 })
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+            .padding({ left: 8, right: 4, top: 2, bottom: 2 })
             .onClick(() => {
               this.onAction();
             })
@@ -39,14 +42,15 @@ export struct SectionHeader {
 
       if (this.caption !== '') {
         Text(this.caption)
-          .fontSize(this.theme.scaled(12))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .margin({ top: 2 })
       }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding({ left: this.inset, right: this.inset, top: 14, bottom: 6 })
+    .padding({ left: this.inset, right: this.inset, top: ThemeSpace.SECTION_TOP, bottom: ThemeSpace.SECTION_BOTTOM })
   }
 }
