@@ -13,8 +13,8 @@
 | sha256 | `35ecf0a8017972b20a8c8473d8fc373ecba0d2d20ce20fcf07bb263b6327d0d3` |
 | SONAME / NEEDED | `libconcord.so` / `libhilog_ndk.z.so`, `libc++_shared.so`, `libc.so` |
 | Exported ABI (`llvm-nm -D --defined-only`) | 10 `T concord_*`: `concord_start`, `concord_set_platform_host`, `concord_listen`, `concord_listen_stop`, `concord_adopt_fd`, `concord_open`, `concord_open_callback`, `concord_send`, `concord_close`, `concord_init_dart_api` |
-| Bridge | `entry/libs/arm64-v8a/libconcordbridge.so` — 27,904 bytes, `NEEDED libconcord.so` (linked with `FLCLASH_HAVE_CONCORD=1`), sha256 `ead9a7a1…` before the core.hello edit (rebuilt with the HAP) |
-| HAP | `entry/build/default/outputs/default/entry-default-unsigned.hap` — 34,476,839 bytes, contains `libs/arm64-v8a/libconcord.so` (32,465,576 B stripped copy), `libconcordbridge.so`, `libc++_shared.so`, `ets/modules.abc` |
+| Bridge | `entry/libs/arm64-v8a/libconcordbridge.so` — 27,904 bytes, `NEEDED libconcord.so` (linked with `FLCLASH_HAVE_CONCORD=1`), sha256 `ead9a7a134e438c68832e7e0222f7aaeab053879ea8a4620cc4da2321def63fd` |
+| HAP | `entry/build/default/outputs/default/entry-default-unsigned.hap` — 34,478,133 bytes, sha256 `cf9366fd0d3a7163dc6fc540ff26dfe0507d405dffcc4c6ac51f9b3b64ae9326`; contains `libs/arm64-v8a/libconcord.so` (32,465,576 B stripped copy), `libconcordbridge.so` (15,520 B), `libc++_shared.so`, `ets/modules.abc` |
 
 ## One command
 
