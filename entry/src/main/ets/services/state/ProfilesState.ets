@@ -37,11 +37,11 @@ import {
   RecipeOptions,
   applyProfileWithRecipe,
   decodeLinks,
-  decryptProfileText,
   ensureDir,
   fetchSubscription,
   isAgeArmored,
   pickProfileFile,
+  prepareSubscription,
   proxiesToYaml,
   readTextFile,
   scanQrCode,
@@ -49,6 +49,10 @@ import {
 } from '../ProfileApi';
 
 const AUTO_TICK_MS: number = 60000;
+
+class StoredProfiles extends ProfilesMetaFile {
+  selections: Record<string, Record<string, Object>> = {};
+}
 
 export class ImportOutcome {
   ok: boolean = false;
@@ -82,6 +86,8 @@ export class ProfilesState extends FeatureState {
   private scriptList: ScriptEntry[] = [];
   private iconSetList: IconSet[] = [];
   private updating: Set<string> = new Set<string>();
+  private applying: boolean = false;
+  private selections: Record<string, Record<string, Object>> = {};
   private autoTimer: number = -1;
   private autoRunning: boolean = false;
   private firstAutoCheckDone: boolean = false;
@@ -135,8 +141,11 @@ export class ProfilesState extends FeatureState {
     const items: Record<string, ProfileMetaJson> = {};
     if (text !== '') {
       try {
-        const parsed = JSON.parse(text) as ProfilesMetaFile;
+        const parsed = JSON.parse(text) as StoredProfiles;
         if (parsed !== null && typeof parsed === 'object') {
+          if (parsed.selections !== undefined && parsed.selections !== null) {
+            this.selections = parsed.selections;
+          }
           selected = parsed.selectedId !== undefined ? parsed.selectedId : '';
           order = parsed.order !== undefined && Array.isArray(parsed.order) ? parsed.order : [];
           const rawItems = parsed.items;
@@ -208,15 +217,21 @@ export class ProfilesState extends FeatureState {
     }
   }
 
-  private persist(): void {
+  private persist(): boolean {
     if (this.store.filesDir === '') {
-      return;
+      return false;
     }
     const items: Record<string, ProfileMetaJson> = {};
     this.metas.forEach((meta: ProfileMeta, id: string) => {
       items[id] = meta.toJson();
     });
-    const payload: ProfilesMetaFile = new ProfilesMetaFile();
+    const payload: StoredProfiles = new StoredProfiles();
+    for (const item of this.store.profiles) {
+      const picks = this.selections[item.id];
+      if (picks !== undefined) {
+        payload.selections[item.id] = picks;
+      }
+    }
     payload.selectedId = this.selectedId;
     payload.order = this.order;
     payload.items = items;
@@ -230,7 +245,18 @@ export class ProfilesState extends FeatureState {
       iconSets.push(this.iconSetList[i].toJson());
     }
     payload.iconSets = iconSets;
-    writeProfileFile(this.metaPath(), JSON.stringify(payload));
+    const temp: string = this.metaPath() + '.' + util.generateRandomUUID(false);
+    try {
+      if (!writeProfileFile(temp, JSON.stringify(payload))) {
+        return false;
+      }
+      fs.renameSync(temp, this.metaPath());
+      return true;
+    } catch (err) {
+      return false;
+    } finally {
+      this.unlinkQuiet(temp);
+    }
   }
 
   // ---- reads ---------------------------------------------------------------
@@ -350,75 +376,77 @@ export class ProfilesState extends FeatureState {
     return meta.scriptPath;
   }
 
-  /**
-   * Selects the profile and applies it: `config.apply source.compose` with the profile's
-   * Recipe (source + script/providers + override/host patch). Falls back to the whole
-   * apply (`AppStore.applyProfile`) only when the core answers `unsupported`.
-   */
-  async applyProfile(id: string): Promise<boolean> {
-    const item: ProfileItem | undefined = this.find(id);
-    if (item === undefined) {
-      return false;
-    }
-    this.select(id);
-    if (!this.store.core.isConnected()) {
-      return false;
-    }
-    const decryptError: string = await this.ensureDecrypted(item);
-    if (decryptError !== '') {
-      this.store.lastApplyError = decryptError;
-      this.touch();
-      return false;
-    }
-    const options: RecipeOptions = this.recipeOptionsFor(item);
-    const result: ApplyResult = await applyProfileWithRecipe(item, options, this.currentSelection());
-    if (result.ok) {
-      this.store.lastApplyError = '';
-      await this.store.refreshAll();
-      this.touch();
-      return true;
-    }
-    if (result.kind === 'unsupported') {
-      return await this.store.applyProfile(id);
-    }
-    this.store.lastApplyError = result.error;
+  private fail(reason: string): boolean {
+    this.message = reason;
+    this.store.lastApplyError = reason;
     this.touch();
     return false;
   }
 
-  /**
-   * Extension-process / VPN-start path (mirror of AppStore.applySelectedForCore but
-   * through the Recipe): applies the persisted selected profile via compose.
-   */
+  /** Never pass another profile's live picks or fall back to an unpatched whole config. */
+  private async applyOnline(item: ProfileItem, startup: boolean = false): Promise<boolean> {
+    const previous: string = this.store.selectedProfileId;
+    if (!startup && previous !== '') {
+      this.selections[previous] = this.currentSelection();
+    }
+    const picks: Record<string, Object> = this.selections[item.id] ?? {};
+    const result: ApplyResult = await applyProfileWithRecipe(item, this.recipeOptionsFor(item), picks);
+    if (!result.ok) {
+      return this.fail(result.error || 'apply failed');
+    }
+    this.store.lastApplyError = '';
+    return true;
+  }
+
+  private async refreshAfterApply(): Promise<void> {
+    try {
+      await this.store.refreshAll();
+    } catch (err) {
+      // config.apply already committed. A failed UI read is not an apply failure.
+    }
+    this.touch();
+  }
+
+  async applyProfile(id: string): Promise<boolean> {
+    this.tryLoad();
+    const item: ProfileItem | undefined = this.find(id);
+    if (item === undefined || this.applying) {
+      return this.fail('Profile unavailable or busy');
+    }
+    if (!this.store.core.isConnected()) {
+      this.select(id);
+      return false;
+    }
+    this.applying = true;
+    try {
+      const decryptError: string = await this.ensureDecrypted(item);
+      if (decryptError !== '') {
+        return this.fail(decryptError);
+      }
+      if (this.find(id) !== item || !await this.applyOnline(item)) {
+        return false;
+      }
+      this.select(id);
+      await this.refreshAfterApply();
+      return true;
+    } catch (err) {
+      return this.fail(err instanceof Error ? err.message : 'apply failed');
+    } finally {
+      this.applying = false;
+    }
+  }
+
   async applySelectedForCore(): Promise<boolean> {
     this.tryLoad();
     const item: ProfileItem | null = this.selected();
     if (item === null || !this.store.core.isConnected()) {
       return false;
     }
-    try {
-      const general = await this.store.core.general();
-      if (general !== null) {
-        this.store.general = general;
-      }
-    } catch (err) {
-      // selection falls back to the watch state
-    }
     const decryptError: string = await this.ensureDecrypted(item);
     if (decryptError !== '') {
-      this.store.lastApplyError = decryptError;
-      return false;
+      return this.fail(decryptError);
     }
-    const result: ApplyResult = await applyProfileWithRecipe(item, this.recipeOptionsFor(item), this.currentSelection());
-    if (result.ok) {
-      this.store.lastApplyError = '';
-      return true;
-    }
-    if (result.kind === 'unsupported') {
-      return await this.store.applySelectedForCore();
-    }
-    this.store.lastApplyError = result.error;
-    return false;
+    return await this.applyOnline(item, true);
   }
 
   /** Re-applies the currently selected profile (used after edits keep it current). */
@@ -473,33 +501,32 @@ export class ProfilesState extends FeatureState {
       outcome.message = fetched.error !== '' ? fetched.error : 'download failed';
       return outcome;
     }
-    const base: string = label.trim() !== '' ? label.trim()
-      : (fetched.filename !== '' ? fetched.filename : defaultLabelForUrl(trimmed));
-    const name: string = this.nextName(base);
-    const item: ProfileItem = this.addProfile(name, fetched.content, 'url', trimmed, fetched.userinfo);
     const key: string = ageKey.trim();
-    if (key !== '') {
+    const temp: string = this.store.filesDir + '/' + util.generateRandomUUID(false) + '.yaml';
+    try {
+      // The edit page is the only key input. Keep a new locked import pending until then.
+      const locked: boolean = isAgeArmored(fetched.content.trimStart()) && key === '';
+      const text: string = locked ? fetched.content.trimStart() :
+        await prepareSubscription(temp, fetched.content, key);
+      if (this.store.profiles.some((p: ProfileItem) => p.url === trimmed)) {
+        throw new Error('Already exists');
+      }
+      const base: string = label.trim() !== '' ? label.trim()
+        : (fetched.filename !== '' ? fetched.filename : defaultLabelForUrl(trimmed));
+      const item: ProfileItem = this.addProfile(this.nextName(base), text, 'url', trimmed, fetched.userinfo);
       this.metaOf(item.id).ageSecretKey = key;
-      this.persist();
-    }
-    if (isAgeArmored(fetched.content)) {
-      if (key === '') {
-        // Kept; the user supplies the age key on the edit page (FlClash asks on download).
-        outcome.ok = true;
-        outcome.profileId = item.id;
-        outcome.message = Strings.t(K.ageSecretKeyRequiredTip);
-        return outcome;
-      }
-      const decryptError: string = await this.ensureDecrypted(item);
-      if (decryptError !== '') {
+      if (readTextFile(item.path) !== text || !this.persist()) {
         this.removeProfile(item.id);
-        outcome.message = decryptError;
-        return outcome;
+        throw new Error('write failed');
       }
+      outcome.ok = true;
+      outcome.profileId = item.id;
+      outcome.message = locked ? Strings.t(K.ageSecretKeyRequiredTip) : item.name;
+    } catch (err) {
+      outcome.message = err instanceof Error ? err.message : 'Invalid subscription';
+    } finally {
+      this.unlinkQuiet(temp);
     }
-    outcome.ok = true;
-    outcome.profileId = item.id;
-    outcome.message = name;
     return outcome;
   }
 
@@ -682,20 +709,18 @@ export class ProfilesState extends FeatureState {
     if (key === '') {
       return Strings.t(K.ageSecretKeyRequiredTip);
     }
+    const temp: string = item.path + '.' + util.generateRandomUUID(false) + '.yaml';
     try {
-      const plain: string = await decryptProfileText(item.path, key);
-      if (plain.trim() === '') {
-        return 'decrypt failed';
+      await prepareSubscription(temp, text, key);
+      if (this.find(item.id) !== item || readTextFile(item.path) !== text) {
+        return 'Profile changed';
       }
-      if (!writeProfileFile(item.path, plain)) {
-        return 'write failed';
-      }
-      item.updatedAt = Date.now();
-      this.persist();
-      this.touch();
+      fs.renameSync(temp, item.path);
       return '';
     } catch (err) {
       return err instanceof Error ? err.message : 'decrypt failed';
+    } finally {
+      this.unlinkQuiet(temp);
     }
   }
 
@@ -709,50 +734,107 @@ export class ProfilesState extends FeatureState {
 
   private async refreshOne(id: string): Promise<boolean> {
     const item: ProfileItem | undefined = this.find(id);
-    if (item === undefined) {
-      return false;
+    if (item === undefined || item.type !== 'url' || item.url === undefined || item.url === '') {
+      return this.fail('Missing subscription URL');
     }
-    if (item.type !== 'url' || item.url === undefined || item.url === '') {
-      return false;
+    if (this.updating.has(id)) {
+      return this.fail('Update already running');
     }
+    const url: string = item.url;
     this.updating.add(id);
     this.touch();
+    const stamp: number = item.updatedAt;
+    const meta: ProfileMeta = this.metaOf(id);
+    const key: string = meta.ageSecretKey.trim();
+    const temp: string = item.path + '.' + util.generateRandomUUID(false) + '.yaml';
+    const backup: string = temp + '.bak';
+    let replaced: boolean = false;
+    let locked: boolean = false;
     try {
-      const fetched = await fetchSubscription(item.url);
+      const fetched = await fetchSubscription(url);
       if (!fetched.ok) {
-        return false;
+        return this.fail(fetched.error || 'download failed');
       }
-      if (!writeProfileFile(item.path, fetched.content)) {
-        return false;
+      if (isAgeArmored(fetched.content.trimStart()) && key === '') {
+        return this.fail(Strings.t(K.ageSecretKeyRequiredTip));
       }
-      if (isAgeArmored(fetched.content)) {
-        const decryptError: string = await this.ensureDecrypted(item);
-        if (decryptError !== '') {
-          this.message = decryptError;
-          return false;
+      await prepareSubscription(temp, fetched.content, key);
+      if (this.find(id) !== item || item.url !== url || item.updatedAt !== stamp ||
+        key !== meta.ageSecretKey.trim() || this.applying || !this.store.core.isConnected()) {
+        return this.fail('Profile changed, busy or core disconnected');
+      }
+      const active: boolean = this.store.selectedProfileId === id;
+      if (active) {
+        this.applying = true;
+        locked = true;
+      }
+      // Keep a rollback copy while applying the stable path (the core retains the source).
+      const existed: boolean = fs.accessSync(item.path);
+      if (existed) {
+        fs.copyFileSync(item.path, backup);
+      }
+      fs.renameSync(temp, item.path);
+      replaced = true;
+      const previousTime: number = meta.lastUpdateMs;
+      const previousInfo: SubscriptionInfo | null = meta.subscriptionInfo;
+      let applied: boolean = false;
+      try {
+        if (active) {
+          if (!await this.applyOnline(item)) {
+            throw new Error(this.lastError());
+          }
+          applied = true;
         }
-      }
-      const meta: ProfileMeta = this.metaOf(id);
-      const now: number = Date.now();
-      item.updatedAt = now;
-      meta.lastUpdateMs = now;
-      if (fetched.userinfo !== null) {
+        if (this.find(id) !== item || item.url !== url || key !== meta.ageSecretKey.trim()) {
+          throw new Error('Profile changed');
+        }
+        item.updatedAt = Date.now();
+        meta.lastUpdateMs = item.updatedAt;
         meta.subscriptionInfo = fetched.userinfo;
+        if (!this.persist()) {
+          throw new Error('Metadata write failed');
+        }
+      } catch (err) {
+        item.updatedAt = stamp;
+        meta.lastUpdateMs = previousTime;
+        meta.subscriptionInfo = previousInfo;
+        if (this.find(id) === item) {
+          if (existed) {
+            fs.renameSync(backup, item.path);
+          } else {
+            fs.unlinkSync(item.path);
+          }
+          if (applied && (!existed || !await this.applyOnline(item))) {
+            throw new Error('Failed to restore running profile');
+          }
+        }
+        replaced = false;
+        throw err;
       }
-      this.persist();
+      replaced = false;
+      this.message = '';
+      if (active) {
+        await this.refreshAfterApply();
+      }
       return true;
+    } catch (err) {
+      return this.fail(err instanceof Error ? err.message : 'update failed');
     } finally {
+      if (locked) {
+        this.applying = false;
+      }
+      this.unlinkQuiet(temp);
+      // Retain the backup if the filesystem itself refused rollback.
+      if (!replaced) {
+        this.unlinkQuiet(backup);
+      }
       this.updating.delete(id);
       this.touch();
     }
   }
 
   async updateProfile(id: string): Promise<boolean> {
-    const ok: boolean = await this.refreshOne(id);
-    if (ok && this.store.selectedProfileId === id && this.store.core.isConnected()) {
-      await this.applyProfile(id);
-    }
-    return ok;
+    return await this.refreshOne(id);
   }
 
   /** "Update all profiles" (FlClash `updateProfiles`): every url profile, sequentially. */
@@ -774,10 +856,6 @@ export class ProfilesState extends FeatureState {
             failCount++;
           }
         }
-      }
-      const selected: ProfileItem | undefined = this.find(this.store.selectedProfileId);
-      if (selected !== undefined && selected.type === 'url' && okCount > 0 && this.store.core.isConnected()) {
-        await this.applyProfile(selected.id);
       }
     } finally {
       this.busy = false;
@@ -904,8 +982,21 @@ export class ProfilesState extends FeatureState {
   }
 
   removeProfile(id: string): void {
+    if (this.find(id) === undefined) {
+      return;
+    }
     this.store.deleteProfile(id);
     this.metas.delete(id);
+    this.selections[id] = {};
+    // Only legacy numeric IDs can be represented by profile.clearEffect (int64).
+    const numericId: number = Number(id);
+    if (Number.isSafeInteger(numericId) && numericId > 0 && numericId.toString() === id &&
+      this.store.core.isConnected()) {
+      this.store.core.clearProfileEffect(numericId).catch(() => {
+        this.message = 'Failed to clear profile effects';
+        this.touch();
+      });
+    }
     const idx: number = this.order.indexOf(id);
     if (idx >= 0) {
       this.order.splice(idx, 1);
@@ -1315,10 +1406,6 @@ export class ProfilesState extends FeatureState {
     try {
       for (const id of due) {
         await this.refreshOne(id);
-      }
-      const selected: ProfileItem | undefined = this.find(this.store.selectedProfileId);
-      if (selected !== undefined && due.indexOf(selected.id) >= 0 && this.store.core.isConnected()) {
-        await this.applyProfile(selected.id);
       }
     } finally {
       this.autoRunning = false;
