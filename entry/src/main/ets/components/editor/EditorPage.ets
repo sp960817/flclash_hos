@@ -11,15 +11,47 @@
  *    current match via TextAreaController.setTextSelection), replace current,
  *    replace all
  *  - read-only mode, save / cancel callbacks via EditorSession, discard confirm
- * Simplified vs FlClash: syntax highlighting, tree-sitter parsing, completion
- * popups, relaxed-YAML schema checks, per-keystroke highlight of ALL matches
- * and auto-indent/auto-close brackets are not implemented; the current match
- * is shown via selection + "n / m" in the find bar.
+ *  - FIX-D: syntax colouring via an "Aa" toggle — the editable body stays a
+ *    plain TextArea, the toggle switches to a read-only preview rendered with
+ *    a StyledString from services/EditorSyntax.tokenize() (yaml / js / json;
+ *    colours adapt to the theme)
+ *  - FIX-D: validation — yaml that looks like a full Clash config is checked
+ *    with config.validate on a temp file under filesDir before Save (and on
+ *    the Validate button), json is checked with JSON.parse; local yaml lint
+ *    (tab indentation, duplicate top-level keys) always runs. Issues show in
+ *    an inline panel; "Save anyway" is offered, and an offline core skips
+ *    validation with a hint and still saves.
+ * Simplified vs FlClash: no in-place highlight while typing, no tree-sitter
+ * parsing, no completion popups, no per-keystroke highlight of ALL matches,
+ * no auto-indent/auto-close brackets, no relaxed-YAML rewrite (only the core
+ * validator + the local lint above); the current match is shown via selection
+ * + "n / m" in the find bar.
  */
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { K, Strings } from '../../services/Strings';
 import { EditorLanguage, EditorRequest } from '../../services/models/EditorModels';
 import { EditorSession } from '../../services/state/EditorState';
+import { ConfigApi } from '../../services/ConfigApi';
+import { AppStore } from '../../services/AppStore';
+import {
+  jsonErrorMessage,
+  lintYamlText,
+  looksLikeClashConfig,
+  SyntaxToken,
+  TK_ANCHOR,
+  TK_BOOLEAN,
+  TK_COMMENT,
+  TK_DIRECTIVE,
+  TK_KEY,
+  TK_KEYWORD,
+  TK_NUMBER,
+  TK_OPERATOR,
+  TK_PLAIN,
+  TK_PUNCT,
+  TK_STRING,
+  tokenize
+} from '../../services/EditorSyntax';
 import { ShellBack } from '../Shell';
 import { Card } from '../common/Card';
 import { AppDialog } from '../common/Dialog';
@@ -49,10 +81,20 @@ export struct EditorPage {
   @State matches: number[] = [];
   @State message: string = '';
   @State showDiscard: boolean = false;
+  // FIX-D — syntax highlight preview + validation panel
+  @State highlightMode: boolean = false;
+  @State validating: boolean = false;
+  @State issueOpen: boolean = false;
+  @State issueTitle: string = '';
+  @State issueSummary: string = '';
+  @State issueLines: string[] = [];
+  @State issueOk: boolean = false;
+  @State issueCanForce: boolean = false;
 
   private onSaveCb: ((text: string) => void) | null = null;
   private onCancelCb: (() => void) | null = null;
   private controller: TextAreaController = new TextAreaController();
+  private hlController: TextController = new TextController();
 
   aboutToAppear(): void {
     const req: EditorRequest | null = EditorSession.take();
@@ -228,17 +270,215 @@ export struct EditorPage {
     this.selectCurrentMatch();
   }
 
-  // ---- save / cancel --------------------------------------------------------
+  // ---- syntax highlight (read-only preview) ---------------------------------
 
-  private doSave(): void {
-    if (this.readOnly) {
-      return;
+  private colorFor(kind: string): string {
+    const dark: boolean = this.theme.isDark;
+    if (kind === TK_COMMENT) {
+      return this.theme.colors.outline;
     }
+    if (kind === TK_KEY) {
+      return dark ? '#82AAFF' : '#0550AE';
+    }
+    if (kind === TK_STRING) {
+      return dark ? '#A5D6A7' : '#0A7B35';
+    }
+    if (kind === TK_NUMBER) {
+      return dark ? '#FFA657' : '#B35900';
+    }
+    if (kind === TK_BOOLEAN || kind === TK_KEYWORD) {
+      return dark ? '#D2A8FF' : '#8250DF';
+    }
+    if (kind === TK_ANCHOR) {
+      return dark ? '#FF7B72' : '#CF222E';
+    }
+    if (kind === TK_DIRECTIVE) {
+      return dark ? '#79C0FF' : '#0969DA';
+    }
+    if (kind === TK_OPERATOR || kind === TK_PUNCT) {
+      return this.theme.colors.onSurfaceVariant;
+    }
+    return this.theme.colors.onSurface;
+  }
+
+  /** Builds the StyledString for the current text and hands it to the preview Text. */
+  private applyHighlight(): void {
+    try {
+      if (this.text.length > 200000) {
+        // too large to style token by token — show the text uncoloured
+        this.hlController.setStyledString(new StyledString(this.text));
+        return;
+      }
+      const tokens: SyntaxToken[] = tokenize(this.text, this.language);
+      const styles: StyleOptions[] = [];
+      for (let i = 0; i < tokens.length; i++) {
+        const tok: SyntaxToken = tokens[i];
+        if (tok.kind === TK_PLAIN) {
+          continue;
+        }
+        const opt: StyleOptions = {
+          start: tok.start,
+          length: tok.len,
+          styledKey: StyledStringKey.FONT,
+          styledValue: new TextStyle({ fontColor: this.colorFor(tok.kind) })
+        };
+        styles.push(opt);
+      }
+      this.hlController.setStyledString(new StyledString(this.text, styles));
+    } catch (err) {
+      this.message = 'Highlight unavailable';
+    }
+  }
+
+  // ---- validation -----------------------------------------------------------
+
+  private showIssues(title: string, summary: string, lines: string[], allGood: boolean,
+    canForce: boolean): void {
+    this.issueTitle = title;
+    this.issueSummary = summary;
+    this.issueLines = lines;
+    this.issueOk = allGood;
+    this.issueCanForce = canForce;
+    this.issueOpen = true;
+  }
+
+  private closeIssues(): void {
+    this.issueOpen = false;
+    this.issueLines = [];
+    this.issueCanForce = false;
+  }
+
+  private finishSave(): void {
     if (this.onSaveCb !== null) {
       this.onSaveCb(this.text);
     }
     EditorSession.close();
     ShellBack.dispatch();
+  }
+
+  /**
+   * Runs config.validate on a temp file holding the current text (inside
+   * filesDir — the core home). `fromSave` continues to save when there are no
+   * issues; when the core is offline the validation is skipped with a hint
+   * and the save still goes through. Never throws.
+   */
+  private async runConfigValidate(fromSave: boolean): Promise<void> {
+    if (this.validating) {
+      return;
+    }
+    this.validating = true;
+    this.message = '';
+    const local: string[] = lintYamlText(this.text);
+    const coreIssues: string[] = [];
+    let skipped: string = '';
+    const store: AppStore = AppStore.get();
+    if (store.filesDir === '' || !store.core.isConnected()) {
+      skipped = 'Core offline — validation skipped';
+    } else {
+      const tmp: string = store.filesDir + '/editor_validate.yaml';
+      let wrote: boolean = false;
+      try {
+        const file = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
+        fs.writeSync(file.fd, this.text);
+        fs.closeSync(file);
+        wrote = true;
+      } catch (err) {
+        wrote = false;
+      }
+      if (!wrote) {
+        skipped = 'Could not write the temp file — validation skipped';
+      } else {
+        try {
+          const issues = await ConfigApi.validate(tmp);
+          for (let i = 0; i < issues.length; i++) {
+            const issue = issues[i];
+            let line: string = '';
+            if (issue.path !== '') {
+              line += issue.path + ': ';
+            } else if (issue.line >= 0) {
+              line += 'line ' + (issue.line + 1).toString() + ': ';
+            }
+            coreIssues.push(line + issue.message);
+          }
+        } catch (err) {
+          if (ConfigApi.isUnavailable(err)) {
+            skipped = 'Core offline — validation skipped';
+          } else {
+            skipped = 'Validation skipped: ' + ConfigApi.describeError(err);
+          }
+        }
+        try {
+          fs.unlinkSync(tmp);
+        } catch (err) {
+          // best-effort temp cleanup
+        }
+      }
+    }
+    this.validating = false;
+    const lines: string[] = local.concat(coreIssues);
+    const summary: string = skipped !== '' ? skipped : lines.length.toString() + ' issue(s)';
+    if (fromSave) {
+      if (lines.length === 0) {
+        if (skipped !== '') {
+          this.message = skipped;
+        }
+        this.finishSave();
+        return;
+      }
+      this.showIssues(Strings.t(K.configWarnings), summary, lines, false, true);
+    } else if (lines.length === 0 && skipped === '') {
+      this.showIssues(Strings.t(K.configWarnings), 'config.validate: no issues found', [], true, false);
+    } else {
+      this.showIssues(Strings.t(K.configWarnings), summary, lines, false, false);
+    }
+  }
+
+  /** The explicit "Validate" toolbar action (never saves). */
+  private runExplicitValidate(): void {
+    if (this.validating) {
+      return;
+    }
+    if (this.language === 'json') {
+      const err: string = jsonErrorMessage(this.text);
+      if (err === '') {
+        this.showIssues('JSON', 'JSON is valid', [], true, false);
+      } else {
+        this.showIssues('JSON syntax', '1 issue(s)', [err], false, false);
+      }
+      return;
+    }
+    if (this.language === 'yaml') {
+      if (looksLikeClashConfig(this.text)) {
+        this.runConfigValidate(false);
+        return;
+      }
+      const local: string[] = lintYamlText(this.text);
+      const note: string = 'Local checks only (not a full Clash config)';
+      if (local.length === 0) {
+        this.showIssues(Strings.t(K.configWarnings), note, [], true, false);
+      } else {
+        this.showIssues(Strings.t(K.configWarnings), note, local, false, false);
+      }
+    }
+  }
+
+  // ---- save / cancel --------------------------------------------------------
+
+  private doSave(): void {
+    if (this.readOnly || this.validating) {
+      return;
+    }
+    if (this.language === 'json') {
+      const err: string = jsonErrorMessage(this.text);
+      if (err !== '') {
+        this.showIssues('JSON syntax', 'Invalid JSON — fix it or save anyway', [err], false, true);
+        return;
+      }
+    } else if (this.language === 'yaml' && looksLikeClashConfig(this.text)) {
+      this.runConfigValidate(true);
+      return;
+    }
+    this.finishSave();
   }
 
   private doCancel(): void {
@@ -284,8 +524,15 @@ export struct EditorPage {
   }
 
   private statusText(): string {
-    return this.language.toUpperCase() + '  ' + Strings.t(K.list) + ': ' +
+    let s: string = this.language.toUpperCase() + '  ' + Strings.t(K.list) + ': ' +
       this.lineCount().toString() + (this.isDirty() ? '  (modified)' : '');
+    if (this.highlightMode) {
+      s += '  (highlight preview)';
+    }
+    if (this.validating) {
+      s += '  validating…';
+    }
+    return s;
   }
 
   @Builder
@@ -343,6 +590,14 @@ export struct EditorPage {
               this.toolButton(Strings.t(K.search), true, this.findOpen, () => {
                 this.findOpen = !this.findOpen;
               })
+              this.toolButton('Aa', true, this.highlightMode, () => {
+                this.highlightMode = !this.highlightMode;
+              })
+              if (this.language === 'yaml' || this.language === 'json') {
+                this.toolButton('Validate', !this.validating, false, () => {
+                  this.runExplicitValidate();
+                })
+              }
               if (this.allowLineNumbers) {
                 this.toolButton('#', true, this.showLineNumbers, () => {
                   this.showLineNumbers = !this.showLineNumbers;
@@ -427,6 +682,66 @@ export struct EditorPage {
           .backgroundColor(this.theme.colors.surfaceContainerHigh)
         }
 
+        // validation result panel (FIX-D)
+        if (this.issueOpen) {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              Text(this.issueTitle)
+                .fontSize(this.theme.scaled(13))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.issueOk ? this.theme.colors.success : this.theme.colors.error)
+                .layoutWeight(1)
+              Text('✕')
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .padding(6)
+                .onClick(() => {
+                  this.closeIssues();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.issueSummary !== '') {
+              Text(this.issueSummary)
+                .fontSize(this.theme.scaled(12))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .width('100%')
+            }
+            if (this.issueLines.length > 0) {
+              Scroll() {
+                Column({ space: 4 }) {
+                  ForEach(this.issueLines, (line: string, index: number) => {
+                    Text('• ' + line)
+                      .fontSize(this.theme.scaled(12))
+                      .fontColor(this.theme.colors.onSurface)
+                      .width('100%')
+                  }, (line: string, index: number) => index.toString() + ':' + line)
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .scrollBar(BarState.Auto)
+              .constraintSize({ maxHeight: 140 })
+            }
+            if (this.issueCanForce) {
+              Row({ space: 8 }) {
+                this.toolButton(Strings.t(K.cancel), true, false, () => {
+                  this.closeIssues();
+                })
+                this.toolButton('Save anyway', true, true, () => {
+                  this.issueOpen = false;
+                  this.finishSave();
+                })
+              }
+              .width('100%')
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor(this.theme.colors.surfaceContainerHigh)
+        }
+
         // editor body
         Scroll() {
           Row() {
@@ -441,19 +756,36 @@ export struct EditorPage {
                 .padding({ top: 10, right: 6, bottom: 10 })
                 .backgroundColor(this.theme.colors.surfaceContainerHigh)
             }
-            TextArea({ text: this.text, placeholder: '', controller: this.controller })
-              .fontSize(14)
-              .fontFamily('monospace')
-              .fontColor(this.theme.colors.onSurface)
-              .backgroundColor(this.theme.colors.surfaceContainer)
-              .borderRadius(0)
-              .padding({ left: 10, right: 10, top: 10, bottom: 10 })
-              .layoutWeight(1)
-              .height(this.editorHeight())
-              .enabled(!this.readOnly)
-              .onChange((value: string) => {
-                this.handleChange(value);
-              })
+            if (this.highlightMode) {
+              // read-only syntax-highlighted preview (StyledString)
+              Text(undefined, { controller: this.hlController })
+                .fontSize(14)
+                .fontFamily('monospace')
+                .lineHeight(20)
+                .fontColor(this.theme.colors.onSurface)
+                .backgroundColor(this.theme.colors.surfaceContainer)
+                .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+                .layoutWeight(1)
+                .constraintSize({ minHeight: 320 })
+                .copyOption(CopyOptions.LocalDevice)
+                .onAppear(() => {
+                  this.applyHighlight();
+                })
+            } else {
+              TextArea({ text: this.text, placeholder: '', controller: this.controller })
+                .fontSize(14)
+                .fontFamily('monospace')
+                .fontColor(this.theme.colors.onSurface)
+                .backgroundColor(this.theme.colors.surfaceContainer)
+                .borderRadius(0)
+                .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+                .layoutWeight(1)
+                .height(this.editorHeight())
+                .enabled(!this.readOnly)
+                .onChange((value: string) => {
+                  this.handleChange(value);
+                })
+            }
           }
           .width('100%')
           .alignItems(VerticalAlign.Top)
