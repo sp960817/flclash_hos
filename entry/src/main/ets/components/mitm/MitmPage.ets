@@ -962,7 +962,7 @@ export struct MitmPage {
       AppDialog({
         show: $showDeleteDialog,
         title: Strings.t(K.delete),
-        message: this.deleteTarget + ' — ' + Strings.t(K.deleteTip),
+        message: this.deleteTarget + ' — ' + Strings.t(K.deleteTip, [Strings.t(K.mitmModule)]),
         confirmText: Strings.t(K.delete),
         cancelText: Strings.t(K.cancel),
         destructive: true,

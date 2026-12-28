@@ -456,7 +456,7 @@ export struct MitmModuleEditorView {
       AppDialog({
         show: $showDeleteDialog,
         title: Strings.t(K.delete),
-        message: this.moduleName + ' — ' + Strings.t(K.deleteTip),
+        message: this.moduleName + ' — ' + Strings.t(K.deleteTip, [Strings.t(K.mitmModule)]),
         confirmText: Strings.t(K.delete),
         cancelText: Strings.t(K.cancel),
         destructive: true,

@@ -729,7 +729,7 @@ export struct UsagePage {
     }
     .width('100%')
     .padding(16)
-    .borderRadius(24)
+    .borderRadius(26)
     .backgroundColor(this.theme.colors.surface)
     .alignItems(HorizontalAlign.Start)
   }
@@ -816,7 +816,7 @@ export struct UsagePage {
       }
       .width('100%')
       .padding({ top: 2, bottom: 2 })
-      .borderRadius(18)
+      .borderRadius(26)
       .backgroundColor(this.theme.colors.surface)
       .alignItems(HorizontalAlign.Start)
     }
@@ -858,7 +858,7 @@ export struct UsagePage {
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .borderRadius(18)
+        .borderRadius(26)
         .backgroundColor(this.theme.colors.surface)
         .alignItems(VerticalAlign.Center)
 
@@ -908,7 +908,7 @@ export struct UsagePage {
         }
         .width('100%')
         .padding({ top: 12, bottom: 10, left: 4, right: 4 })
-        .borderRadius(18)
+        .borderRadius(26)
         .backgroundColor(this.theme.colors.surface)
       }
       .width('100%')

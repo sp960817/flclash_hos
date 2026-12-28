@@ -318,7 +318,7 @@ export struct ConnectionDetail {
             DetailRowView({ label: Strings.t(K.condition), value: rec.info.rulePayload })
           }
           if (rec.info.ruleIndex !== undefined) {
-            DetailRowView({ label: Strings.t(K.connectionRuleIndex), value: '#' + rec.info.ruleIndex.toString() })
+            DetailRowView({ label: Strings.t(K.connectionRuleIndex, [rec.info.ruleIndex]), value: rec.info.ruleIndex.toString() })
             if (this.ruleLookupText(rec.info) !== '') {
               DetailRowView({ label: Strings.t(K.rules), value: this.ruleLookupText(rec.info), stacked: true })
             }

@@ -200,7 +200,7 @@ export struct ToneLabel {
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-      .borderRadius(9)
+      .borderRadius(999)
       .backgroundColor(toneBg(this.theme, this.tone))
   }
 }
@@ -225,7 +225,7 @@ export struct SectionCard {
             Text(this.title)
               .fontSize(this.theme.scaled(13))
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.primary)
+              .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -250,7 +250,7 @@ export struct SectionCard {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ top: 2, bottom: 2 })
-      .borderRadius(18)
+      .borderRadius(26)
       .backgroundColor(this.theme.colors.surface)
     }
     .width('100%')
@@ -284,13 +284,13 @@ export struct DetailRowView {
     if (this.stacked) {
       Column({ space: 3 }) {
         Text(this.label)
-          .fontSize(this.theme.scaled(12))
+          .fontSize(this.theme.scaled(13))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.value === '' ? '-' : this.value)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(15))
           .fontColor(this.fg())
           .fontFamily(this.mono ? 'monospace' : this.theme.fontFamily)
           .copyOption(CopyOptions.LocalDevice)
@@ -304,12 +304,12 @@ export struct DetailRowView {
     } else {
       Row({ space: 12 }) {
         Text(this.label)
-          .fontSize(this.theme.scaled(12))
+          .fontSize(this.theme.scaled(13))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .constraintSize({ maxWidth: '42%' })
         Text(this.value === '' ? '-' : this.value)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(15))
           .fontColor(this.fg())
           .fontFamily(this.mono ? 'monospace' : this.theme.fontFamily)
           .copyOption(CopyOptions.LocalDevice)

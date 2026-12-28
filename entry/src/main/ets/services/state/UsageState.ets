@@ -47,13 +47,13 @@ export class UsageSum {
     this.direct += other.direct;
   }
 
-  /** Share of the total carried through a proxy, rounded 0..100. */
+  /** Share of the total carried through a proxy, rounded 0..100 (half up). */
   proxyPercent(): number {
     const t: number = this.total();
     if (t <= 0) {
       return 0;
     }
-    return Math.round(this.proxy / t * 100);
+    return Math.floor((this.proxy * 200 + t) / (t * 2));
   }
 }
 
