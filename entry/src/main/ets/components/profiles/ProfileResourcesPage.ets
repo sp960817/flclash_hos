@@ -36,6 +36,7 @@ import { ListRow } from '../common/ListRow';
 import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
 import { RouteHost, routeAvailable } from './RouteHost';
+import { PROFILE_CARD_RADIUS } from './ProfileTheme';
 
 const GEO_KINDS: string[] = ['MMDB', 'ASN', 'GEOSITE'];
 
@@ -337,7 +338,7 @@ export struct ProfileResourcesPage {
       Column({ space: 12 }) {
         Column() {
           SectionHeader({ title: Strings.t(K.resourcesBasic), inset: 4 })
-          Card({ inset: 4, cornerRadius: 20 }) {
+          Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
             Column() {
               ListRow({
                 title: Strings.t(K.addedRules),
@@ -377,7 +378,7 @@ export struct ProfileResourcesPage {
 
         Column() {
           SectionHeader({ title: Strings.t(K.resourcesAdvanced), inset: 4 })
-          Card({ inset: 4, cornerRadius: 20 }) {
+          Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
             Column() {
               ListRow({
                 title: Strings.t(K.proxies),

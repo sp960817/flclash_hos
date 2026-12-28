@@ -108,6 +108,7 @@ export struct GroupIconPicker {
             .onChange((v: string) => {
               this.value = v.trim();
             })
+          ActionButton({ label: Strings.t(K.confirm), variant: 'filled', onTap: () => this.onPick(this.value) })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -136,7 +137,6 @@ export struct GroupIconPicker {
             })
           }
           .layoutWeight(1)
-          ActionButton({ label: Strings.t(K.confirm), variant: 'filled', onTap: () => this.onPick(this.value) })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
