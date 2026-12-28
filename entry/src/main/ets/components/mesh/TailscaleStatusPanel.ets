@@ -48,6 +48,8 @@ export struct TailscaleStatusPanel {
   @State loginPending: boolean = false;
   @State exiting: boolean = false;
   @State exitPendingLabel: string = '';
+  @State applyError: string = '';
+  @State applying: boolean = false;
   @State watchError: string = '';
   @State actionError: string = '';
   @State pingBusyAddr: string = '';
@@ -87,10 +89,11 @@ export struct TailscaleStatusPanel {
     const st = mesh.status;
     this.state = st !== null ? st.state : '';
     this.statusName = st !== null ? st.name : '';
-    this.statusError = st !== null && st.error !== undefined ? st.error : '';
+    this.statusError = st !== null && st.error !== undefined ? this.safeMessage(st.error) : '';
     this.loginState = st !== null ? st.login.state : 'idle';
-    this.loginUrl = st !== null && st.login.url !== undefined ? st.login.url : '';
-    this.loginError = st !== null && st.login.error !== undefined ? st.login.error : '';
+    this.loginUrl = st !== null && st.state === 'needsLogin' && st.login.state === 'ready' &&
+      st.login.url !== undefined ? st.login.url : '';
+    this.loginError = st !== null && st.login.error !== undefined ? this.safeMessage(st.login.error) : '';
     this.exitNodeId = st !== null ? st.exitNode : '';
     this.own = mesh.ownPeer();
     this.peers = sortPeers(this.own, mesh.peers());
@@ -98,9 +101,19 @@ export struct TailscaleStatusPanel {
     this.exiting = mesh.exiting;
     this.exitPendingLabel = mesh.exitPendingLabel;
     this.watchError = mesh.watchError;
+    this.applyError = mesh.applyError;
+    this.applying = mesh.inboundBusy;
     this.actionError = mesh.lastError;
     this.pingBusyAddr = mesh.pingBusyAddr;
     this.syncPing(mesh);
+  }
+
+  private safeMessage(message: string): string {
+    const key = this.mesh().settings.authKey;
+    if ((key !== '' && message.includes(key)) || /tskey-|auth[-_]?key|https?:\/\//i.test(message)) {
+      return '';
+    }
+    return message;
   }
 
   private syncPing(mesh: MeshState): void {
@@ -239,7 +252,7 @@ export struct TailscaleStatusPanel {
       pasteboard.getSystemPasteboard().setDataSync(data);
       this.toast(Strings.t(K.copyLink));
     } catch (err) {
-      this.toast(Strings.t(K.failedItem, [Strings.t(K.copy), text]));
+      this.toast(Strings.t(K.failedItem, [Strings.t(K.copy), Strings.t(K.error)]));
     }
   }
 
@@ -254,10 +267,10 @@ export struct TailscaleStatusPanel {
       }
       const ctx: common.UIAbilityContext = host as common.UIAbilityContext;
       ctx.startAbility({ action: 'ohos.want.action.viewData', uri: url }).catch(() => {
-        this.toast(Strings.t(K.failedItem, [Strings.t(K.go), url]));
+        this.toast(Strings.t(K.failedItem, [Strings.t(K.go), Strings.t(K.error)]));
       });
     } catch (err) {
-      this.toast(Strings.t(K.failedItem, [Strings.t(K.go), url]));
+      this.toast(Strings.t(K.failedItem, [Strings.t(K.go), Strings.t(K.error)]));
     }
   }
 
@@ -355,11 +368,11 @@ export struct TailscaleStatusPanel {
         this.loginState === 'failed' ? Strings.t(K.tailnetLoginFailed) : Strings.t(K.needsSignIn),
         this.loginState === 'failed'
           ? (this.loginError !== '' ? this.loginError : Strings.t(K.tailnetSignInDesc))
-          : (this.loginPending || this.loginState === 'fetching'
+          : (this.loginPending
             ? Strings.t(K.tailnetSignInPending)
             : Strings.t(K.tailnetSignInDesc))
       )
-      if (this.loginState !== 'failed' && !this.loginPending && this.loginState !== 'fetching') {
+      if (!this.loginPending) {
         Row() {
           ActionButton({
             label: this.loginUrl === '' ? Strings.t(K.signIn) : Strings.t(K.tailnetNewLink),
@@ -751,9 +764,29 @@ export struct TailscaleStatusPanel {
   build() {
     Column({ space: 2 }) {
       this.errorBanner()
+      if (this.watchError !== '' && this.state !== '' && !this.applying && this.applyError === '') {
+        ListRow({
+          title: this.watchError,
+          value: Strings.t(K.retry),
+          onTap: () => {
+            this.mesh().refresh();
+          }
+        })
+      }
 
       if (!this.coreConnected) {
         this.promptBlock(Strings.t(K.tailnetWaiting), Strings.t(K.tailnetStartHint))
+      } else if (this.applying) {
+        this.promptBlock(Strings.t(K.connecting), Strings.t(K.tailscale))
+      } else if (this.applyError !== '') {
+        this.promptBlock(this.applyError, Strings.t(K.tailscale))
+        ActionButton({
+          label: Strings.t(K.retry),
+          variant: 'tonal',
+          onTap: () => {
+            this.mesh().applySettings();
+          }
+        })
       } else if (!this.meshEnabled) {
         this.promptBlock(Strings.t(K.tailnetOff), Strings.t(K.tailnetEnableHint))
         Row() {
@@ -768,7 +801,7 @@ export struct TailscaleStatusPanel {
         .width('100%')
         .justifyContent(FlexAlign.Center)
         .padding({ bottom: 8 })
-      } else if (this.watchError !== '') {
+      } else if (this.watchError !== '' && this.state === '') {
         this.promptBlock(Strings.t(K.tailnetWatchFailed), Strings.t(K.tailnetRetryHint))
         Row() {
           ActionButton({
@@ -816,7 +849,9 @@ export struct TailscaleStatusPanel {
         this.ownSection()
         this.devicesSection()
       }
-      this.signOutSection()
+      if (!this.applying && this.applyError === '') {
+        this.signOutSection()
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
