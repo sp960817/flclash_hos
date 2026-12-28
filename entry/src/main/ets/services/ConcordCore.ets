@@ -158,6 +158,7 @@ export class ConcordCore {
   }
 
   private rpc: JsonRpcClient = new JsonRpcClient();
+  private sessionReady: boolean = false;
   private state: CoreState = 'disconnected';
   private detail: string = '';
   private stateListeners: CoreStateListener[] = [];
@@ -185,8 +186,6 @@ export class ConcordCore {
   private publishedSession: boolean = false;
   private externalActive: boolean = false;
   private localRetired: boolean = false;
-  private connectedOnce: boolean = false;
-  private helloInfo: Object | null = null;
 
   // ---- state -------------------------------------------------------------
 
@@ -268,6 +267,7 @@ export class ConcordCore {
     this.meshSinks.push(sink);
   }
 
+  /** A local eventsResynced marker signals that consumers must reload derived state. */
   onEvents(sink: EventsSink): void {
     this.eventsSinks.push(sink);
   }
@@ -366,9 +366,10 @@ export class ConcordCore {
       const wrote = CoreSession.write(filesDir, this.socketPath, this.token);
       this.log('startLocal: session file written=' + (wrote ? 'true' : 'false'));
     }
-    const ok = await this.dial(this.socketPath, this.token, filesDir);
+    const rpc = this.replaceClient();
+    const ok = await this.dial(rpc, this.socketPath, this.token, filesDir);
     this.log('startLocal: dial ok=' + (ok ? 'true' : 'false'));
-    if (!ok && publishSession) {
+    if (!ok && publishSession && rpc === this.rpc) {
       this.publishedSession = false;
       CoreSession.clear(filesDir);
     }
@@ -391,11 +392,9 @@ export class ConcordCore {
     this.externalActive = true;
     this.log('connectExternal: dialling extension core at ' + path);
     this.setState('connecting', 'dialing ' + path);
-    const ok = await this.dial(path, token, filesDir);
+    const rpc = this.replaceClient();
+    const ok = await this.dial(rpc, path, token, filesDir);
     this.log('connectExternal: dial ok=' + (ok ? 'true' : 'false'));
-    if (!ok) {
-      this.externalActive = false;
-    }
     return ok;
   }
 
@@ -405,16 +404,15 @@ export class ConcordCore {
     this.usingNative = false;
     this.externalActive = false;
     this.setState('connecting', 'dialing tcp ' + host + ':' + port.toString());
-    this.rpc = new JsonRpcClient();
-    this.attachRpcListeners(this.rpc);
+    const rpc = this.replaceClient();
     try {
-      await this.rpc.connectTcp(host, port, token);
+      await rpc.connectTcp(host, port, token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'tcp connect failed';
-      this.setState('error', msg);
+      this.failDial(rpc, msg);
       return false;
     }
-    return await this.afterHandshake(filesDir);
+    return await this.afterHandshake(rpc, filesDir);
   }
 
   /**
@@ -435,9 +433,7 @@ export class ConcordCore {
         // listener already gone
       }
     }
-    this.rpc.close();
-    this.detachSubs();
-    this.resetEngineStatus();
+    this.replaceClient();
     this.log('releaseLocalForExtension: local listener retired (hadListener=' + (hadListener ? '1' : '0') + ')');
     this.setState('disconnected', 'local core retired for the VPN extension');
   }
@@ -447,9 +443,7 @@ export class ConcordCore {
     this.externalActive = false;
     this.usingNative = false;
     this.publishedSession = false;
-    this.rpc.close();
-    this.detachSubs();
-    this.resetEngineStatus();
+    this.replaceClient();
     this.log('closeExternal: external session dropped');
     this.setState('disconnected', 'VPN extension core closed');
   }
@@ -468,33 +462,52 @@ export class ConcordCore {
     }
   }
 
-  private async dial(path: string, token: string, filesDir: string): Promise<boolean> {
+  private replaceClient(): JsonRpcClient {
     // Drop the previous client silently (its listeners must not fire into this session).
     const previous = this.rpc;
     previous.setNotificationListener(null);
     previous.setDisconnectListener(null);
     previous.close();
+    this.detachSubs();
+    this.resetEngineStatus();
     const client = new JsonRpcClient();
     this.rpc = client;
     this.attachRpcListeners(client);
+    return client;
+  }
+
+  private failDial(client: JsonRpcClient, message: string): void {
+    if (client !== this.rpc) {
+      return;
+    }
+    client.setDisconnectListener(null);
+    client.close();
+    this.externalActive = false;
+    this.setState('error', message);
+  }
+
+  private async dial(client: JsonRpcClient, path: string, token: string, filesDir: string): Promise<boolean> {
     try {
       await client.connectUnix(path, token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ipc connect failed';
       this.log('dial: ipc connect failed: ' + msg);
-      this.externalActive = false;
-      this.setState('error', 'ipc connect failed: ' + msg);
+      this.failDial(client, 'ipc connect failed: ' + msg);
       return false;
     }
-    return await this.afterHandshake(filesDir);
+    return await this.afterHandshake(client, filesDir);
   }
 
   private attachRpcListeners(client: JsonRpcClient): void {
     client.setNotificationListener((method: string, params: Object | null) => {
-      this.onNotification(method, params);
+      if (client === this.rpc && client.connected) {
+        this.onNotification(method, params);
+      }
     });
     client.setDisconnectListener(() => {
-      this.onDisconnect();
+      if (client === this.rpc) {
+        this.onDisconnect();
+      }
     });
   }
 
@@ -507,37 +520,42 @@ export class ConcordCore {
     }
   }
 
-  private async afterHandshake(filesDir: string): Promise<boolean> {
-    // Session flow: core.hello first (protocol range 1..1), then core.init only
-    // when the engine is still `created` (FlClash CoreAction.initCore does the same;
-    // re-initialising a live engine is not wanted, e.g. UI dialling the extension's core).
-    try {
-      const range: RpcParams = new Params().set('min', PROTOCOL_MIN).set('max', PROTOCOL_MAX).build();
-      const client: RpcParams = new Params().set('name', CLIENT_NAME).set('version', CLIENT_VERSION).build();
-      this.helloInfo = await this.rpc.call('core.hello',
-        new Params().set('protocol', range).set('client', client).build());
-    } catch (err) {
-      // hello is answered by the RPC layer; core.init / the first call below will
-      // surface a refusal (e.g. hello_required) with the real error kind.
+  private async afterHandshake(rpc: JsonRpcClient, filesDir: string): Promise<boolean> {
+    if (rpc !== this.rpc || !rpc.connected) {
+      return false;
     }
-    let status: EngineStatus | null = null;
+    // HelloResult already carries the engine status. Never infer "created" from a failed read.
+    let method = 'core.hello';
     try {
-      status = parseEngineStatus(await this.snapshot('engine.state'));
-    } catch (err) {
-      status = null;
-    }
-    if (status === null || status.state === 'created') {
-      try {
-        await this.rpc.call('core.init',
-          new Params().set('home', filesDir).set('sdkInt', CLIENT_SDK_INT).build());
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'core.init failed';
-        this.setState('error', 'core.init failed: ' + msg);
+      const range = new Params().set('min', PROTOCOL_MIN).set('max', PROTOCOL_MAX).build();
+      const client = new Params().set('name', CLIENT_NAME).set('version', CLIENT_VERSION).build();
+      const hello = asRecord(await rpc.call(method, new Params().set('protocol', range).set('client', client).build()));
+      if (rpc !== this.rpc || !rpc.connected) {
         return false;
       }
+      if (hello === null || hello['protocol'] !== PROTOCOL_MAX) {
+        throw new Error('invalid protocol');
+      }
+      const engine = asRecord(hello['engine']);
+      if (engine === null || typeof engine['state'] !== 'string' || engine['state'] === '') {
+        throw new Error('missing engine state');
+      }
+      if (engine['state'] === 'created') {
+        method = 'core.init';
+        await rpc.call(method, new Params().set('home', filesDir).set('sdkInt', CLIENT_SDK_INT).build());
+      }
+    } catch (err) {
+      this.failDial(rpc, method + ' failed: ' + (err instanceof Error ? err.message : 'RPC error'));
+      return false;
     }
-    this.connectedOnce = true;
-    await this.resubscribeAll();
+    if (rpc !== this.rpc || !rpc.connected) {
+      return false;
+    }
+    this.sessionReady = true;
+    await this.resubscribeAll(rpc);
+    if (rpc !== this.rpc || !rpc.connected) {
+      return false;
+    }
     this.log('handshake done: ' + (this.usingNative ? 'in-process core' : 'external core'));
     this.setState('connected', this.usingNative ? 'in-process core' : 'external core');
     return true;
@@ -556,8 +574,7 @@ export class ConcordCore {
     this.publishedSession = false;
     this.externalActive = false;
     this.watchDefs.clear();
-    this.bySub.clear();
-    this.rpc.close();
+    this.replaceClient();
     if (hadNative) {
       this.localRetired = true;
       try {
@@ -569,7 +586,6 @@ export class ConcordCore {
     if (published && dir !== '') {
       CoreSession.clear(dir);
     }
-    this.resetEngineStatus();
     this.log('stop: listener stopped, session cleared (published=' + (published ? '1' : '0') + ')');
     this.setState('disconnected', 'stopped');
   }
@@ -594,19 +610,23 @@ export class ConcordCore {
    */
   async snapshot(method: string, params?: RpcParams | null, timeoutMs: number = WATCH_OPEN_TIMEOUT_MS):
     Promise<Object | null> {
-    const handle = this.rpc.callWithId(method, params, timeoutMs);
+    const rpc = this.rpc;
+    const handle = rpc.callWithId(method, params, timeoutMs);
     if (handle === null) {
       throw new Error('core not connected');
     }
+    const result = await handle.promise;
     try {
-      const result = await handle.promise;
+      if (rpc !== this.rpc || !rpc.connected) {
+        throw new Error('core session closed');
+      }
       const opened: WatchOpen | null = parseWatchOpen(result);
       if (opened === null || !opened.hasSnapshot) {
         return null;
       }
       return opened.snapshot;
     } finally {
-      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+      rpc.notify('$/cancel', new Params().set('id', handle.id).build());
     }
   }
 
@@ -619,13 +639,6 @@ export class ConcordCore {
    */
   private async subscribe(kind: StreamKind, method: string, baseParams: RpcParams | null,
     onSnapshot: (snapshot: Object | null) => void, onEvent: (event: Object) => void): Promise<boolean> {
-    const existing = this.watchDefs.get(kind);
-    if (existing !== undefined && existing.active && existing.sub >= 0 && this.rpc.connected) {
-      return true;
-    }
-    if (existing !== undefined) {
-      this.cancelDef(existing);
-    }
     const params: RpcParams = {};
     if (baseParams !== null) {
       const keys = Object.keys(baseParams);
@@ -634,21 +647,38 @@ export class ConcordCore {
       }
     }
     params['credit'] = 0;
+    const existing = this.watchDefs.get(kind);
+    if (existing !== undefined && existing.active && existing.sub >= 0 && this.rpc.connected &&
+      kind !== 'delayRun' && JSON.stringify(existing.params) === JSON.stringify(params)) {
+      return true;
+    }
+    if (existing !== undefined) {
+      this.cancelDef(existing);
+    }
     const def = new WatchDef(kind, method, params, onSnapshot, onEvent);
     this.watchDefs.set(kind, def);
-    if (!this.rpc.connected) {
+    if (!this.sessionReady || !this.rpc.connected) {
+      if (kind === 'delayRun') {
+        this.unwatch(kind);
+      }
       // Not connected yet: afterHandshake -> resubscribeAll opens it on connect.
       return false;
     }
-    return await this.openWatch(def);
+    const opened = await this.openWatch(def);
+    if (!opened && kind === 'delayRun' && this.watchDefs.get(kind) === def) {
+      this.watchDefs.delete(kind);
+    }
+    return opened;
   }
 
   private async openWatch(def: WatchDef): Promise<boolean> {
     if (!def.active || !this.rpc.connected) {
       return false;
     }
+    const rpc = this.rpc;
+    const resynced = def.resyncing;
     def.resyncing = false;
-    const handle: RpcCallHandle | null = this.rpc.callWithId(def.method, def.params, WATCH_OPEN_TIMEOUT_MS);
+    const handle: RpcCallHandle | null = rpc.callWithId(def.method, def.params, WATCH_OPEN_TIMEOUT_MS);
     if (handle === null) {
       return false;
     }
@@ -659,14 +689,12 @@ export class ConcordCore {
     } catch (err) {
       return false;
     }
-    const opened: WatchOpen | null = parseWatchOpen(result);
-    if (opened === null) {
-      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+    if (rpc !== this.rpc || !rpc.connected || !def.active || def.requestId !== handle.id) {
       return false;
     }
-    if (!def.active || def.requestId !== handle.id) {
-      // Cancelled or superseded while the answer was in flight: release it on the core.
-      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+    const opened: WatchOpen | null = parseWatchOpen(result);
+    if (opened === null) {
+      rpc.notify('$/cancel', new Params().set('id', handle.id).build());
       return false;
     }
     def.sub = opened.sub;
@@ -674,13 +702,16 @@ export class ConcordCore {
     this.bySub.set(opened.sub, def);
     // The watch was opened with credit: 0; grant the initial credit now (FlClash _initialCredit = 4).
     this.rpc.notify('$/credit', new Params().set('sub', opened.sub).set('n', WATCH_INITIAL_CREDIT).build());
+    if (resynced && def.kind === 'events') {
+      def.onEvent(new Params().set('type', 'eventsResynced').build());
+    }
     if (opened.hasSnapshot) {
       def.onSnapshot(opened.snapshot);
     }
     return true;
   }
 
-  private async resubscribeAll(): Promise<void> {
+  private async resubscribeAll(rpc: JsonRpcClient): Promise<void> {
     if (this.watchDefs.size === 0) {
       return;
     }
@@ -689,6 +720,9 @@ export class ConcordCore {
       defs.push(def);
     });
     for (const def of defs) {
+      if (rpc !== this.rpc || !rpc.connected) {
+        return;
+      }
       if (def.active && def.sub < 0) {
         try {
           await this.openWatch(def);
@@ -724,7 +758,10 @@ export class ConcordCore {
   }
 
   private detachSubs(): void {
+    this.sessionReady = false;
     this.bySub.clear();
+    this.watchDefs.delete('delayRun');
+    this.proxyState = emptyProxyGroups();
     this.watchDefs.forEach((def: WatchDef) => {
       def.sub = -1;
       def.requestId = 0;
@@ -755,11 +792,21 @@ export class ConcordCore {
       this.handleResync(def, batch.sub);
       return;
     }
+    const rpc = this.rpc;
     for (const item of batch.data) {
+      if (def.kind === 'delayRun') {
+        const event = asRecord(item);
+        if (event !== null && event['type'] === 'done') {
+          this.unwatch('delayRun');
+        }
+      }
       try {
         def.onEvent(item);
       } catch (err) {
         // a malformed event must not stop the subscription
+      }
+      if (rpc !== this.rpc || this.bySub.get(batch.sub) !== def) {
+        return;
       }
     }
     const n = def.ledger.onBatchDelivered();
@@ -781,9 +828,10 @@ export class ConcordCore {
     if (!def.active) {
       return;
     }
+    const rpc = this.rpc;
     def.resyncing = true;
     setTimeout(() => {
-      if (def.active && def.resyncing) {
+      if (rpc === this.rpc && def.active && def.resyncing) {
         this.openWatch(def).catch(() => {
           // stays in watchDefs; retried on the next reconnect
         });
@@ -815,6 +863,7 @@ export class ConcordCore {
     changesOnly: boolean = false): Promise<boolean> {
     const params = new Params()
       .set('intervalMs', intervalMs)
+      .set('maxBatchMs', 0)
       .set('onlyProxy', onlyProxy)
       .set('changesOnly', changesOnly)
       .build();
@@ -1051,9 +1100,10 @@ export class ConcordCore {
 
   /** Current engine status (snapshot of the `engine.state` stream). */
   async engineState(): Promise<EngineStatus> {
+    const rpc = this.rpc;
     try {
       const status = parseEngineStatus(await this.snapshot('engine.state'));
-      if (status !== null) {
+      if (rpc === this.rpc && rpc.connected && status !== null) {
         this.engineStatus = status;
         return status;
       }

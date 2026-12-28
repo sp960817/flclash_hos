@@ -16,7 +16,7 @@
  * enums/namespaces), so the script copies it to a temp .ts file and lets
  * Node's built-in type stripping load it. Run: node tools/protocol_check.mjs
  */
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -676,6 +676,204 @@ check('warnings: core.lastWarnings shape', () => {
 });
 
 // ---------------------------------------------------------------------------
+check('subscription ids must be unsigned integers without coercion', () => {
+  for (const sub of ['1', true, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    eq(M.parseWatchOpen({ sub }), null);
+    eq(M.parseWatchEvent({ sub }), null);
+  }
+});
+
+// Exercise production RPC, timers, dispatch and reconnect code. Replace kit imports
+// and the socket dial only. Keep the actual length-prefixed JSON request bytes.
+const services = dirname(dirname(sourceEts));
+const source = name => readFileSync(join(services, name + '.ets'), 'utf8')
+  .replace(/^import [^;]+;/gm, '');
+const runtime = join(tempDir, 'session.ts');
+writeFileSync(runtime, [
+  "import * as models from './CoreModels.ts';",
+  'const { ' + Object.keys(M).join(', ') + ' } = models;',
+  'const hilog = { info() {} };',
+  // A deterministic async kit stub lets us close while verification is suspended.
+  'const cryptoFramework = {',
+  '  createRandom: () => ({ generateRandomSync: n => ({ data: new Uint8Array(n) }) }),',
+  '  createSymKeyGenerator: () => ({ convertKey: async b => b }),',
+  '  createMac: () => ({ init() {}, update() {}, doFinal: () => ({ data: new Uint8Array(32) }) })',
+  '};',
+  'const util = { TextEncoder: class { encodeInto(s) { return new TextEncoder().encode(s); } },',
+  '  TextDecoder: { create: () => ({ decodeToString: b => new TextDecoder().decode(b) }) } };',
+  source('JsonRpc'), source('ConcordCore')
+].join('\n'));
+const { ConcordCore, JsonRpcClient, frameBytes } = await import(pathToFileURL(runtime).href);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const clients = [];
+async function dial() {
+  this.isOpen = this.handshakeDone = true;
+  this.sent = [];
+  this.rawSend = async frame => {
+    const bytes = Buffer.from(frame);
+    eq(bytes.readUInt32LE(), bytes.length - 4);
+    this.sent.push(JSON.parse(bytes.subarray(4).toString()));
+  };
+  clients.push(this);
+}
+JsonRpcClient.prototype.connectUnix = dial;
+JsonRpcClient.prototype.connectTcp = dial;
+function receive(rpc, message) {
+  const frame = frameBytes(Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message })));
+  rpc.onChunk(frame.slice(0, 3));
+  rpc.onChunk(frame.slice(3));
+  return tick();
+}
+function reply(rpc, result) {
+  return receive(rpc, { id: rpc.sent.findLast(m => m.id).id, result });
+}
+function event(rpc, sub, data, resync = false) {
+  return receive(rpc, { method: '$/event', params: { sub, data, resync } });
+}
+async function connect(core, state = 'running') {
+  const ready = core.connectExternal('/socket', 'token', '/home');
+  const rpc = clients.at(-1);
+  await tick();
+  eq(rpc.sent[0].method, 'core.hello');
+  await reply(rpc, { protocol: 1, engine: { state } });
+  return { ready, rpc };
+}
+async function sessionCheck(name, test) {
+  const core = new ConcordCore();
+  try {
+    await test(core);
+    passed++;
+  } catch (err) {
+    failures.push(name + ' :: ' + err.stack);
+  } finally {
+    core.stop();
+  }
+}
+await sessionCheck('close during handshake rejects waiter and prevents late proof send', async () => {
+  const rpc = new JsonRpcClient();
+  const sent = [];
+  rpc.rawSend = async bytes => sent.push(bytes.length);
+  const ready = rpc.handshake('token').then(() => 'connected', e => e.message);
+  const verifying = rpc.onHandshakeFrame(new Uint8Array(48));
+  rpc.close();
+  await verifying;
+  eq(await ready, 'client closed');
+  eq(sent, [20]);
+  eq(rpc.connected, false);
+  eq(rpc.handshakeDone, false);
+});
+await sessionCheck('hello refusal cannot lead to init or connected', async core => {
+  const ready = core.connectExternal('/socket', 'token', '/home');
+  const rpc = clients.at(-1);
+  await tick();
+  await receive(rpc, { id: 1, error: { code: -1, message: 'refused' } });
+  eq(await ready, false);
+  eq(core.getState(), 'error');
+  eq(rpc.sent.length, 1);
+  eq(rpc.connected, false);
+});
+await sessionCheck('init only for created, timeout sends cancel', async core => {
+  const { ready, rpc } = await connect(core, 'created');
+  eq(rpc.sent[1].method, 'core.init');
+  eq(rpc.sent[1].params.home, '/home');
+  await reply(rpc, null);
+  ok(await ready);
+  const call = rpc.callWithId('slow', null, 5);
+  eq(await call.promise.catch(e => e.message), 'RPC timeout: slow');
+  eq(rpc.sent.at(-1), { jsonrpc: '2.0', method: '$/cancel', params: { id: call.id } });
+});
+await sessionCheck('superseded hello cannot clobber a new external dial', async core => {
+  const old = core.connectExternal('/old', 'old', '/home');
+  await tick();
+  core.closeExternal();
+  const { ready, rpc } = await connect(core);
+  eq(await old, false);
+  ok(await ready && core.isExternalConnected());
+  eq(rpc.sent.length, 1);
+});
+await sessionCheck('late snapshot cancellation stays on the originating session', async core => {
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const snapshot = core.snapshot('engine.state').catch(() => null);
+  rpc.onRpcFrame(Buffer.from(JSON.stringify({ id: 2, result: { sub: 7, snapshot: { state: 'running' } } })));
+  const next = core.connectTcp('localhost', 1, 'token', '/home');
+  const replacement = clients.at(-1);
+  eq(await snapshot, null);
+  eq(replacement.sent.map(m => m.method), ['core.hello']);
+  await reply(replacement, { protocol: 1, engine: { state: 'running' } });
+  ok(await next);
+});
+await sessionCheck('old open reply and resubscribe loop cannot populate replacement', async core => {
+  await core.watchEvents();
+  await core.watchTraffic();
+  const { ready, rpc } = await connect(core);
+  eq(rpc.sent[1].method, 'events.watch');
+  rpc.onRpcFrame(Buffer.from(JSON.stringify({ id: 2, result: { sub: 8 } })));
+  const next = core.connectTcp('localhost', 1, 'token', '/home');
+  const replacement = clients.at(-1);
+  eq(await ready, false);
+  eq(replacement.sent.map(m => m.method), ['core.hello']);
+  await reply(replacement, { protocol: 1, engine: { state: 'running' } });
+  eq(replacement.sent[1].method, 'events.watch');
+  await reply(replacement, { sub: 8 });
+  eq(replacement.sent.at(-1).method, 'traffic.watch');
+  eq(replacement.sent.at(-1).params.maxBatchMs, 0);
+  await reply(replacement, { sub: 9 });
+  ok(await next);
+});
+await sessionCheck('event gap, fresh credit, filter changes and cancelled reopen', async core => {
+  const seen = [];
+  core.onEvents(e => seen.push(e.type));
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const open = core.watchEvents();
+  eq(rpc.sent.at(-1).params.credit, 0);
+  await reply(rpc, { sub: 7 });
+  ok(await open);
+  eq(rpc.sent.at(-1).params, { sub: 7, n: 4 });
+  await event(rpc, 7, [{ type: 'delay' }]);
+  await event(rpc, 7, []);
+  eq(rpc.sent.at(-1).params, { sub: 7, n: 2 });
+  await event(rpc, 7, [], true);
+  await event(rpc, 7, [{ type: 'late' }]);
+  await sleep(M.WATCH_RESYNC_DELAY_MS + 10);
+  eq(rpc.sent.at(-1).method, 'events.watch');
+  await reply(rpc, { sub: 8 });
+  eq(rpc.sent.at(-1).params, { sub: 8, n: 4 });
+  eq(seen, ['delay', 'eventsResynced']);
+  const changed = core.watchEvents(true, true);
+  eq(rpc.sent.at(-2).method, '$/cancel');
+  eq(rpc.sent.at(-1).params.state, true);
+  await reply(rpc, { sub: 9 });
+  ok(await changed);
+  await event(rpc, 9, [], true);
+  core.unwatch('events');
+  const count = rpc.sent.length;
+  await sleep(M.WATCH_RESYNC_DELAY_MS + 10);
+  eq(rpc.sent.length, count);
+});
+await sessionCheck('delay.run replaces prior run and stops at done without replay', async core => {
+  const seen = [];
+  core.onDelayRun(e => seen.push(e.type));
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const first = core.watchDelayRun(['a']);
+  await reply(rpc, { sub: 1 });
+  ok(await first);
+  const second = core.watchDelayRun(['b']);
+  eq(rpc.sent.at(-1).params.proxies, ['b']);
+  await reply(rpc, { sub: 2 });
+  ok(await second);
+  await event(rpc, 1, [{ type: 'done' }]);
+  await event(rpc, 2, [{ type: 'result', name: 'b', value: 12 }, { type: 'done' }, { type: 'result' }]);
+  eq(seen, ['result', 'done']);
+  core.closeExternal();
+  const next = await connect(core);
+  eq(next.rpc.sent.length, 1);
+  ok(await next.ready);
+});
+
 try {
   rmSync(tempDir, { recursive: true, force: true });
 } catch (err) {
