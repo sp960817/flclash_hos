@@ -41,7 +41,8 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { AppStore } from '../AppStore';
 import { FeatureHost, FeatureState } from './FeatureState';
-import { overrideKeyPatchPath, DEFAULT_USER_AGENTS, DEFAULT_GLOBAL_UA } from '../models/ConfigModels';
+import { overrideKeyPatchPath, DEFAULT_USER_AGENTS, DEFAULT_GLOBAL_UA, isTunNumericListKey }
+  from '../models/ConfigModels';
 
 export const OVERRIDE_DEFAULT_PROFILE: string = 'default';
 export const OVERRIDE_HOSTS_KEY: string = 'hosts';
@@ -235,7 +236,15 @@ export class OverrideState extends FeatureState {
     if (vals === undefined) {
       return;
     }
-    delete vals[key];
+    // ArkTS has no `delete` operator: rebuild the record without `key`.
+    const next: Record<string, Object> = {};
+    const ks: string[] = Object.keys(vals);
+    for (let i = 0; i < ks.length; i++) {
+      if (ks[i] !== key) {
+        next[ks[i]] = vals[ks[i]];
+      }
+    }
+    this.profiles[id] = next;
     this.save();
     this.render();
   }
@@ -243,7 +252,7 @@ export class OverrideState extends FeatureState {
   clearProfile(profileId: string): void {
     this.ensureLoaded();
     const id: string = this.normalizeProfileId(profileId);
-    delete this.profiles[id];
+    this.profiles[id] = {};
     this.save();
     this.render();
   }
@@ -336,10 +345,14 @@ export class OverrideState extends FeatureState {
         pushReplace(patch, overrideKeyPatchPath(k), vals[k]);
       }
     }
-    // 2. tun (ProfileTun override keys)
+    // 2. tun (ProfileTun override keys; uid / port lists are numbers in FlClash)
     for (const k of keys) {
       if (k.indexOf('tun.') === 0) {
-        pushReplace(patch, overrideKeyPatchPath(k), vals[k]);
+        let tv: Object = vals[k];
+        if (isTunNumericListKey(k) && Array.isArray(tv)) {
+          tv = toNumberList(tv as Object[]);
+        }
+        pushReplace(patch, overrideKeyPatchPath(k), tv);
       }
     }
     // 3. sniffer (nested sniff groups become `/sniffer/sniff/<PROTO>` objects)
@@ -417,6 +430,18 @@ function nonEmptyList(value: Object): boolean {
     return (value as Object[]).length > 0;
   }
   return value !== null && value !== undefined && value !== '';
+}
+
+/** ['80', '443'] → [80, 443] (FlClash ProfileTun includeUid / excludeSrcPort … are int lists). */
+function toNumberList(list: Object[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const n: number = Number(list[i]);
+    if (isFinite(n)) {
+      out.push(Math.floor(n));
+    }
+  }
+  return out;
 }
 
 /** "1.2.3.4 5.6.7.8" / "1.2.3.4, 5.6.7.8" → ['1.2.3.4', '5.6.7.8'] (FlClash splitByMultipleSeparators). */

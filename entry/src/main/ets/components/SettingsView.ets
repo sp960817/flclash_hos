@@ -119,15 +119,6 @@ export struct SettingsView {
     return this.coreState !== '' ? this.coreState : 'disconnected';
   }
 
-  private overrideCount(): string {
-    const keys: string[] = [];
-    const d: OverrideState = OverrideState.get();
-    if (d.keysOf('').length > 0) {
-      keys.push('default');
-    }
-    return keys.length > 0 ? '✓' : '';
-  }
-
   @Builder
   statusCard() {
     Card({ inset: 14, fill: 'container' }) {

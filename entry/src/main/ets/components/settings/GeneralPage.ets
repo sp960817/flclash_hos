@@ -231,8 +231,29 @@ export struct GeneralPage {
     return this.overrides.has(this.pid(), key);
   }
 
+  /**
+   * The core exposes unifiedDelay / tcpConcurrent / ipv6 through config.patch
+   * as well: mirror those general override keys straight to the core so the
+   * change takes effect before the next Recipe apply.
+   */
+  private mirrorOverrideToCore(key: string, value: Object): void {
+    const p: Record<string, Object> = {};
+    if (key === 'general.unified-delay') {
+      p['unifiedDelay'] = value === true;
+    } else if (key === 'general.tcp-concurrent') {
+      p['tcpConcurrent'] = value === true;
+    } else if (key === 'general.ipv6') {
+      p['ipv6'] = value === true;
+    } else {
+      return;
+    }
+    this.state.patch(p, key);
+  }
+
   private onOverrideChange(next: FormField): void {
-    this.overrides.set(this.pid(), next.id, overrideValueOf(next));
+    const v: Object = overrideValueOf(next);
+    this.overrides.set(this.pid(), next.id, v);
+    this.mirrorOverrideToCore(next.id, v);
     this.rev = this.rev + 1;
   }
 
@@ -240,7 +261,9 @@ export struct GeneralPage {
     if (this.overrides.has(this.pid(), spec.key)) {
       this.overrides.remove(this.pid(), spec.key);
     } else {
-      this.overrides.set(this.pid(), spec.key, overrideDefaultValue('general', spec));
+      const v: Object = overrideDefaultValue('general', spec);
+      this.overrides.set(this.pid(), spec.key, v);
+      this.mirrorOverrideToCore(spec.key, v);
     }
     this.rev = this.rev + 1;
   }

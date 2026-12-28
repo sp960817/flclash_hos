@@ -12,7 +12,6 @@ import { SettingsStore } from '../../services/SettingsStore';
 import { Card } from '../common/Card';
 import { SectionHeader } from '../common/SectionHeader';
 import { SwitchRow } from '../common/SwitchRow';
-import { EmptyState } from '../common/EmptyState';
 
 const ON_DEMAND_PREF: string = 'settings.onDemand';
 
@@ -20,10 +19,10 @@ const ON_DEMAND_PREF: string = 'settings.onDemand';
 export struct OnDemandPage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
-  @State enabled: boolean = false;
+  @State onDemandOn: boolean = false;
 
   aboutToAppear(): void {
-    this.enabled = SettingsStore.get().getBoolean(ON_DEMAND_PREF, false);
+    this.onDemandOn = SettingsStore.get().getBoolean(ON_DEMAND_PREF, false);
   }
 
   build() {
@@ -35,9 +34,9 @@ export struct OnDemandPage {
             SwitchRow({
               title: Strings.t(K.onDemand),
               subtitle: 'saved locally only — HarmonyOS starts the VPN from the app',
-              isOn: this.enabled,
+              isOn: this.onDemandOn,
               onToggle: (v: boolean) => {
-                this.enabled = v;
+                this.onDemandOn = v;
                 SettingsStore.get().setBoolean(ON_DEMAND_PREF, v);
               }
             })
