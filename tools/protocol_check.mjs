@@ -693,6 +693,11 @@ writeFileSync(runtime, [
   "import * as models from './CoreModels.ts';",
   'const { ' + Object.keys(M).join(', ') + ' } = models;',
   'const hilog = { info() {} };',
+  'const native = { bridgeVersion: () => "test", startCore: () => 0, listenStart: () => 0, listenStop() {} };',
+  'export const publications = [];',
+  'const CoreSession = { socketPath: () => "/test", clear() {}, write: dir => !!publications.push(dir) };',
+  'const RecipeHooks = { forApply: r => ({ ...r, applied: true }),',
+  '  applyOptions: () => ({ testOption: true }), tailscaleInbound: () => ({ enabled: true }) };',
   // A deterministic async kit stub lets us close while verification is suspended.
   'const cryptoFramework = {',
   '  createRandom: () => ({ generateRandomSync: n => ({ data: new Uint8Array(n) }) }),',
@@ -703,7 +708,7 @@ writeFileSync(runtime, [
   '  TextDecoder: { create: () => ({ decodeToString: b => new TextDecoder().decode(b) }) } };',
   source('JsonRpc'), source('ConcordCore')
 ].join('\n'));
-const { ConcordCore, JsonRpcClient, frameBytes } = await import(pathToFileURL(runtime).href);
+const { ConcordCore, JsonRpcClient, frameBytes, publications } = await import(pathToFileURL(runtime).href);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const clients = [];
@@ -852,6 +857,91 @@ await sessionCheck('event gap, fresh credit, filter changes and cancelled reopen
   const count = rpc.sent.length;
   await sleep(M.WATCH_RESYNC_DELAY_MS + 10);
   eq(rpc.sent.length, count);
+});
+await sessionCheck('owner publishes only after successful init', async core => {
+  const ready = core.startLocal('/home', true);
+  const rpc = clients.at(-1);
+  await tick();
+  eq(publications, []);
+  await reply(rpc, { protocol: 1, engine: { state: 'created' } });
+  eq(publications, []);
+  await reply(rpc, null);
+  ok(await ready);
+  eq(publications, ['/home']);
+});
+await sessionCheck('apply hooks affect compose and leave preview unchanged', async core => {
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const recipe = { profileId: 9 };
+  const applying = core.applyCompose(recipe, { select: 'a' });
+  eq(rpc.sent.at(-1).params.source.compose, {
+    compose: { profileId: 9, applied: true }, selection: { select: 'a' },
+    options: { testOption: true }, tailscaleInbound: { enabled: true }
+  });
+  await reply(rpc, {});
+  await applying;
+  const preview = core.previewProfile(recipe);
+  eq(rpc.sent.at(-1).params, { compose: { profileId: 9 } });
+  await reply(rpc, {});
+  await preview;
+});
+await sessionCheck('failed resync retries and delivers a single gap marker', async core => {
+  const seen = [];
+  core.onEvents(e => seen.push(e.type));
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const open = core.watchEvents();
+  await reply(rpc, { sub: 1 });
+  ok(await open);
+  await event(rpc, 1, [], true);
+  await sleep(M.WATCH_RESYNC_DELAY_MS + 10);
+  const failed = rpc.sent.at(-1);
+  eq(failed.method, 'events.watch');
+  await receive(rpc, { id: failed.id, error: { code: -1, message: 'temporary' } });
+  eq(seen, []);
+  await sleep(2 * M.WATCH_RESYNC_DELAY_MS + 10);
+  eq(rpc.sent.at(-1).id, failed.id + 1);
+  await reply(rpc, { sub: 2 });
+  await event(rpc, 2, [{ type: 'delay' }]);
+  eq(seen, ['eventsResynced', 'delay']);
+});
+await sessionCheck('refresh keeps explicit log filter across reconnect', async core => {
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  const open = core.watchLogs('debug', true);
+  await reply(rpc, { sub: 1 });
+  ok(await open);
+  core.closeExternal();
+  const next = await connect(core);
+  eq(next.rpc.sent.at(-1).params, { level: 'debug', ignoreLogLevel: true, credit: 0 });
+  await reply(next.rpc, { sub: 2 });
+  ok(await next.ready);
+  const count = next.rpc.sent.length;
+  const ensure = core.watchLogs();
+  eq(next.rpc.sent.length, count);
+  ok(await ensure);
+  core.unwatch('logs');
+  const restore = core.watchLogs();
+  eq(next.rpc.sent.at(-1).params, { credit: 0 });
+  await reply(next.rpc, { sub: 3 });
+  ok(await restore);
+});
+await sessionCheck('log and DNS loss are visible without dropping data or stalling credit', async core => {
+  const logs = [], dns = [];
+  core.onLog(e => logs.push(e.text));
+  core.onDns(e => dns.push(e.domain));
+  const { ready, rpc } = await connect(core);
+  ok(await ready);
+  for (const sub of [1, 2]) {
+    const open = sub === 1 ? core.watchLogs() : core.watchDns();
+    await reply(rpc, { sub });
+    ok(await open);
+    await receive(rpc, { method: '$/event', params: { sub, dropped: 3, data: [] } });
+    await event(rpc, sub, [sub === 1 ? { text: 'survivor' } : { domain: 'example.org' }]);
+    eq(rpc.sent.at(-1).params, { sub, n: 2 });
+  }
+  eq(logs, ['log.watch dropped 3 records', 'survivor', 'dns.watch dropped 3 records']);
+  eq(dns, ['example.org']);
 });
 await sessionCheck('delay.run replaces prior run and stops at done without replay', async core => {
   const seen = [];

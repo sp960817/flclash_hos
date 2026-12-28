@@ -29,6 +29,7 @@ import native from 'libconcordbridge.so';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { JsonRpcClient, RpcCallHandle, RpcParams, bytesToHex } from './JsonRpc';
+import { RecipeHooks } from './Recipe';
 import { CoreSession } from './CoreSession';
 import {
   ConnectionDelta,
@@ -313,7 +314,7 @@ export class ConcordCore {
   /**
    * Starts the core in this process (NAPI) and dials its RPC listener.
    * `publishSession` (VPN extension only) writes filesDir/concord-session.json
-   * as soon as the listener is up so the UI process can `connectExternal`.
+   * after hello/init so the UI cannot race the owner to initialize the engine.
    * A concord core listens once per process: after `stop()` /
    * `releaseLocalForExtension()` this returns false with a detail saying so.
    */
@@ -361,19 +362,18 @@ export class ConcordCore {
     }
     this.usingNative = true;
     this.externalActive = false;
-    this.publishedSession = publishSession;
-    if (publishSession) {
-      const wrote = CoreSession.write(filesDir, this.socketPath, this.token);
-      this.log('startLocal: session file written=' + (wrote ? 'true' : 'false'));
-    }
+    this.publishedSession = false;
     const rpc = this.replaceClient();
     const ok = await this.dial(rpc, this.socketPath, this.token, filesDir);
     this.log('startLocal: dial ok=' + (ok ? 'true' : 'false'));
-    if (!ok && publishSession && rpc === this.rpc) {
-      this.publishedSession = false;
-      CoreSession.clear(filesDir);
+    if (!ok || rpc !== this.rpc || !rpc.connected) {
+      return false;
     }
-    return ok;
+    if (publishSession) {
+      this.publishedSession = CoreSession.write(filesDir, this.socketPath, this.token);
+      this.log('startLocal: session file written=' + (this.publishedSession ? 'true' : 'false'));
+    }
+    return true;
   }
 
   /** Dials an externally owned listener (the VPN extension's core). */
@@ -648,9 +648,9 @@ export class ConcordCore {
     }
     params['credit'] = 0;
     const existing = this.watchDefs.get(kind);
-    if (existing !== undefined && existing.active && existing.sub >= 0 && this.rpc.connected &&
+    if (existing !== undefined && existing.active && (existing.sub >= 0 || existing.resyncing) && this.rpc.connected &&
       kind !== 'delayRun' && JSON.stringify(existing.params) === JSON.stringify(params)) {
-      return true;
+      return existing.sub >= 0;
     }
     if (existing !== undefined) {
       this.cancelDef(existing);
@@ -677,7 +677,6 @@ export class ConcordCore {
     }
     const rpc = this.rpc;
     const resynced = def.resyncing;
-    def.resyncing = false;
     const handle: RpcCallHandle | null = rpc.callWithId(def.method, def.params, WATCH_OPEN_TIMEOUT_MS);
     if (handle === null) {
       return false;
@@ -687,6 +686,9 @@ export class ConcordCore {
     try {
       result = await handle.promise;
     } catch (err) {
+      if (rpc === this.rpc && def.requestId === handle.id) {
+        def.requestId = 0;
+      }
       return false;
     }
     if (rpc !== this.rpc || !rpc.connected || !def.active || def.requestId !== handle.id) {
@@ -694,9 +696,11 @@ export class ConcordCore {
     }
     const opened: WatchOpen | null = parseWatchOpen(result);
     if (opened === null) {
+      def.requestId = 0;
       rpc.notify('$/cancel', new Params().set('id', handle.id).build());
       return false;
     }
+    def.resyncing = false;
     def.sub = opened.sub;
     def.ledger.reset();
     this.bySub.set(opened.sub, def);
@@ -793,6 +797,21 @@ export class ConcordCore {
       return;
     }
     const rpc = this.rpc;
+    // DropOldest (log.watch and dns.watch) reports missing records, not an
+    // ended stream. Keep the surviving data and credit even for an empty batch.
+    if (batch.dropped > 0) {
+      const warning: LogEntry = {
+        level: 'warning', time: Date.now(), text: def.method + ' dropped ' + batch.dropped.toString() + ' records'
+      };
+      try {
+        this.emitLog(warning);
+      } catch (err) {
+        this.log(warning.text);
+      }
+      if (rpc !== this.rpc || this.bySub.get(batch.sub) !== def) {
+        return;
+      }
+    }
     for (const item of batch.data) {
       if (def.kind === 'delayRun') {
         const event = asRecord(item);
@@ -828,15 +847,26 @@ export class ConcordCore {
     if (!def.active) {
       return;
     }
-    const rpc = this.rpc;
     def.resyncing = true;
+    this.scheduleResync(this.rpc, def, WATCH_RESYNC_DELAY_MS);
+  }
+
+  private canResync(rpc: JsonRpcClient, def: WatchDef): boolean {
+    return rpc === this.rpc && rpc.connected && def.active && def.resyncing &&
+      this.watchDefs.get(def.kind) === def && def.sub < 0 && def.requestId === 0;
+  }
+
+  private scheduleResync(rpc: JsonRpcClient, def: WatchDef, delay: number): void {
     setTimeout(() => {
-      if (rpc === this.rpc && def.active && def.resyncing) {
-        this.openWatch(def).catch(() => {
-          // stays in watchDefs; retried on the next reconnect
-        });
+      if (!this.canResync(rpc, def)) {
+        return;
       }
-    }, WATCH_RESYNC_DELAY_MS);
+      this.openWatch(def).catch(() => false).then((opened: boolean) => {
+        if (!opened && this.canResync(rpc, def)) {
+          this.scheduleResync(rpc, def, Math.min(delay * 2, 5000));
+        }
+      });
+    }, delay);
   }
 
   // ---- streams ------------------------------------------------------------
@@ -902,6 +932,15 @@ export class ConcordCore {
   }
 
   async watchLogs(level?: string, ignoreLogLevel: boolean = false): Promise<boolean> {
+    // refreshAll ensures logging exists. Only an explicit replacement (or restoreLogs
+    // after unwatch) should change a filter selected in LogsView.
+    const existing = this.watchDefs.get('logs');
+    if (level === undefined && !ignoreLogLevel && existing !== undefined && existing.active) {
+      if (existing.sub >= 0 || existing.resyncing || existing.requestId > 0 || !this.sessionReady) {
+        return existing.sub >= 0;
+      }
+      return await this.openWatch(existing);
+    }
     const p = new Params();
     if (level !== undefined && level !== '') {
       p.set('level', level);
@@ -1175,10 +1214,10 @@ export class ConcordCore {
    */
   async applyCompose(recipe: RpcParams, selection: Record<string, Object>): Promise<Object | null> {
     const compose: RpcParams = new Params()
-      .set('compose', recipe)
+      .set('compose', RecipeHooks.forApply(recipe))
       .set('selection', selection)
-      .set('options', new Params().build())
-      .set('tailscaleInbound', new Params().build())
+      .set('options', RecipeHooks.applyOptions())
+      .set('tailscaleInbound', RecipeHooks.tailscaleInbound())
       .build();
     const source: RpcParams = new Params().set('compose', compose).build();
     return await this.rpc.call('config.apply', new Params().set('source', source).build(), 30000);
