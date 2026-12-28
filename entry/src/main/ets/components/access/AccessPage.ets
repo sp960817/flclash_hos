@@ -537,8 +537,8 @@ export struct AccessPage {
             .padding({ left: 16, right: 16, top: 12 })
           }
 
-          SectionHeader({ title: Strings.t(K.appAccessControl), inset: 18 })
           Column() {
+            SectionHeader({ title: Strings.t(K.appAccessControl), inset: 4 })
             SearchField({
               text: this.query,
               placeholder: Strings.t(K.search),

@@ -204,8 +204,8 @@ export struct DeveloperPage {
           .padding({ left: 16, right: 16, top: 8 })
 
           if (this.developerMode) {
-            SectionHeader({ title: Strings.t(K.options), inset: 18 })
             Column() {
+              SectionHeader({ title: Strings.t(K.options), inset: 4 })
               Card({ inset: 12 }) {
                 Column() {
                   ListRow({

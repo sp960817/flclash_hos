@@ -116,21 +116,18 @@ struct ToolsViewBody {
   @Builder
   section(title: string, rows: ToolRow[]) {
     Column() {
-      SectionHeader({ title: title, inset: 18 })
-      Column() {
-        Card({ inset: 12, cornerRadius: 20 }) {
-          Column() {
-            ForEach(rows, (row: ToolRow) => {
-              this.rowItem(row)
-            }, (row: ToolRow) => row.label)
-          }
-          .width('100%')
+      SectionHeader({ title: title, inset: 4 })
+      Card({ inset: 12, cornerRadius: 20 }) {
+        Column() {
+          ForEach(rows, (row: ToolRow) => {
+            this.rowItem(row)
+          }, (row: ToolRow) => row.label)
         }
+        .width('100%')
       }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
     }
     .width('100%')
+    .padding({ left: 16, right: 16 })
   }
 
   build() {

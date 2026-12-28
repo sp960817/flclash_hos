@@ -149,7 +149,7 @@ export struct CheckUpdatePage {
   build() {
     Scroll() {
       Column() {
-        SectionHeader({ title: Strings.t(K.update), inset: 18 })
+        SectionHeader({ title: Strings.t(K.update), inset: 4 })
         Column({ space: 10 }) {
           Card({ inset: 12 }) {
             Row({ space: 12 }) {
@@ -284,10 +284,9 @@ export struct CheckUpdatePage {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16 })
       }
       .width('100%')
-      .padding({ bottom: 28 })
+      .padding({ left: 16, right: 16, bottom: 28 })
     }
     .width('100%')
     .height('100%')

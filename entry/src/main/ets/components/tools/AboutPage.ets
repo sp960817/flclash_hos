@@ -332,8 +332,8 @@ export struct AboutPage {
         .padding({ top: 16, bottom: 8 })
 
         // ---- update prefs ---------------------------------------------------
-        SectionHeader({ title: Strings.t(K.update), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.update), inset: 4 })
           Card({ inset: 12 }) {
             Column() {
               Row({ space: 12 }) {
@@ -389,8 +389,8 @@ export struct AboutPage {
         .padding({ left: 16, right: 16 })
 
         // ---- links ----------------------------------------------------------
-        SectionHeader({ title: Strings.t(K.more), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.more), inset: 4 })
           Card({ inset: 12 }) {
             Column() {
               ForEach(this.links(), (link: AboutLink) => {
@@ -404,8 +404,8 @@ export struct AboutPage {
         .padding({ left: 16, right: 16 })
 
         // ---- contributors ---------------------------------------------------
-        SectionHeader({ title: Strings.t(K.otherContributors), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.otherContributors), inset: 4 })
           Card({ inset: 12 }) {
             Column() {
               ForEach(this.contributorNames(), (name: string) => {

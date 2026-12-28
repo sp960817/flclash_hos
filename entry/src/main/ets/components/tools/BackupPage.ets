@@ -482,8 +482,8 @@ export struct BackupPage {
           }
 
           // ---- Remote (WebDAV) -------------------------------------------
-          SectionHeader({ title: Strings.t(K.remote), inset: 18 })
           Column() {
+            SectionHeader({ title: Strings.t(K.remote), inset: 4 })
             if (this.editing) {
               this.davForm()
             } else if (!this.hasDav) {
@@ -496,8 +496,8 @@ export struct BackupPage {
           .padding({ left: 16, right: 16 })
 
           // ---- Local ------------------------------------------------------
-          SectionHeader({ title: Strings.t(K.local), inset: 18 })
           Column() {
+            SectionHeader({ title: Strings.t(K.local), inset: 4 })
             Card({ inset: 12 }) {
               Column() {
                 ListRow({
