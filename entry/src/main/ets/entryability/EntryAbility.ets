@@ -1,6 +1,7 @@
 import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { AppStore } from '../services/AppStore';
+import { installIntegrationHooks } from '../services/IntegrationHooks';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
@@ -11,6 +12,9 @@ export default class EntryAbility extends UIAbility {
     AppStore.get().init(this.context.filesDir, 'ui').catch(() => {
       // store surfaces the failure state itself
     });
+    // Integration: WS2 OverrideState → WS3 RecipeHooks override provider.
+    // Call after init() has bound filesDir so OverrideState loads overrides.json.
+    installIntegrationHooks();
   }
 
   onForeground(): void {

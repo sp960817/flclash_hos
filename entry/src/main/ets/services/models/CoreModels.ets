@@ -1034,8 +1034,10 @@ export interface GeoStats {
 }
 
 export interface MitmStats {
-  captureBytes?: number;
-  bodyBytes?: number;
+  /** concord schema: `capture_bytes: Option<Budget>` (crates/proto/src/types/stats.rs). */
+  captureBytes?: Budget;
+  /** concord schema: `body_bytes: Option<Budget>`. */
+  bodyBytes?: Budget;
   cachedLeafCount?: number;
   cachedLeafDerBytes?: number;
 }
@@ -1166,10 +1168,10 @@ export function parseCoreStats(value: Object | null): CoreStats {
   const mitm = asRecord(rec['mitm']);
   if (mitm !== null) {
     const m: MitmStats = {};
-    const capture = recOptNum(mitm, 'captureBytes');
-    if (capture !== undefined) { m.captureBytes = capture; }
-    const body = recOptNum(mitm, 'bodyBytes');
-    if (body !== undefined) { m.bodyBytes = body; }
+    const capture = parseBudget(mitm['captureBytes']);
+    if (capture !== null) { m.captureBytes = capture; }
+    const body = parseBudget(mitm['bodyBytes']);
+    if (body !== null) { m.bodyBytes = body; }
     const leaves = recOptNum(mitm, 'cachedLeafCount');
     if (leaves !== undefined) { m.cachedLeafCount = leaves; }
     const der = recOptNum(mitm, 'cachedLeafDerBytes');

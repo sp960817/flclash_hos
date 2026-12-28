@@ -179,10 +179,10 @@ export struct MemoryDetailPage {
       if (s.mitm !== undefined) {
         this.sectionTitle(Strings.t(K.mitm))
         if (s.mitm.captureBytes !== undefined) {
-          this.kv('Capture', formatBytes(s.mitm.captureBytes))
+          this.kv('Capture', budgetText(s.mitm.captureBytes.used, s.mitm.captureBytes.limit))
         }
         if (s.mitm.bodyBytes !== undefined) {
-          this.kv('Bodies', formatBytes(s.mitm.bodyBytes))
+          this.kv('Bodies', budgetText(s.mitm.bodyBytes.used, s.mitm.bodyBytes.limit))
         }
         if (s.mitm.cachedLeafCount !== undefined) {
           this.kv('Cached leaves', s.mitm.cachedLeafCount.toString())

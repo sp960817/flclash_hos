@@ -461,6 +461,12 @@ check('core.stats: {rss:42} (rpc.rs) and detail view fields', () => {
     process: { rssAnonBytes: 100, rssFileBytes: 200, physicalFootprintBytes: 300 },
     geo: { ipSourceBytes: 10, siteCount: 3 },
     connections: { open: 4, udpFlows: 5, natSlots: 6, recordEstimatedBytes: 7 },
+    mitm: {
+      captureBytes: { used: 21, limit: 22 },
+      bodyBytes: { used: 23, limit: 24 },
+      cachedLeafCount: 3,
+      cachedLeafDerBytes: 25
+    },
     dns: { mainCache: { used: 1, limit: 2 }, cacheEntries: 8, fakeIpV4: { used: 0, limit: 100 } },
     rules: { mainTableBytes: 9, mainCount: 10 },
     sharedIdleBytes: 11,
@@ -482,6 +488,10 @@ check('core.stats: {rss:42} (rpc.rs) and detail view fields', () => {
   eq(detail.tailscale.goBytes, 12);
   eq(detail.sharedIdleBytes, 11);
   eq(detail.geo.siteCount, 3);
+  eq(detail.mitm.captureBytes, { used: 21, limit: 22 }, 'mitm.captureBytes is a Budget {used, limit}');
+  eq(detail.mitm.bodyBytes, { used: 23, limit: 24 }, 'mitm.bodyBytes is a Budget {used, limit}');
+  eq(detail.mitm.cachedLeafCount, 3);
+  eq(detail.mitm.cachedLeafDerBytes, 25);
 });
 check('config.general: full GeneralState wire sample (proto tests general_state())', () => {
   const state = M.parseGeneralState({

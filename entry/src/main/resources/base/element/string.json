@@ -3,6 +3,8 @@
     {"name": "app_name", "value": "FlClash"},
     {"name": "module_desc", "value": "FlClash native client for HarmonyOS"},
     {"name": "vpn_reason", "value": "Used to establish the VPN connection and route device traffic"},
+    {"name": "permission_camera_reason", "value": "Scan profile QR codes from subscriptions"},
+    {"name": "permission_pasteboard_reason", "value": "Paste profile links copied to the clipboard"},
     {"name": "nav_dashboard", "value": "Dashboard"},
     {"name": "nav_proxies", "value": "Proxies"},
     {"name": "nav_profiles", "value": "Profiles"},

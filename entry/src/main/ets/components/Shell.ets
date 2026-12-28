@@ -15,7 +15,8 @@ import { SubPageArg, SubPageEntry, SubPageRegistry } from '../services/SubPageRe
 import { registerBuiltInPages } from './SubPageBuilders';
 import { registerAppSubPages } from '../pages/SubPages';
 import { MoreSheet } from './MoreSheet';
-import { ToolsPlaceholder, ToolsPlaceholderParams } from './ToolsPlaceholder';
+import { ToolsView, ToolsViewParams } from './ToolsView';
+import { ToolsNav } from './tools/ToolsNav';
 import { DashboardView } from './DashboardView';
 import { ProxiesView } from './ProxiesView';
 import { ProfilesView } from './ProfilesView';
@@ -63,10 +64,16 @@ export struct Shell {
     this.bootTheme();
     registerBuiltInPages();
     registerAppSubPages();
+    // WS9 pages push through ToolsNav (About → Check update, …): bind it to the
+    // shell stack so pushes from nested pages reach the real sub-page stack.
+    ToolsNav.setHandler((route: string) => {
+      this.push(route);
+    });
     ShellBack.set(() => this.handleBack());
   }
 
   aboutToDisappear(): void {
+    ToolsNav.setHandler(null);
     ShellBack.set(null);
   }
 
@@ -117,20 +124,10 @@ export struct Shell {
     ];
   }
 
-  private toolsParams(): ToolsPlaceholderParams {
-    const p: ToolsPlaceholderParams = new ToolsPlaceholderParams();
+  private toolsParams(): ToolsViewParams {
+    const p: ToolsViewParams = new ToolsViewParams();
     p.title = Strings.t(K.tools);
     p.moreTitle = Strings.t(K.more);
-    p.requestsLabel = Strings.t(K.requests);
-    p.resourcesLabel = Strings.t(K.resources);
-    p.logsLabel = Strings.t(K.logs);
-    p.usageLabel = Strings.t(K.trafficUsage);
-    p.settingsTitle = Strings.t(K.settings);
-    p.themeLabel = Strings.t(K.theme);
-    p.languageLabel = Strings.t(K.language);
-    p.settingsLabel = Strings.t(K.settings);
-    p.otherTitle = Strings.t(K.other);
-    p.rulesLabel = Strings.t(K.rules);
     p.onOpenMore = () => {
       this.moreVisible = true;
     };
@@ -152,9 +149,12 @@ export struct Shell {
   }
 
   private push(route: string, param: string = ''): void {
-    if (!SubPageRegistry.get().has(route)) {
+    if (route === '') {
       return;
     }
+    // Unknown ids still open a placeholder page (EmptyState "service coming
+    // soon", title = route id) instead of silently doing nothing — same
+    // degradation as WS3's RouteHost.missing().
     this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
       this.stack.push(new SubPageArg(route, param));
     });
@@ -187,7 +187,7 @@ export struct Shell {
   private topTitle(): string {
     const entry: SubPageEntry | null = this.topEntry();
     if (entry === null) {
-      return '';
+      return this.stack.length > 0 ? this.topArg().route : '';
     }
     return Strings.t(entry.titleKey);
   }
@@ -252,7 +252,7 @@ export struct Shell {
       .transition(this.tabEffect())
     } else {
       Stack() {
-        ToolsPlaceholder(this.toolsParams())
+        ToolsView(this.toolsParams())
       }
       .width('100%')
       .height('100%')
@@ -334,6 +334,11 @@ export struct Shell {
       Stack() {
         if (this.topEntry() !== null) {
           this.subPageBody(this.topEntry() as SubPageEntry)
+        } else if (this.stack.length > 0) {
+          EmptyState({
+            title: this.topArg().route,
+            description: Strings.t(K.serviceComingSoon)
+          })
         }
       }
       .width('100%')

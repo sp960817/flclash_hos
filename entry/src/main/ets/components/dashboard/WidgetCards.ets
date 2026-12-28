@@ -13,6 +13,7 @@ import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { DashboardState } from '../../services/state/DashboardState';
+import { ProfilesState } from '../../services/state/ProfilesState';
 import { flagEmoji, groupCount, speedText, trafficText } from '../../services/models/DashboardModels';
 import { ProfileItem, ProxyGroup, ProxyNode } from '../../services/Models';
 import { isEngineRunning } from '../../services/models/CoreModels';
@@ -572,7 +573,9 @@ export struct ProfilesCard {
     if (item.id === this.store.selectedProfileId) {
       return;
     }
-    this.store.applyProfile(item.id).then(() => {
+    // WS3's recipe-aware apply (source + script/providers + override patch), so a
+    // quick switch from the dashboard behaves like the Profiles tab.
+    ProfilesState.ensure().applyProfile(item.id).then(() => {
       this.store.notify();
     }).catch(() => {
       // applyProfile records its failure in lastApplyError

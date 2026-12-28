@@ -31,12 +31,33 @@
  *      - builder:  wrapBuilder(<global @Builder function>) (null -> placeholder page)
  *      - icon:     Resource or null
  *
- *   Re-registering an id replaces the entry, so a workstream may also override a
- *   built-in placeholder (e.g. 'usage', 'resources') by registering its own id
- *   with the same route string.
+ * Re-registering an id replaces the entry, so a workstream may also override a
+ * built-in placeholder (e.g. 'usage', 'resources') by registering its own id
+ * with the same route string.
  */
 import { SubPageRegistry } from '../services/SubPageRegistry';
+import { registerWs2Pages } from '../components/settings/register';
+import { registerWs3Pages } from '../components/profiles/register';
+import { registerWs3bPages } from '../components/editor/register';
+import { registerWs4Pages } from '../components/proxies/register';
+import { registerWs5Pages } from '../components/requests/register';
+import { registerWs6Pages } from '../components/dashboard/register';
+import { registerWs7Pages } from '../components/mitm/register';
+import { registerWs8Pages } from '../components/mesh/register';
+import { registerWs9Pages } from '../components/tools/register';
 
 export function registerAppSubPages(): void {
   // ---- APPEND-ONLY route registrations below (one per workstream) ----
+  // Wave-2 workstreams, registered in landing order after the WS1 built-ins so
+  // later registers override the shell placeholders ('resources', 'usage',
+  // 'requests', 'tools'). Every register*Pages() is idempotent.
+  registerWs2Pages(); // settings: general, tun, tun_override, dns, sniffer, ntp, hosts, user_agents, port, ondemand, general_override
+  registerWs3Pages(); // profiles: profile_edit, profile_preview, profile_override, profile_resources, resources (override)
+  registerWs3bPages(); // editors: editor, rule_form, filter_form, custom_profile
+  registerWs4Pages(); // proxies: proxies_providers
+  registerWs5Pages(); // requests: requests (override), requests_memory, connection_detail, dns_query, exchange_detail
+  registerWs6Pages(); // dashboard/usage/ip: dashboard_edit, usage (override), ip_quality
+  registerWs7Pages(); // mitm: mitm, mitm_module_editor, mitm_exchanges
+  registerWs8Pages(); // mesh: tailscale, tailscale_status
+  registerWs9Pages(); // tools: tools, backup, access, about, disclaimer, developer, check_update
 }

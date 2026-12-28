@@ -24,6 +24,7 @@
  * Idempotent: calling it twice re-registers the same entries.
  */
 import { SubPageArg, SubPageRegistry } from '../../services/SubPageRegistry';
+import { AppStore } from '../../services/AppStore';
 import { K } from '../../services/Strings';
 import { Ws2Bodies, Ws2PageHost } from './Ws2Nav';
 import { GeneralPage } from './GeneralPage';
@@ -95,7 +96,14 @@ export function generalOverrideBody(arg: SubPageArg) {
 
 @Builder
 export function ws2HostBuilder(arg: SubPageArg) {
-  Ws2PageHost({ rootRoute: arg.route, param: arg.param })
+  // INT2: override pages read/write OverrideState keyed by profile id; WS3's
+  // RecipeHooks provider queries getOverridePatch(profile.id). A hub push with
+  // no param (Tools tab / Settings list) targets the selected profile, not the
+  // orphan 'default' bucket.
+  Ws2PageHost({
+    rootRoute: arg.route,
+    param: arg.param !== '' ? arg.param : AppStore.get().selectedProfileId
+  })
 }
 
 /** Idempotent registration of all WS2 routes. Call once from SubPages.ets. */

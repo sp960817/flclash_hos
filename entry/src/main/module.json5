@@ -40,7 +40,24 @@
       {"name": "ohos.permission.INTERNET"},
       {"name": "ohos.permission.MANAGE_VPN"},
       {"name": "ohos.permission.GET_NETWORK_INFO"},
-      {"name": "ohos.permission.KEEP_BACKGROUND_RUNNING"}
+      {"name": "ohos.permission.KEEP_BACKGROUND_RUNNING"},
+      {
+        "name": "ohos.permission.CAMERA",
+        "reason": "$string:permission_camera_reason",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.READ_PASTEBOARD",
+        "reason": "$string:permission_pasteboard_reason",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
+      },
+      {"name": "ohos.permission.GET_BUNDLE_INFO"}
     ]
   }
 }

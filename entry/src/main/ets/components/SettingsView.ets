@@ -109,7 +109,10 @@ export struct SettingsView {
   }
 
   private open(route: string, param: string = ''): void {
-    Ws2Nav.open(route, param);
+    // INT2: override routes (general/tun/dns/sniffer/ntp/hosts/general_override)
+    // are keyed by profile id in OverrideState; default to the selected profile
+    // so WS3's RecipeHooks provider picks the entries up for that profile.
+    Ws2Nav.open(route, param !== '' ? param : AppStore.get().selectedProfileId);
   }
 
   private coreLabel(): string {

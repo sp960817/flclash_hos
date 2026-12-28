@@ -23,6 +23,7 @@
 import { AppStore } from '../AppStore';
 import { FeatureHost, FeatureState } from './FeatureState';
 import { SettingsStore } from '../SettingsStore';
+import { OverrideState } from './OverrideState';
 import { K, Strings } from '../Strings';
 import { ProxyApi, rpcErrorMessage } from '../ProxyApi';
 import {
@@ -420,42 +421,52 @@ export class ProxiesState extends FeatureState {
   }
 
   /**
-   * Delay settings: general config if available (SettingsStore keys written by
-   * the general settings page, or a `testUrl`/`delayTestTimeout` in
-   * config.general raw), else FlClash defaults (gstatic 204 / 8000 ms).
+   * Delay settings, aligned with WS2's actual keys (INT2):
+   *  - timeout: local pref `settings.delayTestTimeout` (WS2 SettingsState /
+   *    GeneralPage; default 8000 ms)
+   *  - URL: per-profile override key `general.test-url` in WS2 OverrideState
+   *    (Recipe patch `/test-url`; default gstatic 204 = DEFAULT_DELAY_URL)
+   *  - expected status: WS2 has no pref for it → '' (the group's own
+   *    expectedStatus wins in groupDelay()/singleDelay())
+   * Also honours a `testUrl` / `delayTestTimeout` echoed in config.general raw.
    */
   delaySettings(): DelaySettings {
     let url: string = DEFAULT_DELAY_URL;
     let timeout: number = DEFAULT_DELAY_TIMEOUT;
-    let expected: string = '';
+    const expected: string = '';
     const store: SettingsStore = SettingsStore.get();
-    const storedUrl: string = store.getString('general.testUrl', store.getString('testUrl', ''));
-    if (storedUrl !== '') {
-      url = storedUrl;
-    }
-    const storedTimeout: number =
-      store.getNumber('general.delayTestTimeout', store.getNumber('delayTestTimeout', 0));
+    const storedTimeout: number = store.getNumber('settings.delayTestTimeout', 0);
+    let hasTimeout: boolean = false;
     if (storedTimeout > 0) {
       timeout = normalizeTimeoutMs(storedTimeout);
+      hasTimeout = true;
     }
-    const storedExpected: string =
-      store.getString('general.expectedStatus', store.getString('expectedStatus', ''));
-    if (storedExpected !== '') {
-      expected = storedExpected;
+    let hasUrl: boolean = false;
+    const pid: string = AppStore.get().selectedProfileId;
+    if (pid !== '') {
+      try {
+        const rawUrl: Object | null = OverrideState.get().get(pid, 'general.test-url');
+        if (rawUrl !== null && typeof rawUrl === 'string' && (rawUrl as string) !== '') {
+          url = rawUrl as string;
+          hasUrl = true;
+        }
+      } catch (err) {
+        // keep the default URL
+      }
     }
     const general = AppStore.get().general;
     if (general !== null && general.raw !== '') {
       try {
         const rec: Record<string, Object> = JSON.parse(general.raw) as Record<string, Object>;
         const ru: Object | undefined = rec['testUrl'];
-        if (typeof ru === 'string' && storedUrl === '') {
+        if (typeof ru === 'string' && !hasUrl) {
           const su: string = ru as string;
           if (su !== '') {
             url = su;
           }
         }
         const rt: Object | undefined = rec['delayTestTimeout'];
-        if (typeof rt === 'number' && storedTimeout <= 0) {
+        if (typeof rt === 'number' && !hasTimeout) {
           timeout = normalizeTimeoutMs(rt as number);
         }
       } catch (err) {

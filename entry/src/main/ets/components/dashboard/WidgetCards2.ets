@@ -270,10 +270,10 @@ export struct MemoryCard {
     if (s.mitm !== undefined) {
       let mitmBytes = 0;
       if (s.mitm.captureBytes !== undefined) {
-        mitmBytes += s.mitm.captureBytes;
+        mitmBytes += s.mitm.captureBytes.used;
       }
       if (s.mitm.bodyBytes !== undefined) {
-        mitmBytes += s.mitm.bodyBytes;
+        mitmBytes += s.mitm.bodyBytes.used;
       }
       rows.push(new MemoryRow(Strings.t(K.mitm), mitmBytes));
     }

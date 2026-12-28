@@ -33,6 +33,9 @@ import { process } from '@kit.ArkTS';
 import native from 'libconcordbridge.so';
 import { ConcordCore } from '../services/ConcordCore';
 import { AppStore } from '../services/AppStore';
+import { ProfilesState } from '../services/state/ProfilesState';
+import { AccessPolicy } from '../services/AccessPolicy';
+import { installIntegrationHooks } from '../services/IntegrationHooks';
 
 const DOMAIN: number = 0x0f1c;
 const TAG: string = 'FlClashVpnExtension';
@@ -88,6 +91,40 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       });
       dns.push('fdfe:dcba:9876::2');
     }
+    // Per-app VPN (WS9 AccessPolicy): whitelist → trustedApplications,
+    // blacklist → blockedApplications (mutually exclusive; absent when off/empty).
+    try {
+      AccessPolicy.get().init(this.context.filesDir);
+      const policy = AccessPolicy.get().vpnPolicy();
+      const trusted: string[] | undefined = policy.trustedApplications;
+      const blocked: string[] | undefined = policy.blockedApplications;
+      if (trusted !== undefined && trusted.length > 0) {
+        return {
+          addresses: addresses,
+          routes: routes,
+          dnsAddresses: dns,
+          mtu: s.mtu,
+          isIPv4Accepted: true,
+          isIPv6Accepted: ipv6On,
+          isBlocking: false,
+          trustedApplications: trusted
+        };
+      }
+      if (blocked !== undefined && blocked.length > 0) {
+        return {
+          addresses: addresses,
+          routes: routes,
+          dnsAddresses: dns,
+          mtu: s.mtu,
+          isIPv4Accepted: true,
+          isIPv6Accepted: ipv6On,
+          isBlocking: false,
+          blockedApplications: blocked
+        };
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'access policy unavailable, VPN proxies all apps');
+    }
     return {
       addresses: addresses,
       routes: routes,
@@ -108,6 +145,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     if (!this.core.isConnected()) {
       throw new Error('Concord core did not start: ' + this.core.getDetail());
     }
+    // Integration: WS2 OverrideState → WS3 RecipeHooks override provider, so the
+    // recipe apply below carries this profile's WS2 overrides (dns/sniffer/ntp/…).
+    installIntegrationHooks();
 
     // 2. Create the TUN device (returns its fd).
     const conn = vpnExtension.createVpnConnection(this.context);
@@ -157,7 +197,16 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     hilog.info(DOMAIN, TAG, 'adoptFd handle=%d', handle);
 
     // 6. Apply the persisted selected profile to the extension's core.
-    const applied = await this.store.applySelectedForCore();
+    //    WS3 recipe-aware apply (source + script/providers + override/host patch via
+    //    config.apply compose); ProfilesState.applySelectedForCore() itself falls back
+    //    to the whole-file AppStore.applySelectedForCore() when the core answers
+    //    `unsupported`. A thrown error also falls back to the old whole apply.
+    let applied: boolean = false;
+    try {
+      applied = await ProfilesState.ensure().applySelectedForCore();
+    } catch (err) {
+      applied = await this.store.applySelectedForCore();
+    }
     if (applied) {
       hilog.info(DOMAIN, TAG, 'selected profile applied');
     } else {
