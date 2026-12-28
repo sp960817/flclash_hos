@@ -1,15 +1,56 @@
+/**
+ * Proxies tab — WS4 parity rewrite of FlClash v0.9.7 `views/proxies/*`.
+ *
+ *   header: title · search toggle · providers · style menu · delay test all
+ *   search: node / group name filter (shared by both views)
+ *   body:   tab view (group tabs + node grid) or list view (unfoldable groups)
+ *           per ProxiesStyleProps.type; empty states for no core / no config
+ *   sheets: style menu (ProxiesStyleSheet), proxy.definition
+ *           (ProxyDefinitionSheet), providers (ProvidersSheet)
+ *
+ * Live state comes from ProxiesState (FeatureState 'proxies'): proxy.watch
+ * snapshot + ProxyDelta via ConcordCore.onProxies, proxy.select, proxy.states,
+ * delay.test, delay.run stream (onDelayRun). Providers use `provider.*`.
+ */
+import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
+import { Strings, K } from '../services/Strings';
 import { AppStore } from '../services/AppStore';
-import { ProxyGroup, ProxyNode } from '../services/Models';
+import { ProxyGroup } from '../services/Models';
+import { ProxyApi, rpcErrorMessage } from '../services/ProxyApi';
+import { ProxiesState, ensureProxiesState } from '../services/state/ProxiesState';
+import {
+  ProxiesStyleProps,
+  cloneProxiesStyle,
+  defaultProxiesStyle,
+  definitionText
+} from '../services/models/ProxyModels';
+import { EmptyState } from './common/EmptyState';
+import { SearchField } from './common/SearchField';
+import { ProxiesTabView } from './proxies/ProxiesTabView';
+import { ProxiesListView } from './proxies/ProxiesListView';
+import { ProxiesStyleSheet, ProxyDefinitionSheet, ProvidersSheet } from './proxies/ProxiesSheets';
 
 @Component
 export struct ProxiesView {
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
   @State groups: ProxyGroup[] = [];
-  @State activeGroup: string = '';
-  @State coreConnected: boolean = false;
-  @State testing: string = '';
+  @State style: ProxiesStyleProps = defaultProxiesStyle();
+  @State connected: boolean = false;
+  @State searchOpen: boolean = false;
+  @State searchText: string = '';
   @State message: string = '';
+  @State delayRunning: boolean = false;
+  @State styleSheetVisible: boolean = false;
+  @State providersVisible: boolean = false;
+  @State definitionVisible: boolean = false;
+  @State definitionName: string = '';
+  @State definitionBody: string = '';
+  @State definitionLoading: boolean = false;
   private store: AppStore = AppStore.get();
+  private ps: ProxiesState = ensureProxiesState();
   private unsub: (() => void) | null = null;
+  private revision: number = -1;
 
   aboutToAppear(): void {
     this.unsub = this.store.subscribe(() => {
@@ -25,148 +66,191 @@ export struct ProxiesView {
     }
   }
 
-  sync(): void {
-    this.groups = this.store.groups.slice();
-    if (this.store.selectedGroupName !== '') {
-      this.activeGroup = this.store.selectedGroupName;
-    } else if (this.groups.length > 0 && this.activeGroup === '') {
-      this.activeGroup = this.groups[0].name;
+  private sync(): void {
+    const s: ProxiesState = this.ps;
+    if (this.connected !== s.connected) {
+      this.connected = s.connected;
     }
-    this.coreConnected = this.store.coreState === 'connected';
+    if (this.delayRunning !== s.delayRunning) {
+      this.delayRunning = s.delayRunning;
+    }
+    if (this.searchText !== s.searchText) {
+      this.searchText = s.searchText;
+    }
+    if (this.revision !== s.revision) {
+      this.revision = s.revision;
+      this.groups = s.groups.slice();
+      this.style = cloneProxiesStyle(s.style);
+      this.message = s.lastMessage;
+    }
   }
 
-  private currentGroup(): ProxyGroup | null {
-    for (const g of this.groups) {
-      if (g.name === this.activeGroup) {
-        return g;
+  private toggleSearch(): void {
+    this.searchOpen = !this.searchOpen;
+    if (!this.searchOpen && this.searchText !== '') {
+      this.searchText = '';
+      this.ps.setSearchText('');
+    }
+  }
+
+  private async openDefinition(name: string): Promise<void> {
+    this.definitionName = name;
+    this.definitionBody = '';
+    this.definitionLoading = true;
+    this.definitionVisible = true;
+    try {
+      const def: Object | null = await ProxyApi.get().definition(name);
+      this.definitionBody = def === null ? Strings.t(K.noData) : definitionText(def);
+    } catch (err) {
+      this.definitionBody = rpcErrorMessage(err, 'proxy.definition failed');
+    }
+    this.definitionLoading = false;
+  }
+
+  @Builder
+  headerIcon(icon: Resource, onTap: () => void) {
+    Row() {
+      Image(icon)
+        .width(22)
+        .height(22)
+        .fillColor(this.theme.colors.onSurfaceVariant)
+        .objectFit(ImageFit.Contain)
+    }
+    .width(40)
+    .height(40)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(20)
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  @Builder
+  header() {
+    Row({ space: 2 }) {
+      Text(Strings.t(K.proxies))
+        .fontSize(this.theme.scaled(26))
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.theme.colors.onBackground)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+
+      this.headerIcon($r('app.media.ic_search'), () => {
+        this.toggleSearch();
+      })
+      this.headerIcon($r('app.media.ic_resources'), () => {
+        this.providersVisible = true;
+      })
+      this.headerIcon($r('app.media.ic_more'), () => {
+        this.styleSheetVisible = true;
+      })
+
+      Row({ space: 4 }) {
+        if (this.delayRunning) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(this.theme.colors.primary)
+        } else {
+          Image($r('app.media.ic_reset'))
+            .width(16)
+            .height(16)
+            .fillColor(this.theme.colors.primary)
+            .objectFit(ImageFit.Contain)
+        }
+        Text(Strings.t(K.delayTest))
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
       }
+      .padding({ left: 8, right: 10, top: 7, bottom: 7 })
+      .borderRadius(16)
+      .backgroundColor(this.theme.colors.primaryContainer)
+      .onClick(() => {
+        this.ps.testAll();
+      })
     }
-    return this.groups.length > 0 ? this.groups[0] : null;
-  }
-
-  private async select(group: ProxyGroup, node: ProxyNode): Promise<void> {
-    this.message = '';
-    if (!this.store.core.isConnected()) {
-      this.message = '内核未连接';
-      return;
-    }
-    try {
-      await this.store.core.selectProxy(group.name, node.name);
-    } catch (err) {
-      this.message = err instanceof Error ? err.message : '切换失败';
-    }
-  }
-
-  private async testDelay(node: ProxyNode): Promise<void> {
-    if (!this.store.core.isConnected()) {
-      this.message = '内核未连接';
-      return;
-    }
-    this.testing = node.name;
-    try {
-      const delay = await this.store.core.delayTest(node.name);
-      this.message = delay > 0 ? node.name + ' 延迟 ' + delay.toString() + ' ms' : node.name + ' 测试超时';
-    } catch (err) {
-      this.message = err instanceof Error ? err.message : '测试失败';
-    }
-    this.testing = '';
-  }
-
-  private delayLabel(node: ProxyNode): string {
-    if (this.testing === node.name) {
-      return '测试中…';
-    }
-    if (node.delay !== undefined && node.delay > 0) {
-      return node.delay.toString() + ' ms';
-    }
-    if (node.alive === false) {
-      return '超时';
-    }
-    return '--';
-  }
-
-  private delayColor(node: ProxyNode): ResourceColor {
-    if (node.delay !== undefined && node.delay > 0) {
-      return node.delay < 200 ? $r('app.color.connected') : $r('app.color.warning');
-    }
-    return $r('app.color.secondary_text');
+    .width('100%')
+    .padding({ left: 18, right: 10, top: 12, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
   }
 
   build() {
-    Column() {
-      if (!this.coreConnected) {
-        Text('内核未连接：代理列表将在内核启动并应用配置后显示')
-          .fontSize(13).fontColor($r('app.color.secondary_text'))
-          .padding(16).width('100%')
-      }
-      if (this.groups.length > 0) {
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(this.groups, (g: ProxyGroup) => {
-              Text(g.name)
-                .fontSize(13)
-                .fontColor(g.name === this.activeGroup ? $r('app.color.on_accent') : $r('app.color.primary_text'))
-                .backgroundColor(g.name === this.activeGroup ? $r('app.color.accent') : $r('app.color.surface_secondary'))
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .borderRadius(14)
-                .onClick(() => {
-                  this.activeGroup = g.name;
-                  this.store.selectedGroupName = g.name;
-                })
-            }, (g: ProxyGroup) => g.name)
-          }.padding({ left: 16, right: 16, top: 10, bottom: 6 })
-        }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-      }
-      if (this.message !== '') {
-        Text(this.message).fontSize(12).fontColor($r('app.color.accent')).padding({ left: 16, right: 16, top: 4, bottom: 4 }).width('100%')
-      }
-      if (this.groups.length === 0) {
-        Column({ space: 8 }) {
-          Text('暂无代理组').fontSize(16).fontColor($r('app.color.primary_text'))
-          Text('在「配置」中导入并应用订阅后，这里会显示策略组与节点').fontSize(12).fontColor($r('app.color.secondary_text'))
-        }.width('100%').padding(32).alignItems(HorizontalAlign.Center)
-      } else if (this.currentGroup() !== null) {
-        List({ space: 8 }) {
-          ForEach((this.currentGroup() as ProxyGroup).nodes, (node: ProxyNode) => {
-            ListItem() {
-              Row({ space: 10 }) {
-                Column({ space: 4 }) {
-                  Text(node.name).fontSize(15).fontColor($r('app.color.primary_text'))
-                  Text(node.type).fontSize(11).fontColor($r('app.color.secondary_text'))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Text(this.delayLabel(node)).fontSize(12).fontColor(this.delayColor(node))
-                if (node.name === (this.currentGroup() as ProxyGroup).now) {
-                  Text('已选').fontSize(11).fontColor($r('app.color.connected'))
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .backgroundColor($r('app.color.connected_surface')).borderRadius(6)
-                }
-                Button('测速')
-                  .fontSize(11).height(28).backgroundColor($r('app.color.surface_secondary'))
-                  .fontColor($r('app.color.primary_text'))
-                  .onClick(() => {
-                    this.testDelay(node);
-                  })
-              }
-              .width('100%')
-              .padding(12)
-              .backgroundColor($r('app.color.card'))
-              .borderRadius(12)
-              .onClick(() => {
-                this.select(this.currentGroup() as ProxyGroup, node);
-              })
+    Stack() {
+      Column() {
+        this.header()
+
+        if (this.searchOpen) {
+          SearchField({
+            text: this.searchText,
+            placeholder: Strings.t(K.search) + ' ' + Strings.t(K.proxies),
+            onTextChange: (value: string) => {
+              this.searchText = value;
+              this.ps.setSearchText(value);
             }
-          }, (node: ProxyNode) => node.name)
+          })
+            .margin({ left: 16, right: 16, top: 2, bottom: 6 })
         }
-        .width('100%')
-        .layoutWeight(1)
-        .padding({ left: 16, right: 16, top: 6, bottom: 16 })
+
+        if (this.message !== '') {
+          Text(this.message)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .padding({ left: 18, right: 18, top: 2, bottom: 4 })
+        }
+
+        if (this.groups.length === 0) {
+          if (this.connected) {
+            EmptyState({
+              title: Strings.t(K.proxies),
+              description: Strings.t(K.nullTip, [Strings.t(K.proxies)])
+            })
+          } else {
+            EmptyState({
+              title: Strings.t(K.coreDisconnected),
+              description: Strings.t(K.proxyGroupsAfterStart)
+            })
+          }
+        } else if (this.style.type === 'tab') {
+          Column() {
+            ProxiesTabView({
+              onDefinition: (name: string) => {
+                this.openDefinition(name);
+              }
+            })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        } else {
+          Column() {
+            ProxiesListView({
+              onDefinition: (name: string) => {
+                this.openDefinition(name);
+              }
+            })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        }
       }
+      .width('100%')
+      .height('100%')
+
+      ProxiesStyleSheet({ visible: $styleSheetVisible })
+      ProvidersSheet({ visible: $providersVisible })
+      ProxyDefinitionSheet({
+        visible: $definitionVisible,
+        name: this.definitionName,
+        body: this.definitionBody,
+        loading: this.definitionLoading
+      })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.window_background'))
+    .backgroundColor(this.theme.colors.background)
   }
 }
