@@ -24,6 +24,10 @@ import { SwitchRow } from '../common/SwitchRow';
 import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
 import { ProfileNav } from './RouteHost';
+import { PROFILE_CARD_RADIUS } from './ProfileTheme';
+
+/** Last applied recipe/inputs signature per profile (session-local; mirrors ExtendView._applied). */
+const appliedSignatures: Map<string, string> = new Map<string, string>();
 
 @Component
 export struct ProfileExtendPage {
@@ -42,6 +46,7 @@ export struct ProfileExtendPage {
   @State recipeJson: string = '';
   @State status: string = '';
   @State busy: boolean = false;
+  @State hasChanges: boolean = false;
   private state: ProfilesState = ProfilesState.ensure();
 
   aboutToAppear(): void {
@@ -114,6 +119,17 @@ export struct ProfileExtendPage {
       text = text.substring(0, 2000) + '\n…';
     }
     this.recipeJson = text;
+    const sig: string = this.signature();
+    if (!appliedSignatures.has(this.profileId)) {
+      appliedSignatures.set(this.profileId, sig);
+    }
+    this.hasChanges = appliedSignatures.get(this.profileId) !== sig;
+  }
+
+  /** Fingerprint of the inputs ExtendView compares against the applied snapshot. */
+  private signature(): string {
+    return [this.scriptId, this.scriptPath, this.trustInbounds ? '1' : '0',
+      this.overrideCount.toString(), this.patchJson, this.recipeJson].join('|');
   }
 
   private hostContext(): common.Context | undefined {
@@ -148,105 +164,190 @@ export struct ProfileExtendPage {
     try {
       const ok: boolean = await this.state.applyProfile(this.profileId);
       this.status = ok ? Strings.t(K.applied) : this.state.lastError();
+      if (ok) {
+        appliedSignatures.set(this.profileId, this.signature());
+        this.hasChanges = false;
+      }
     } finally {
       this.busy = false;
     }
   }
 
   @Builder
+  divider() {
+    Divider()
+      .color(this.theme.colors.outlineVariant)
+      .strokeWidth(0.5)
+      .opacity(0.6)
+      .margin({ left: 12, right: 12 })
+  }
+
+  @Builder
+  scriptChip(label: string, selected: boolean, onTap: () => void) {
+    Text(label)
+      .fontSize(this.theme.scaled(13))
+      .fontWeight(FontWeight.Medium)
+      .fontColor(selected ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(18)
+      .backgroundColor(selected ? this.theme.colors.primary : this.theme.colors.surfaceContainerHigh)
+      .onClick(() => {
+        onTap();
+      })
+  }
+
+  @Builder
   scriptLibraryRow() {
-    Column({ space: 6 }) {
-      Text(Strings.t(K.extendScript) + ': ' + this.boundScriptLabel())
-        .fontSize(this.theme.scaled(13))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
+    Card({ inset: 6, cornerRadius: PROFILE_CARD_RADIUS }) {
+      Column() {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text(Strings.t(K.extendScript))
+              .fontSize(this.theme.scaled(15))
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+            Text(this.boundScriptLabel())
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .padding({ left: 8, top: 8, bottom: 8 })
+        }
         .width('100%')
-      if (this.scripts.length > 0) {
-        Scroll() {
-          Row({ space: 6 }) {
-            Text(Strings.t(K.none))
-              .fontSize(this.theme.scaled(13))
-              .fontColor(this.scriptId === '' ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-              .borderRadius(14)
-              .backgroundColor(this.scriptId === '' ? this.theme.colors.primary
-                : this.theme.colors.surfaceContainerHigh)
-              .onClick(() => {
+
+        if (this.scripts.length > 0) {
+          this.divider()
+          Scroll() {
+            Row({ space: 8 }) {
+              this.scriptChip(Strings.t(K.none), this.scriptId === '', () => {
                 this.chooseScript('');
                 this.reload();
               })
-            ForEach(this.scripts, (s: ScriptEntry) => {
-              Text(s.name)
-                .fontSize(this.theme.scaled(13))
-                .fontColor(this.scriptId === s.id ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-                .borderRadius(14)
-                .backgroundColor(this.scriptId === s.id ? this.theme.colors.primary
-                  : this.theme.colors.surfaceContainerHigh)
-                .onClick(() => {
+              ForEach(this.scripts, (s: ScriptEntry) => {
+                this.scriptChip(s.name, this.scriptId === s.id, () => {
                   this.chooseScript(s.id);
                   this.reload();
                 })
-            }, (s: ScriptEntry) => s.id + '|' + s.name + '|' + (this.scriptId === s.id ? '1' : '0'))
-          }
-        }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-      }
-      Row({ space: 10 }) {
-        ActionButton({
-          label: Strings.t(K.goToConfigureScript),
-          variant: 'tonal',
-          onTap: () => {
-            if (!ProfileNav.open('scripts', '')) {
-              this.status = Strings.t(K.serviceComingSoon) + ' (scripts)';
+              }, (s: ScriptEntry) => s.id + '|' + s.name + '|' + (this.scriptId === s.id ? '1' : '0'))
             }
+            .padding({ left: 8, right: 8, top: 10, bottom: 10 })
           }
-        })
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+        }
+
+        this.divider()
+
+        Row() {
+          ActionButton({
+            label: Strings.t(K.goToConfigureScript),
+            variant: 'tonal',
+            onTap: () => {
+              if (!ProfileNav.open('scripts', '')) {
+                this.status = Strings.t(K.serviceComingSoon) + ' (scripts)';
+              }
+            }
+          })
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+        .justifyContent(FlexAlign.Start)
       }
+      .width('100%')
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
   }
 
   @Builder
   fileRow(title: string, path: string, onPick: () => void, onClear: () => void) {
-    Column({ space: 6 }) {
-      Text(title)
-        .fontSize(this.theme.scaled(14))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-      Text(path !== '' ? fileNameOf(path) : Strings.t(K.none))
-        .fontSize(this.theme.scaled(12))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .width('100%')
-      Row({ space: 10 }) {
-        ActionButton({ label: Strings.t(K.file), variant: 'tonal', onTap: onPick })
-        if (path !== '') {
-          ActionButton({ label: Strings.t(K.delete), variant: 'text', onTap: onClear })
+    Card({ inset: 6, cornerRadius: PROFILE_CARD_RADIUS }) {
+      Column() {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text(title)
+              .fontSize(this.theme.scaled(15))
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+            Text(path !== '' ? fileNameOf(path) : Strings.t(K.none))
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .padding({ left: 8, top: 8, bottom: 8 })
         }
+        .width('100%')
+
+        this.divider()
+        Row({ space: 10 }) {
+          ActionButton({ label: Strings.t(K.file), variant: 'tonal', onTap: onPick })
+          if (path !== '') {
+            ActionButton({ label: Strings.t(K.delete), variant: 'text', onTap: onClear })
+          }
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+        .justifyContent(FlexAlign.Start)
       }
+      .width('100%')
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+  }
+
+  @Builder
+  codeCard(text: string, fill: string) {
+    Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS, fill: fill }) {
+      Text(text)
+        .fontSize(this.theme.scaled(11))
+        .fontFamily('monospace')
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .width('100%')
+        .copyOption(CopyOptions.LocalDevice)
+    }
+    .width('100%')
   }
 
   build() {
     Scroll() {
-      Column({ space: 6 }) {
-        if (this.label !== '') {
-          Text(this.label)
-            .fontSize(this.theme.scaled(18))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 4, top: 4, bottom: 4 })
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            if (this.label !== '') {
+              Text(this.label)
+                .fontSize(this.theme.scaled(20))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          if (this.hasChanges || this.busy) {
+            ActionButton({
+              label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.applyNow),
+              variant: 'filled',
+              isEnabled: !this.busy,
+              onTap: () => {
+                this.applyNow();
+              }
+            })
+          }
         }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 4, right: 0, top: 2, bottom: 2 })
 
         SectionHeader({ title: Strings.t(K.script), inset: 4 })
         this.scriptLibraryRow()
@@ -258,40 +359,47 @@ export struct ProfileExtendPage {
         })
 
         SectionHeader({ title: Strings.t(K.providers) + ' · ' + Strings.t(K.cache), inset: 4 })
-        Text(this.providersPath !== '' ? this.providersPath : Strings.t(K.none))
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .width('100%')
-          .padding({ left: 4, right: 4, bottom: 8 })
+        Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Text(this.providersPath !== '' ? this.providersPath : Strings.t(K.none))
+            .fontSize(this.theme.scaled(12))
+            .fontFamily('monospace')
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .width('100%')
+        }
+        .width('100%')
 
         if (this.isUrl) {
-          SwitchRow({
-            title: Strings.t(K.trustSubscription),
-            subtitle: Strings.t(K.trustSubscriptionDesc),
-            isOn: this.trustInbounds,
-            onToggle: (value: boolean) => {
-              this.trustInbounds = value;
-              this.state.setTrustInbounds(this.profileId, value);
-              this.refreshRecipe();
-            }
-          })
+          Card({ inset: 6, cornerRadius: PROFILE_CARD_RADIUS }) {
+            SwitchRow({
+              title: Strings.t(K.trustSubscription),
+              subtitle: Strings.t(K.trustSubscriptionDesc),
+              isOn: this.trustInbounds,
+              onToggle: (value: boolean) => {
+                this.trustInbounds = value;
+                this.state.setTrustInbounds(this.profileId, value);
+                this.refreshRecipe();
+              }
+            })
+          }
+          .width('100%')
         }
 
         SectionHeader({ title: Strings.t(K.overrideEntries), inset: 4 })
-        Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
-          Column({ space: 4 }) {
+        Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
+          Column({ space: 6 }) {
             if (this.overrideCount >= 0) {
               Text(this.overrideCount.toString() + ' ' + Strings.t(K.overrideEntries))
-                .fontSize(this.theme.scaled(13))
+                .fontSize(this.theme.scaled(14))
                 .fontColor(this.theme.colors.onSurface)
                 .fontFamily(this.theme.fontFamily)
+                .padding({ left: 10, right: 10, top: 8 })
               if (this.patchJson !== '') {
                 Text(this.patchJson)
                   .fontSize(this.theme.scaled(11))
-                  .fontFamily(this.theme.fontFamily)
+                  .fontFamily('monospace')
                   .fontColor(this.theme.colors.onSurfaceVariant)
                   .width('100%')
+                  .padding({ left: 10, right: 10, bottom: 10 })
               }
             } else {
               Text('OverrideState not wired yet (RecipeHooks.setOverrideProvider) — recipe has no override patch')
@@ -299,27 +407,26 @@ export struct ProfileExtendPage {
                 .fontColor(this.theme.colors.onSurfaceVariant)
                 .fontFamily(this.theme.fontFamily)
                 .width('100%')
+                .padding(12)
             }
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
+        .width('100%')
 
         SectionHeader({ title: Strings.t(K.preview), inset: 4 })
-        Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
-          Text(this.recipeJson)
-            .fontSize(this.theme.scaled(11))
-            .fontFamily(this.theme.fontFamily)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .width('100%')
-        }
+        this.codeCard(this.recipeJson, 'container')
 
         if (this.status !== '') {
           Text(this.status)
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 4, top: 6 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
 
         Row({ space: 10 }) {
@@ -330,18 +437,9 @@ export struct ProfileExtendPage {
               ProfileNav.open('profile_preview', this.profileId);
             }
           })
-          Blank()
-          ActionButton({
-            label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.applyNow),
-            variant: 'filled',
-            isEnabled: !this.busy,
-            onTap: () => {
-              this.applyNow();
-            }
-          })
         }
         .width('100%')
-        .margin({ top: 10 })
+        .justifyContent(FlexAlign.Start)
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 32 })

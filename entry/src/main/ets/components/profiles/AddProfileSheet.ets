@@ -9,6 +9,7 @@ import { ListRow } from '../common/ListRow';
 import { ActionButton } from '../common/ActionButton';
 import { ProfilesState, ImportOutcome } from '../../services/state/ProfilesState';
 import { readClipboardText } from '../../services/ProfileApi';
+import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from './ProfileTheme';
 
 /** Actions the host view performs (need a UIAbility context). */
 export const ADD_QR: string = 'qr';
@@ -102,81 +103,97 @@ export struct AddProfileSheet {
   }
 
   @Builder
-  menu() {
+  menuRow(divider: boolean, title: string, icon: Resource, onTap: () => void) {
     Column() {
+      if (divider) {
+        Divider()
+          .color(this.theme.colors.outlineVariant)
+          .strokeWidth(0.5)
+          .opacity(0.6)
+      }
       ListRow({
-        title: Strings.t(K.qrcode),
-        icon: $r('app.media.ic_search'),
-        onTap: () => {
-          this.close();
-          this.onAction(ADD_QR);
-        }
-      })
-      ListRow({
-        title: Strings.t(K.file),
-        icon: $r('app.media.ic_resources'),
-        onTap: () => {
-          this.close();
-          this.onAction(ADD_FILE);
-        }
-      })
-      ListRow({
-        title: Strings.t(K.link),
-        icon: $r('app.media.ic_language'),
-        onTap: () => {
-          this.mode = 'link';
-          this.status = '';
-        }
-      })
-      ListRow({
-        title: Strings.t(K.paste),
-        icon: $r('app.media.ic_more'),
-        onTap: () => {
-          this.mode = 'paste';
-          this.status = '';
-        }
-      })
-      ListRow({
-        title: Strings.t(K.customProfile),
-        icon: $r('app.media.ic_edit'),
-        onTap: () => {
-          this.close();
-          this.onAction(ADD_CUSTOM);
-        }
+        title: title,
+        icon: icon,
+        onTap: onTap
       })
     }
     .width('100%')
   }
 
   @Builder
+  menu() {
+    Column() {
+      this.menuRow(false, Strings.t(K.qrcode), $r('app.media.ic_search'), () => {
+        this.close();
+        this.onAction(ADD_QR);
+      })
+      this.menuRow(true, Strings.t(K.file), $r('app.media.ic_resources'), () => {
+        this.close();
+        this.onAction(ADD_FILE);
+      })
+      this.menuRow(true, Strings.t(K.link), $r('app.media.ic_language'), () => {
+        this.mode = 'link';
+        this.status = '';
+      })
+      this.menuRow(true, Strings.t(K.paste), $r('app.media.ic_logs'), () => {
+        this.mode = 'paste';
+        this.status = '';
+      })
+      this.menuRow(true, Strings.t(K.customProfile), $r('app.media.ic_add'), () => {
+        this.close();
+        this.onAction(ADD_CUSTOM);
+      })
+    }
+    .width('100%')
+    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+  }
+
+  @Builder
+  statusText() {
+    if (this.status !== '') {
+      Text(this.status)
+        .fontSize(this.theme.scaled(12))
+        .fontColor(this.theme.colors.error)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .borderRadius(12)
+        .backgroundColor(this.theme.colors.surfaceContainer)
+    }
+  }
+
+  @Builder
   linkForm() {
-    Column({ space: 10 }) {
+    Column({ space: 12 }) {
+      Text(Strings.t(K.link))
+        .fontSize(this.theme.scaled(13))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
       TextInput({ text: this.labelInput, placeholder: Strings.t(K.label) })
-        .height(44)
+        .height(46)
         .fontSize(this.theme.scaled(14))
         .fontColor(this.theme.colors.onSurface)
         .placeholderColor(this.theme.colors.outline)
         .backgroundColor(this.theme.colors.surfaceContainer)
-        .borderRadius(12)
+        .borderRadius(PROFILE_INPUT_RADIUS)
+        .padding({ left: 14, right: 14 })
         .onChange((value: string) => {
           this.labelInput = value;
         })
       TextArea({ text: this.textInput, placeholder: Strings.t(K.importFromLink) + ' / ' + Strings.t(K.batchLinkInputTip) })
-        .height(120)
+        .height(128)
         .fontSize(this.theme.scaled(13))
         .fontColor(this.theme.colors.onSurface)
         .placeholderColor(this.theme.colors.outline)
         .backgroundColor(this.theme.colors.surfaceContainer)
-        .borderRadius(12)
+        .borderRadius(PROFILE_INPUT_RADIUS)
+        .padding(12)
         .onChange((value: string) => {
           this.textInput = value;
         })
-      if (this.status !== '') {
-        Text(this.status)
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.error)
-          .width('100%')
-      }
+      this.statusText()
       Row({ space: 10 }) {
         ActionButton({
           label: Strings.t(K.cancel),
@@ -199,7 +216,7 @@ export struct AddProfileSheet {
       .justifyContent(FlexAlign.End)
     }
     .width('100%')
-    .padding({ top: 6 })
+    .padding({ top: 4 })
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -211,23 +228,21 @@ export struct AddProfileSheet {
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
         .width('100%')
+        .padding(14)
+        .borderRadius(PROFILE_CARD_RADIUS)
+        .backgroundColor(this.theme.colors.surfaceContainer)
       // Security component: tapping it grants a one-time clipboard read (no ACL permission).
       PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
-        .fontSize(this.theme.scaled(16))
+        .fontSize(this.theme.scaled(15))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onPrimary)
         .backgroundColor(this.theme.colors.primary)
         .width('100%')
-        .height(44)
+        .height(48)
         .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
           this.pasteFromClipboard(result);
         })
-      if (this.status !== '') {
-        Text(this.status)
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.error)
-          .width('100%')
-      }
+      this.statusText()
       Row({ space: 10 }) {
         ActionButton({
           label: Strings.t(K.cancel),
@@ -242,7 +257,7 @@ export struct AddProfileSheet {
       .justifyContent(FlexAlign.End)
     }
     .width('100%')
-    .padding({ top: 6 })
+    .padding({ top: 4 })
     .alignItems(HorizontalAlign.Start)
   }
 

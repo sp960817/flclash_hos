@@ -1,5 +1,6 @@
 /**
- * Generic option list bottom sheet (FlClash PopupMenu / ListItem.options).
+ * Generic option list bottom sheet (FlClash PopupMenu / ListItem.options):
+ * leading glyph per action, destructive entries in the error color.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { BottomSheet } from '../common/Sheet';
@@ -9,11 +10,13 @@ export class OptionItem {
   key: string = '';
   label: string = '';
   destructive: boolean = false;
+  icon: Resource | null = null;
 
-  constructor(key: string, label: string, destructive: boolean = false) {
+  constructor(key: string, label: string, destructive: boolean = false, icon: Resource | null = null) {
     this.key = key;
     this.label = label;
     this.destructive = destructive;
+    this.icon = icon;
   }
 }
 
@@ -35,13 +38,14 @@ export struct OptionsSheet {
   }
 
   build() {
-    BottomSheet({ visible: $visible, title: this.title, maxHeightRatio: 0.62 }) {
+    BottomSheet({ visible: $visible, title: this.title, maxHeightRatio: 0.66 }) {
       Column() {
         ForEach(this.items, (item: OptionItem) => {
           ListRow({
             title: item.label,
             destructive: item.destructive,
             showChevron: false,
+            icon: item.icon,
             onTap: () => {
               this.pick(item.key);
             }
@@ -49,7 +53,6 @@ export struct OptionsSheet {
         }, (item: OptionItem) => item.key)
       }
       .width('100%')
-      .padding({ top: 4 })
     }
   }
 }

@@ -26,6 +26,7 @@ import {
 import { SectionHeader } from '../common/SectionHeader';
 import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
+import { PROFILE_CARD_RADIUS } from './ProfileTheme';
 
 @Component
 export struct ProfilePreviewPage {
@@ -160,41 +161,56 @@ export struct ProfilePreviewPage {
 
   @Builder
   labelValue(label: string, value: string) {
-    Row({ space: 8 }) {
+    Row({ space: 12 }) {
       Text(label)
-        .fontSize(this.theme.scaled(12))
+        .fontSize(this.theme.scaled(13))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
-        .width('34%')
+        .width('36%')
       Text(value)
-        .fontSize(this.theme.scaled(12))
+        .fontSize(this.theme.scaled(13))
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
         .layoutWeight(1)
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .padding({ top: 3, bottom: 3 })
+    .padding({ top: 5, bottom: 5 })
   }
 
   build() {
     Scroll() {
-      Column({ space: 8 }) {
+      Column({ space: 12 }) {
+        if (this.title !== '') {
+          Text(this.title)
+            .fontSize(this.theme.scaled(20))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 4, top: 2 })
+        }
         if (this.loading) {
-          Row({ space: 8 }) {
+          Row({ space: 10 }) {
             LoadingProgress().width(20).height(20).color(this.theme.colors.primary)
             Text(Strings.t(K.preview))
               .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
           }
-          .padding({ top: 24 })
+          .padding({ top: 8 })
         }
         if (this.error !== '') {
           Text(this.error)
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 4, top: 6, bottom: 6 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         Row({ space: 10 }) {
           ActionButton({
@@ -206,7 +222,7 @@ export struct ProfilePreviewPage {
           })
           ActionButton({
             label: Strings.t(K.runtimeConfig),
-            variant: 'tonal',
+            variant: this.showDocument ? 'filled' : 'tonal',
             onTap: () => {
               this.toggleDocument();
             }
@@ -216,10 +232,14 @@ export struct ProfilePreviewPage {
 
         if (this.preview !== null) {
           SectionHeader({ title: Strings.t(K.preview), inset: 4 })
-          Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
-            Column({ space: 2 }) {
+          Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column() {
               this.labelValue(Strings.t(K.proxies), this.preview.proxies.length.toString())
+              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                .margin({ left: 12, right: 12 })
               this.labelValue(Strings.t(K.proxyGroup), this.preview.proxyGroups.length.toString())
+              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                .margin({ left: 12, right: 12 })
               this.labelValue(Strings.t(K.rules), this.preview.rules.toString())
               if (this.preview.digest !== '') {
                 this.labelValue('digest', this.preview.digest.length > 16
@@ -230,7 +250,9 @@ export struct ProfilePreviewPage {
               }
             }
             .width('100%')
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           }
+          .width('100%')
           if (this.preview.proxies.length > 0) {
             SectionHeader({ title: Strings.t(K.proxies), inset: 4 })
             Text(this.joinedRefs(this.preview.proxies, 120))
@@ -238,6 +260,9 @@ export struct ProfilePreviewPage {
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           if (this.preview.proxyGroups.length > 0) {
             SectionHeader({ title: Strings.t(K.proxyGroup), inset: 4 })
@@ -246,11 +271,14 @@ export struct ProfilePreviewPage {
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
           }
           if (this.hasReport()) {
             SectionHeader({ title: Strings.t(K.overrideEntries), inset: 4 })
-            Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
-              Column({ space: 2 }) {
+            Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
+              Column() {
                 if (this.report().inbounds > 0) {
                   this.labelValue(Strings.t(K.inbound), this.report().inbounds.toString())
                 }
@@ -265,47 +293,66 @@ export struct ProfilePreviewPage {
                 }
               }
               .width('100%')
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             }
+            .width('100%')
           }
           if (this.preview.sections.length > 0) {
             SectionHeader({ title: Strings.t(K.profileResources), inset: 4 })
-            ForEach(this.preview.sections, (section: SectionPreview) => {
-              Column({ space: 2 }) {
-                Text(section.name)
-                  .fontSize(this.theme.scaled(13))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(section.error !== '' ? this.theme.colors.error : this.theme.colors.onSurface)
-                  .fontFamily(this.theme.fontFamily)
-                if (this.sectionValue(section) !== '') {
-                  Text(this.sectionValue(section))
-                    .fontSize(this.theme.scaled(11))
-                    .fontColor(this.theme.colors.onSurfaceVariant)
-                    .fontFamily(this.theme.fontFamily)
-                    .width('100%')
-                }
+            Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS }) {
+              Column() {
+                ForEach(this.preview.sections, (section: SectionPreview, index: number) => {
+                  Column({ space: 3 }) {
+                    if (index > 0) {
+                      Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                        .margin({ top: 10, bottom: 10 })
+                    }
+                    Text(section.name)
+                      .fontSize(this.theme.scaled(14))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(section.error !== '' ? this.theme.colors.error : this.theme.colors.onSurface)
+                      .fontFamily(this.theme.fontFamily)
+                    if (this.sectionValue(section) !== '') {
+                      Text(this.sectionValue(section))
+                        .fontSize(this.theme.scaled(11))
+                        .fontColor(section.error !== '' ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
+                        .fontFamily('monospace')
+                        .width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .alignItems(HorizontalAlign.Start)
+                }, (section: SectionPreview) => section.name + '|' + section.error + '|' + this.sectionValue(section).length.toString())
               }
               .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .padding({ top: 4, bottom: 4 })
-            }, (section: SectionPreview) => section.name + '|' + section.error + '|' + this.sectionValue(section).length.toString())
+            }
+            .width('100%')
           }
           if (this.showDocument && this.documentText !== '') {
             SectionHeader({ title: Strings.t(K.runtimeConfig), inset: 4 })
-            Text(this.documentText.length > 20000
-              ? this.documentText.substring(0, 20000) + '\n…'
-              : this.documentText)
-              .fontSize(this.theme.scaled(11))
-              .fontFamily(this.theme.fontFamily)
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .width('100%')
+            Card({ inset: 14, cornerRadius: PROFILE_CARD_RADIUS, fill: 'container' }) {
+              Text(this.documentText.length > 20000
+                ? this.documentText.substring(0, 20000) + '\n…'
+                : this.documentText)
+                .fontSize(this.theme.scaled(11))
+                .fontFamily('monospace')
+                .fontColor(this.theme.colors.onSurface)
+                .width('100%')
+                .copyOption(CopyOptions.LocalDevice)
+            }
+            .width('100%')
           }
         }
         if (this.inspect !== null) {
           SectionHeader({ title: 'profile.inspect', inset: 4 })
-          Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
-            Column({ space: 2 }) {
+          Card({ inset: 4, cornerRadius: PROFILE_CARD_RADIUS }) {
+            Column() {
               this.labelValue(Strings.t(K.proxies), this.inspect.proxies.toString())
+              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                .margin({ left: 12, right: 12 })
               this.labelValue(Strings.t(K.proxyGroup), this.inspect.proxyGroups.toString())
+              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).opacity(0.6)
+                .margin({ left: 12, right: 12 })
               this.labelValue(Strings.t(K.rules), this.inspect.rules.toString())
               if (this.inspect.digest !== '') {
                 this.labelValue('digest', this.inspect.digest.length > 16
@@ -316,7 +363,9 @@ export struct ProfilePreviewPage {
               }
             }
             .width('100%')
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           }
+          .width('100%')
         }
       }
       .width('100%')
