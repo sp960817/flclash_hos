@@ -55,8 +55,10 @@ import {
   Traffic,
   WarningInfo,
   applyConnectionDelta,
+  asRecord,
   emptyProxyGroups,
   proxyGroupsToUi,
+  recStr,
   toConnectionItem,
   toLogItem
 } from './models/CoreModels';
@@ -186,6 +188,7 @@ export class AppStore {
   private lastEngineState: string = '';
   private sessionGeneration: number = 0;
   private refreshGeneration: number = 0;
+  private generalGeneration: number = 0;
   private stoppedSessionKey: string = '';
   private features: Map<string, FeatureState> = new Map<string, FeatureState>();
   private featureHost: StoreFeatureHost = new StoreFeatureHost(this);
@@ -595,6 +598,7 @@ export class AppStore {
       if (this.coreEvents.length > MAX_CORE_EVENTS) {
         this.coreEvents.splice(MAX_CORE_EVENTS);
       }
+      this.applySelectionEvent(event);
       this.notify();
     });
   }
@@ -612,6 +616,7 @@ export class AppStore {
     if (state === 'disconnected' || state === 'error' || (previous === 'connected' && state !== 'connected')) {
       this.sessionGeneration++;
       this.refreshGeneration++;
+      this.generalGeneration++;
       this.coreOwner = 'none';
       this.vpnActive = false;
       this.engineStatus = null;
@@ -712,6 +717,44 @@ export class AppStore {
     this.notify();
   }
 
+  /**
+   * stateChanged {type:'selected'} events keep the cached selections current
+   * for picks made outside ProxyApi (dashboard group cycling, a controller, or
+   * the core dropping a dead fallback pin), without refetching config.general.
+   * Events already covered by the cached snapshot's seq are ignored.
+   */
+  private applySelectionEvent(event: CoreEvent): void {
+    if (event.type !== 'stateChanged' || this.general === null || event.seq <= this.general.seq) {
+      return;
+    }
+    const rec = asRecord(event.raw);
+    if (rec === null) {
+      return;
+    }
+    const change = asRecord(rec['change']);
+    if (change === null || recStr(change, 'type', '') !== 'selected') {
+      return;
+    }
+    const group = recStr(change, 'group', '');
+    if (group === '') {
+      return;
+    }
+    const proxy = recStr(change, 'proxy', '');
+    if (proxy === '') {
+      const next: Record<string, string> = {};
+      const keys = Object.keys(this.general.selections);
+      for (const k of keys) {
+        if (k !== group) {
+          next[k] = this.general.selections[k];
+        }
+      }
+      this.general.selections = next;
+    } else {
+      this.general.selections[group] = proxy;
+    }
+    this.general.seq = event.seq;
+  }
+
   private onLogEntry(entry: LogEntry): void {
     this.logs.unshift(toLogItem(entry));
     if (this.logs.length > MAX_LOGS) {
@@ -738,6 +781,7 @@ export class AppStore {
       return;
     }
     const generation = ++this.refreshGeneration;
+    const generalToken = ++this.generalGeneration;
     let general: GeneralState | null = null;
     try {
       general = await this.core.general();
@@ -747,7 +791,7 @@ export class AppStore {
     if (generation !== this.refreshGeneration) {
       return;
     }
-    if (general !== null) {
+    if (general !== null && generalToken === this.generalGeneration) {
       this.general = general;
     }
     this.notify();
@@ -1218,7 +1262,31 @@ export class AppStore {
     return true;
   }
 
-  /** Selections sent with config.apply: the picks the core reported, else the watch state's `now`. */
+  /**
+   * Re-reads config.general only (selections + settings), keeping the snapshot
+   * fence so an older reply cannot overwrite a newer one. Used after a
+   * successful proxy.select so both currentSelection() copies see the new pick.
+   */
+  async refreshGeneral(): Promise<boolean> {
+    if (!this.core.isConnected()) {
+      return false;
+    }
+    const session = this.sessionGeneration;
+    const token = ++this.generalGeneration;
+    const general: GeneralState | null = await this.core.general();
+    if (general === null || session !== this.sessionGeneration || token !== this.generalGeneration) {
+      return false;
+    }
+    this.general = general;
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Selections sent with config.apply: the picks the core reported (an empty
+   * map is authoritative after a clear), else the watch state's `now` while no
+   * general snapshot is cached yet.
+   */
   private currentSelection(): Record<string, Object> {
     const selection: Record<string, Object> = {};
     if (this.general !== null) {
@@ -1226,9 +1294,7 @@ export class AppStore {
       for (const k of keys) {
         selection[k] = this.general.selections[k];
       }
-      if (keys.length > 0) {
-        return selection;
-      }
+      return selection;
     }
     for (const g of this.proxyState.groups) {
       if (g.now !== undefined && g.now !== '') {
@@ -1290,6 +1356,7 @@ export class AppStore {
       // kept in its saved header (GeneralState.selections) instead of {}.
       const general = await this.core.general();
       if (general !== null) {
+        this.generalGeneration++;
         this.general = general;
       }
       await this.core.applyConfig(item.path, this.currentSelection());
