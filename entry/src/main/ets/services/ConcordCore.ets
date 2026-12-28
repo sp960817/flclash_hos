@@ -1,33 +1,86 @@
 /**
  * High-level client for the Concord core (concord-net/concord @ 75f4014).
  *
- * Two ways to reach the core:
+ * Two ways to reach the *one* core:
  *  - In-process: the NAPI bridge (`libconcord.so`) starts the core in the
- *    current process (concord_start) and opens a JSON-RPC session listener
- *    (concord_listen) on a unix socket; this class dials it with JsonRpcClient.
- *  - External: `connectExternal(path, token)` dials a listener owned by
- *    another process (the VPN extension process owns the TUN + core).
+ *    current process (`concord_start`) and opens a JSON-RPC session listener
+ *    (`concord_listen`) on `filesDir/concord.sock`; this class dials it.
+ *    The VPN extension process does this with `startLocal(filesDir, true)`
+ *    and publishes `filesDir/concord-session.json`; the UI process does it
+ *    without publishing when the VPN is off.
+ *  - External: `connectExternal(socket, token, filesDir)` dials the listener
+ *    owned by the VPN extension process (single-core hand-over, WS0).
  *
- * RPC method names and parameter shapes follow FlClash v0.9.7
- * lib/core/api/rpc_core_api.dart.
+ * Stream protocol (concord crates/rpc/src/{session,pump,envelope}.rs):
+ *  - a `*.watch` call returns `{sub, snapshot?}`; the watch is opened with
+ *    `credit: 0` and the client then sends `$/credit {sub, n: 4}`;
+ *  - events arrive as the notification `$/event` with
+ *    `{sub, seq, data: [...], dropped?: n}`; each consumed batch is credited
+ *    back once 2 batches are owed (FlClash core_watch.dart);
+ *  - `{sub, seq, resync: true}` ends the stream: the client drops held state
+ *    and re-opens the same watch (fresh snapshot);
+ *  - `$/cancel {id}` with the watch call's request id ends a subscription.
+ *
+ * Every later workstream extends the app through `request(method, params)`
+ * (typed passthrough) and the `onXxx(...)` sinks registered here — there is
+ * no need to edit this file again.
  */
 import native from 'libconcordbridge.so';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { JsonRpcClient, RpcParams, bytesToHex } from './JsonRpc';
+import { JsonRpcClient, RpcCallHandle, RpcParams, bytesToHex } from './JsonRpc';
+import { CoreSession } from './CoreSession';
 import {
-  ConnectionItem,
+  ConnectionDelta,
+  ConnectionInfo,
+  CoreEvent,
   CoreState,
   CoreStats,
-  EngineState,
+  CreditLedger,
+  DnsEntry,
+  DelayResult,
+  DelayRunEvent,
+  EngineStatus,
   GeneralState,
-  LogItem,
-  ProxyGroup,
-  ProxyNode,
+  LogEntry,
+  MeshStatus,
+  ProxyDelta,
+  ProxyGroups,
+  ProxyState,
+  RouteStamp,
   RpcError,
-  RuleItem,
-  TrafficSample,
-  parseTraffic
-} from './Models';
+  RuleEntry,
+  Traffic,
+  WATCH_INITIAL_CREDIT,
+  WATCH_RESYNC_DELAY_MS,
+  WarningInfo,
+  WatchOpen,
+  WatchEventBatch,
+  applyProxyDelta,
+  asRecord,
+  emptyProxyGroups,
+  parseConnectionDelta,
+  parseConnectionSnapshot,
+  parseCoreEvent,
+  parseCoreStats,
+  parseDelayResult,
+  parseDelayRunEvent,
+  parseDnsEntry,
+  parseEngineStatus,
+  parseGeneralState,
+  parseLogEntry,
+  parseMeshStatus,
+  parseProxyDelta,
+  parseProxyGroups,
+  parseProxyStates,
+  parseRouteStamp,
+  parseRuleList,
+  parseTraffic,
+  parseWatchEvent,
+  parseWatchOpen,
+  parseWarnings,
+  toRuleItems
+} from './models/CoreModels';
+import { ProxyGroup, ProxyNode, RuleItem } from './Models';
 
 /** Fluent builder for JSON-RPC params (ArkTS forbids untyped object literals). */
 export class Params {
@@ -43,134 +96,52 @@ export class Params {
   }
 }
 
+export const PROTOCOL_MIN: number = 1;
+export const PROTOCOL_MAX: number = 1;
+export const CLIENT_NAME: string = 'FlClash-HarmonyOS';
+export const CLIENT_VERSION: string = '0.9.7';
+/** Android API level reported to core.init (mirrors the old port's constant). */
+export const CLIENT_SDK_INT: number = 26;
+
 export type CoreStateListener = (state: CoreState, detail: string) => void;
-export type LogSink = (log: LogItem) => void;
-export type TrafficSink = (sample: TrafficSample) => void;
-export type ProxiesSink = (groups: ProxyGroup[], selectedOnly: boolean) => void;
-export type ConnectionsSink = (items: ConnectionItem[], reset: boolean) => void;
+export type EngineStatusSink = (status: EngineStatus) => void;
+export type TrafficSink = (traffic: Traffic) => void;
+export type ProxiesStateSink = (state: ProxyGroups) => void;
+export type ConnectionsSink = (snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => void;
+export type LogSink = (entry: LogEntry) => void;
+export type DnsSink = (entry: DnsEntry) => void;
+export type RouteSink = (stamp: RouteStamp) => void;
+export type MeshSink = (status: MeshStatus) => void;
+export type EventsSink = (event: CoreEvent) => void;
+export type DelayRunSink = (event: DelayRunEvent) => void;
 
-function asRecord(value: Object | null | undefined): Record<string, Object> | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  return value as Record<string, Object>;
-}
+/** Every stream the core session can hold (one active subscription per kind). */
+export type StreamKind =
+  'engineState' | 'traffic' | 'proxies' | 'connections' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
 
-function str(value: Object | undefined, fallback: string): string {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  return String(value);
-}
+const WATCH_OPEN_TIMEOUT_MS: number = 30000;
 
-function num(value: Object | undefined, fallback: number): number {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  const n = Number(value);
-  return isFinite(n) ? n : fallback;
-}
+/** One active (or intended) stream subscription: sub id -> typed handler. */
+class WatchDef {
+  kind: StreamKind;
+  method: string;
+  params: RpcParams;
+  active: boolean = true;
+  resyncing: boolean = false;
+  requestId: number = 0;
+  sub: number = -1;
+  ledger: CreditLedger = new CreditLedger();
+  onSnapshot: (snapshot: Object | null) => void;
+  onEvent: (event: Object) => void;
 
-export function parseProxyGroups(result: Object | null): ProxyGroup[] {
-  const groups: ProxyGroup[] = [];
-  const rec = asRecord(result);
-  if (rec === null) {
-    return groups;
+  constructor(kind: StreamKind, method: string, params: RpcParams,
+    onSnapshot: (snapshot: Object | null) => void, onEvent: (event: Object) => void) {
+    this.kind = kind;
+    this.method = method;
+    this.params = params;
+    this.onSnapshot = onSnapshot;
+    this.onEvent = onEvent;
   }
-  // Snapshot shape: {proxies: [...groups]} or the array itself.
-  let rawGroups: Object[] = [];
-  const container = rec['proxies'];
-  if (container !== undefined && Array.isArray(container)) {
-    rawGroups = container as Object[];
-  } else if (Array.isArray(result)) {
-    rawGroups = result as Object[];
-  }
-  for (const raw of rawGroups) {
-    const g = asRecord(raw);
-    if (g === null) {
-      continue;
-    }
-    const group: ProxyGroup = {
-      name: str(g['name'], ''),
-      type: str(g['type'], 'Selector'),
-      now: str(g['now'], ''),
-      nodes: []
-    };
-    const all = g['all'];
-    if (all !== undefined && Array.isArray(all)) {
-      for (const nodeName of all as Object[]) {
-        group.nodes.push({ name: String(nodeName), type: 'node', selected: String(nodeName) === group.now });
-      }
-    }
-    groups.push(group);
-  }
-  return groups;
-}
-
-export function parseRules(result: Object | null): RuleItem[] {
-  const rules: RuleItem[] = [];
-  if (result === null) {
-    return rules;
-  }
-  let raw: Object[] = [];
-  if (Array.isArray(result)) {
-    raw = result as Object[];
-  } else {
-    const rec = result as Record<string, Object>;
-    const rulesField = rec['rules'];
-    if (rulesField !== undefined && Array.isArray(rulesField)) {
-      raw = rulesField as Object[];
-    }
-  }
-  let idx = 0;
-  for (const item of raw) {
-    if (typeof item === 'string') {
-      const parts = (item as string).split(',');
-      rules.push({
-        index: idx++,
-        type: parts.length > 0 ? parts[0] : '',
-        payload: parts.length > 1 ? parts[1] : '',
-        proxy: parts.length > 2 ? parts.slice(2).join(',') : ''
-      });
-    } else {
-      const r = asRecord(item);
-      if (r === null) {
-        continue;
-      }
-      rules.push({
-        index: num(r['index'] as Object | undefined, idx++),
-        type: str(r['type'], ''),
-        payload: str(r['payload'], ''),
-        proxy: str(r['proxy'], str(r['target'], ''))
-      });
-    }
-  }
-  return rules;
-}
-
-export function parseConnection(rec: Record<string, Object>): ConnectionItem {
-  const chains: string[] = [];
-  const rawChains = rec['chains'];
-  if (rawChains !== undefined && Array.isArray(rawChains)) {
-    for (const c of rawChains as Object[]) {
-      chains.push(String(c));
-    }
-  }
-  return {
-    id: str(rec['id'], ''),
-    host: str(rec['host'], str(rec['domain'], str(rec['destinationIP'], 'unknown'))),
-    destinationIP: str(rec['destinationIP'], ''),
-    destinationPort: str(rec['destinationPort'], ''),
-    network: str(rec['network'], ''),
-    type: str(rec['type'], ''),
-    rule: str(rec['rule'], ''),
-    rulePayload: str(rec['rulePayload'], ''),
-    proxyName: str(rec['proxyName'], str(rec['chain'], '')),
-    chains: chains,
-    upload: num(rec['upload'], 0),
-    download: num(rec['download'], 0),
-    start: str(rec['start'], '')
-  };
 }
 
 export class ConcordCore {
@@ -187,16 +158,34 @@ export class ConcordCore {
   private state: CoreState = 'disconnected';
   private detail: string = '';
   private stateListeners: CoreStateListener[] = [];
+  private engineStatusSinks: EngineStatusSink[] = [];
   private logSinks: LogSink[] = [];
   private trafficSinks: TrafficSink[] = [];
-  private proxySinks: ProxiesSink[] = [];
+  private proxyStateSinks: ProxiesStateSink[] = [];
   private connectionSinks: ConnectionsSink[] = [];
-  private groups: ProxyGroup[] = [];
+  private dnsSinks: DnsSink[] = [];
+  private routeSinks: RouteSink[] = [];
+  private meshSinks: MeshSink[] = [];
+  private eventsSinks: EventsSink[] = [];
+  private delayRunSinks: DelayRunSink[] = [];
+
+  private proxyState: ProxyGroups = emptyProxyGroups();
+  private engineStatus: EngineStatus | null = null;
+
+  private watchDefs: Map<StreamKind, WatchDef> = new Map<StreamKind, WatchDef>();
+  private bySub: Map<number, WatchDef> = new Map<number, WatchDef>();
+
   private socketPath: string = '';
   private token: string = '';
+  private filesDir: string = '';
   private usingNative: boolean = false;
+  private publishedSession: boolean = false;
+  private externalActive: boolean = false;
+  private localRetired: boolean = false;
   private connectedOnce: boolean = false;
   private helloInfo: Object | null = null;
+
+  // ---- state -------------------------------------------------------------
 
   getState(): CoreState {
     return this.state;
@@ -234,6 +223,10 @@ export class ConcordCore {
     }
   }
 
+  onEngineStatus(sink: EngineStatusSink): void {
+    this.engineStatusSinks.push(sink);
+  }
+
   onLog(sink: LogSink): void {
     this.logSinks.push(sink);
   }
@@ -242,23 +235,84 @@ export class ConcordCore {
     this.trafficSinks.push(sink);
   }
 
-  onProxies(sink: ProxiesSink): void {
-    this.proxySinks.push(sink);
+  onProxies(sink: ProxiesStateSink): void {
+    this.proxyStateSinks.push(sink);
   }
 
   onConnections(sink: ConnectionsSink): void {
     this.connectionSinks.push(sink);
   }
 
+  onDns(sink: DnsSink): void {
+    this.dnsSinks.push(sink);
+  }
+
+  onRoute(sink: RouteSink): void {
+    this.routeSinks.push(sink);
+  }
+
+  onMesh(sink: MeshSink): void {
+    this.meshSinks.push(sink);
+  }
+
+  onEvents(sink: EventsSink): void {
+    this.eventsSinks.push(sink);
+  }
+
+  onDelayRun(sink: DelayRunSink): void {
+    this.delayRunSinks.push(sink);
+  }
+
+  /** Current reduced proxy.watch state (snapshot + deltas applied). */
+  getProxyState(): ProxyGroups {
+    return this.proxyState;
+  }
+
+  getEngineStatus(): EngineStatus | null {
+    return this.engineStatus;
+  }
+
+  isConnected(): boolean {
+    return this.rpc.connected && this.state === 'connected';
+  }
+
+  /** True while this process owns an in-process core listener (VPN off in the UI process, or the extension). */
+  isLocalActive(): boolean {
+    return this.usingNative;
+  }
+
+  /** True when the local listener was stopped; a core listens once per process (concord listen.rs). */
+  isLocalRetired(): boolean {
+    return this.localRetired;
+  }
+
+  /** True while the session targets the VPN extension's core (dialling or connected). */
+  isExternalActive(): boolean {
+    return this.externalActive;
+  }
+
+  isExternalConnected(): boolean {
+    return this.externalActive && this.isConnected();
+  }
+
+  // ---- session lifecycle (single core hand-over) -------------------------
+
   /**
-   * Starts the core in this process (NAPI) and dials its JSON-RPC listener.
-   * Returns true when the session is up and core.init succeeded.
+   * Starts the core in this process (NAPI) and dials its RPC listener.
+   * `publishSession` (VPN extension only) writes filesDir/concord-session.json
+   * as soon as the listener is up so the UI process can `connectExternal`.
+   * A concord core listens once per process: after `stop()` /
+   * `releaseLocalForExtension()` this returns false with a detail saying so.
    */
-  async startLocal(filesDir: string): Promise<boolean> {
+  async startLocal(filesDir: string, publishSession: boolean = false): Promise<boolean> {
     if (this.state === 'connected') {
       return true;
     }
     if (this.state === 'connecting') {
+      return false;
+    }
+    if (this.localRetired) {
+      this.setState('disconnected', 'local core listener was handed over or stopped; a concord core listens once per process');
       return false;
     }
     this.setState('connecting', 'starting core');
@@ -272,7 +326,8 @@ export class ConcordCore {
       this.setState('error', why);
       return false;
     }
-    this.socketPath = filesDir + '/concord.sock';
+    this.filesDir = filesDir;
+    this.socketPath = CoreSession.socketPath(filesDir);
     this.token = this.makeToken();
     const startRet = native.startCore();
     if (startRet !== 0) {
@@ -281,33 +336,57 @@ export class ConcordCore {
     }
     const listenRet = native.listenStart(this.socketPath, this.token);
     if (listenRet !== 0) {
+      if (listenRet === -7) {
+        // "the core has listened and stopped already: a core listens once"
+        this.localRetired = true;
+      }
       this.setState('error', 'concord_listen failed (' + listenRet.toString() + '): ' + native.lastError());
       return false;
     }
     this.usingNative = true;
-    return await this.dial(this.socketPath, this.token, filesDir);
+    this.externalActive = false;
+    this.publishedSession = publishSession;
+    if (publishSession) {
+      CoreSession.write(filesDir, this.socketPath, this.token);
+    }
+    const ok = await this.dial(this.socketPath, this.token, filesDir);
+    if (!ok && publishSession) {
+      this.publishedSession = false;
+      CoreSession.clear(filesDir);
+    }
+    return ok;
   }
 
-  /** Dials an externally owned listener (e.g. the VPN extension's core process). */
+  /** Dials an externally owned listener (the VPN extension's core). */
   async connectExternal(path: string, token: string, filesDir: string): Promise<boolean> {
+    if (this.state === 'connected' && this.externalActive && this.socketPath === path && this.token === token) {
+      return true;
+    }
+    if (this.state === 'connecting') {
+      return false;
+    }
+    this.filesDir = filesDir;
     this.socketPath = path;
     this.token = token;
     this.usingNative = false;
+    this.publishedSession = false;
+    this.externalActive = true;
     this.setState('connecting', 'dialing ' + path);
-    return await this.dial(path, token, filesDir);
+    const ok = await this.dial(path, token, filesDir);
+    if (!ok) {
+      this.externalActive = false;
+    }
+    return ok;
   }
 
   /** TCP fallback for a core listening on localhost (desktop daemon). */
   async connectTcp(host: string, port: number, token: string, filesDir: string): Promise<boolean> {
+    this.filesDir = filesDir;
+    this.usingNative = false;
+    this.externalActive = false;
     this.setState('connecting', 'dialing tcp ' + host + ':' + port.toString());
-    this.rpc.setNotificationListener((method: string, params: Object | null) => {
-      this.onNotification(method, params);
-    });
-    this.rpc.setDisconnectListener(() => {
-      if (this.state === 'connected') {
-        this.setState('disconnected', 'core session closed');
-      }
-    });
+    this.rpc = new JsonRpcClient();
+    this.attachRpcListeners(this.rpc);
     try {
       await this.rpc.connectTcp(host, port, token);
     } catch (err) {
@@ -316,6 +395,39 @@ export class ConcordCore {
       return false;
     }
     return await this.afterHandshake(filesDir);
+  }
+
+  /**
+   * Single-core hand-over: retires this process's local core listener right
+   * before the VPN extension starts its own core (VpnManager.start calls it).
+   * The watch definitions are kept so they are re-opened on the extension's
+   * core as soon as `connectExternal` succeeds.
+   */
+  releaseLocalForExtension(): void {
+    const hadListener = this.usingNative || this.publishedSession;
+    this.usingNative = false;
+    this.publishedSession = false;
+    if (hadListener) {
+      this.localRetired = true;
+      try {
+        native.listenStop();
+      } catch (err) {
+        // listener already gone
+      }
+    }
+    this.rpc.close();
+    this.detachSubs();
+    this.setState('disconnected', 'local core retired for the VPN extension');
+  }
+
+  /** Drops the external session (VPN stopped or a failed external dial). Keeps watch definitions. */
+  closeExternal(): void {
+    this.externalActive = false;
+    this.usingNative = false;
+    this.publishedSession = false;
+    this.rpc.close();
+    this.detachSubs();
+    this.setState('disconnected', 'VPN extension core closed');
   }
 
   private makeToken(): string {
@@ -333,55 +445,558 @@ export class ConcordCore {
   }
 
   private async dial(path: string, token: string, filesDir: string): Promise<boolean> {
+    // Drop the previous client silently (its listeners must not fire into this session).
+    const previous = this.rpc;
+    previous.setNotificationListener(null);
+    previous.setDisconnectListener(null);
+    previous.close();
     const client = new JsonRpcClient();
     this.rpc = client;
-    client.setNotificationListener((method: string, params: Object | null) => {
-      this.onNotification(method, params);
-    });
-    client.setDisconnectListener(() => {
-      if (this.state === 'connected') {
-        this.setState('disconnected', 'core session closed');
-      }
-    });
+    this.attachRpcListeners(client);
     try {
       await client.connectUnix(path, token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ipc connect failed';
+      this.externalActive = false;
       this.setState('error', 'ipc connect failed: ' + msg);
       return false;
     }
     return await this.afterHandshake(filesDir);
   }
 
+  private attachRpcListeners(client: JsonRpcClient): void {
+    client.setNotificationListener((method: string, params: Object | null) => {
+      this.onNotification(method, params);
+    });
+    client.setDisconnectListener(() => {
+      this.onDisconnect();
+    });
+  }
+
+  private onDisconnect(): void {
+    this.detachSubs();
+    if (this.state === 'connected' || this.state === 'connecting') {
+      this.setState('disconnected', this.externalActive ? 'VPN extension core connection closed' : 'core session closed');
+    }
+  }
+
   private async afterHandshake(filesDir: string): Promise<boolean> {
-    // Session flow (concord .agents/embedding.md): core.hello first, then core.init.
+    // Session flow: core.hello first (protocol range 1..1), then core.init only
+    // when the engine is still `created` (FlClash CoreAction.initCore does the same;
+    // re-initialising a live engine is not wanted, e.g. UI dialling the extension's core).
     try {
-      const range: RpcParams = new Params().set('min', 1).set('max', 1).build();
-      const client: RpcParams = new Params().set('name', 'FlClash-HarmonyOS').set('version', '0.9.7').build();
+      const range: RpcParams = new Params().set('min', PROTOCOL_MIN).set('max', PROTOCOL_MAX).build();
+      const client: RpcParams = new Params().set('name', CLIENT_NAME).set('version', CLIENT_VERSION).build();
       this.helloInfo = await this.rpc.call('core.hello',
         new Params().set('protocol', range).set('client', client).build());
     } catch (err) {
-      // A core that rejects hello cannot serve this client; core.init below gates usability.
+      // hello is answered by the RPC layer; core.init / the first call below will
+      // surface a refusal (e.g. hello_required) with the real error kind.
     }
+    let status: EngineStatus | null = null;
     try {
-      await this.rpc.call('core.init', new Params().set('home', filesDir).set('sdkInt', 26).build());
+      status = parseEngineStatus(await this.snapshot('engine.state'));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'core.init failed';
-      this.setState('error', 'core.init failed: ' + msg);
-      return false;
+      status = null;
+    }
+    if (status === null || status.state === 'created') {
+      try {
+        await this.rpc.call('core.init',
+          new Params().set('home', filesDir).set('sdkInt', CLIENT_SDK_INT).build());
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'core.init failed';
+        this.setState('error', 'core.init failed: ' + msg);
+        return false;
+      }
     }
     this.connectedOnce = true;
+    await this.resubscribeAll();
     this.setState('connected', this.usingNative ? 'in-process core' : 'external core');
     return true;
   }
 
-  /** Sends a raw JSON-RPC request. Exposed for advanced/experimental methods. */
+  /**
+   * Tears the session down. For the local core this also stops the listener
+   * (and so retires the core for this process) and removes the hand-over file
+   * if this session published it. Used by the VPN extension in onDestroy.
+   */
+  stop(): void {
+    const hadNative = this.usingNative;
+    const published = this.publishedSession;
+    const dir = this.filesDir;
+    this.usingNative = false;
+    this.publishedSession = false;
+    this.externalActive = false;
+    this.watchDefs.clear();
+    this.bySub.clear();
+    this.rpc.close();
+    if (hadNative) {
+      this.localRetired = true;
+      try {
+        native.listenStop();
+      } catch (err) {
+        // listener already gone
+      }
+    }
+    if (published && dir !== '') {
+      CoreSession.clear(dir);
+    }
+    this.setState('disconnected', 'stopped');
+  }
+
+  // ---- typed passthrough (extension point for every later workstream) ----
+
+  /**
+   * Public typed passthrough to any concord RPC method. Every later
+   * workstream calls this (usually via its own services/XxxApi.ets) instead
+   * of editing this file:
+   *   ConcordCore.get().request('probe.outboundIp',
+   *     new Params().set('proxy', name).set('urls', urls).build())
+   * Rejects with RpcError (err.kind === error.data.kind).
+   */
   request(method: string, params?: RpcParams | null, timeoutMs?: number): Promise<Object | null> {
     return this.rpc.call(method, params, timeoutMs);
   }
 
-  isConnected(): boolean {
-    return this.rpc.connected && this.state === 'connected';
+  /**
+   * Opens a stream method just for its snapshot and cancels it at once
+   * (`$/cancel {id}`), mirroring FlClash CoreClient.snapshot.
+   */
+  async snapshot(method: string, params?: RpcParams | null, timeoutMs: number = WATCH_OPEN_TIMEOUT_MS):
+    Promise<Object | null> {
+    const handle = this.rpc.callWithId(method, params, timeoutMs);
+    if (handle === null) {
+      throw new Error('core not connected');
+    }
+    try {
+      const result = await handle.promise;
+      const opened: WatchOpen | null = parseWatchOpen(result);
+      if (opened === null || !opened.hasSnapshot) {
+        return null;
+      }
+      return opened.snapshot;
+    } finally {
+      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+    }
+  }
+
+  // ---- stream layer -------------------------------------------------------
+
+  /**
+   * (Re)subscribe a stream. One subscription per kind: an existing one is
+   * cancelled and replaced. Params are sent with `credit: 0`; the initial
+   * credit goes out once the core answers with the sub id.
+   */
+  private async subscribe(kind: StreamKind, method: string, baseParams: RpcParams | null,
+    onSnapshot: (snapshot: Object | null) => void, onEvent: (event: Object) => void): Promise<boolean> {
+    const existing = this.watchDefs.get(kind);
+    if (existing !== undefined && existing.active && existing.sub >= 0 && this.rpc.connected) {
+      return true;
+    }
+    if (existing !== undefined) {
+      this.cancelDef(existing);
+    }
+    const params: RpcParams = {};
+    if (baseParams !== null) {
+      const keys = Object.keys(baseParams);
+      for (const k of keys) {
+        params[k] = baseParams[k];
+      }
+    }
+    params['credit'] = 0;
+    const def = new WatchDef(kind, method, params, onSnapshot, onEvent);
+    this.watchDefs.set(kind, def);
+    if (!this.rpc.connected) {
+      // Not connected yet: afterHandshake -> resubscribeAll opens it on connect.
+      return false;
+    }
+    return await this.openWatch(def);
+  }
+
+  private async openWatch(def: WatchDef): Promise<boolean> {
+    if (!def.active || !this.rpc.connected) {
+      return false;
+    }
+    def.resyncing = false;
+    const handle: RpcCallHandle | null = this.rpc.callWithId(def.method, def.params, WATCH_OPEN_TIMEOUT_MS);
+    if (handle === null) {
+      return false;
+    }
+    def.requestId = handle.id;
+    let result: Object | null = null;
+    try {
+      result = await handle.promise;
+    } catch (err) {
+      return false;
+    }
+    const opened: WatchOpen | null = parseWatchOpen(result);
+    if (opened === null) {
+      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+      return false;
+    }
+    if (!def.active || def.requestId !== handle.id) {
+      // Cancelled or superseded while the answer was in flight: release it on the core.
+      this.rpc.notify('$/cancel', new Params().set('id', handle.id).build());
+      return false;
+    }
+    def.sub = opened.sub;
+    def.ledger.reset();
+    this.bySub.set(opened.sub, def);
+    // The watch was opened with credit: 0; grant the initial credit now (FlClash _initialCredit = 4).
+    this.rpc.notify('$/credit', new Params().set('sub', opened.sub).set('n', WATCH_INITIAL_CREDIT).build());
+    if (opened.hasSnapshot) {
+      def.onSnapshot(opened.snapshot);
+    }
+    return true;
+  }
+
+  private async resubscribeAll(): Promise<void> {
+    if (this.watchDefs.size === 0) {
+      return;
+    }
+    const defs: WatchDef[] = [];
+    this.watchDefs.forEach((def: WatchDef) => {
+      defs.push(def);
+    });
+    for (const def of defs) {
+      if (def.active && def.sub < 0) {
+        try {
+          await this.openWatch(def);
+        } catch (err) {
+          // a failed re-open stays in watchDefs for the next connection
+        }
+      }
+    }
+  }
+
+  private cancelDef(def: WatchDef): void {
+    def.active = false;
+    def.resyncing = false;
+    if (def.sub >= 0) {
+      this.bySub.delete(def.sub);
+      def.sub = -1;
+    }
+    if (def.requestId > 0 && this.rpc.connected) {
+      this.rpc.notify('$/cancel', new Params().set('id', def.requestId).build());
+    }
+    def.requestId = 0;
+    def.ledger.reset();
+  }
+
+  /** Ends the subscription of `kind` (no-op when there is none). */
+  unwatch(kind: StreamKind): void {
+    const def = this.watchDefs.get(kind);
+    if (def === undefined) {
+      return;
+    }
+    this.watchDefs.delete(kind);
+    this.cancelDef(def);
+  }
+
+  private detachSubs(): void {
+    this.bySub.clear();
+    this.watchDefs.forEach((def: WatchDef) => {
+      def.sub = -1;
+      def.requestId = 0;
+      def.resyncing = false;
+      def.ledger.reset();
+    });
+  }
+
+  private onNotification(method: string, params: Object | null): void {
+    if (method === '$/event') {
+      this.onWatchEvent(params);
+      return;
+    }
+    // concord has no other server notifications; requests/responses are handled by JsonRpc.
+  }
+
+  /** Dispatches one `$/event` notification to the subscription registry. */
+  private onWatchEvent(params: Object | null): void {
+    const batch: WatchEventBatch | null = parseWatchEvent(params);
+    if (batch === null) {
+      return;
+    }
+    const def = this.bySub.get(batch.sub);
+    if (def === undefined || !def.active) {
+      return;
+    }
+    if (batch.resync) {
+      this.handleResync(def, batch.sub);
+      return;
+    }
+    for (const item of batch.data) {
+      try {
+        def.onEvent(item);
+      } catch (err) {
+        // a malformed event must not stop the subscription
+      }
+    }
+    const n = def.ledger.onBatchDelivered();
+    if (n > 0) {
+      this.rpc.notify('$/credit', new Params().set('sub', batch.sub).set('n', n).build());
+    }
+  }
+
+  /**
+   * `{sub, seq, resync: true}`: the core ended this stream (overflow or
+   * resync policy) and the held state is stale. Drop the sub and re-open the
+   * same watch after WATCH_RESYNC_DELAY_MS; the fresh snapshot resets state.
+   */
+  private handleResync(def: WatchDef, sub: number): void {
+    this.bySub.delete(sub);
+    def.sub = -1;
+    def.requestId = 0;
+    def.ledger.reset();
+    if (!def.active) {
+      return;
+    }
+    def.resyncing = true;
+    setTimeout(() => {
+      if (def.active && def.resyncing) {
+        this.openWatch(def).catch(() => {
+          // stays in watchDefs; retried on the next reconnect
+        });
+      }
+    }, WATCH_RESYNC_DELAY_MS);
+  }
+
+  // ---- streams ------------------------------------------------------------
+
+  async watchEngineState(): Promise<boolean> {
+    return await this.subscribe('engineState', 'engine.state', null,
+      (snapshot: Object | null) => {
+        const status = parseEngineStatus(snapshot);
+        if (status !== null) {
+          this.engineStatus = status;
+          this.emitEngineStatus(status);
+        }
+      },
+      (event: Object) => {
+        const status = parseEngineStatus(event);
+        if (status !== null) {
+          this.engineStatus = status;
+          this.emitEngineStatus(status);
+        }
+      });
+  }
+
+  async watchTraffic(intervalMs: number = 1000, onlyProxy: boolean = true,
+    changesOnly: boolean = false): Promise<boolean> {
+    const params = new Params()
+      .set('intervalMs', intervalMs)
+      .set('onlyProxy', onlyProxy)
+      .set('changesOnly', changesOnly)
+      .build();
+    return await this.subscribe('traffic', 'traffic.watch', params,
+      (snapshot: Object | null) => {
+        this.emitTraffic(parseTraffic(snapshot));
+      },
+      (event: Object) => {
+        this.emitTraffic(parseTraffic(event));
+      });
+  }
+
+  async watchProxies(): Promise<boolean> {
+    return await this.subscribe('proxies', 'proxy.watch', null,
+      (snapshot: Object | null) => {
+        this.proxyState = parseProxyGroups(snapshot);
+        this.emitProxies(this.proxyState);
+      },
+      (event: Object) => {
+        const delta: ProxyDelta = parseProxyDelta(event);
+        this.proxyState = applyProxyDelta(this.proxyState, delta);
+        this.emitProxies(this.proxyState);
+      });
+  }
+
+  async watchConnections(counters: boolean = true): Promise<boolean> {
+    const params = new Params().set('counters', counters).build();
+    return await this.subscribe('connections', 'connection.watch', params,
+      (snapshot: Object | null) => {
+        const snap = parseConnectionSnapshot(snapshot);
+        this.emitConnections(snap.connections, null);
+      },
+      (event: Object) => {
+        this.emitConnections(null, parseConnectionDelta(event));
+      });
+  }
+
+  async watchLogs(level?: string, ignoreLogLevel: boolean = false): Promise<boolean> {
+    const p = new Params();
+    if (level !== undefined && level !== '') {
+      p.set('level', level);
+    }
+    if (ignoreLogLevel) {
+      p.set('ignoreLogLevel', true);
+    }
+    return await this.subscribe('logs', 'log.watch', p.build(),
+      (snapshot: Object | null) => {
+        // log.watch has no snapshot
+      },
+      (event: Object) => {
+        const entry = parseLogEntry(event);
+        if (entry !== null) {
+          this.emitLog(entry);
+        }
+      });
+  }
+
+  async watchDns(): Promise<boolean> {
+    return await this.subscribe('dns', 'dns.watch', null,
+      (snapshot: Object | null) => {
+        const entry = parseDnsEntry(snapshot);
+        if (entry !== null) {
+          this.emitDns(entry);
+        }
+      },
+      (event: Object) => {
+        const entry = parseDnsEntry(event);
+        if (entry !== null) {
+          this.emitDns(entry);
+        }
+      });
+  }
+
+  async watchRoute(): Promise<boolean> {
+    return await this.subscribe('route', 'route.watch', null,
+      (snapshot: Object | null) => {
+        const stamp = parseRouteStamp(snapshot);
+        if (stamp !== null) {
+          this.emitRoute(stamp);
+        }
+      },
+      (event: Object) => {
+        const stamp = parseRouteStamp(event);
+        if (stamp !== null) {
+          this.emitRoute(stamp);
+        }
+      });
+  }
+
+  async watchMesh(network: string = 'tailscale'): Promise<boolean> {
+    const params = new Params().set('network', network).build();
+    return await this.subscribe('mesh', 'mesh.watch', params,
+      (snapshot: Object | null) => {
+        const status = parseMeshStatus(snapshot);
+        if (status !== null) {
+          this.emitMesh(status);
+        }
+      },
+      (event: Object) => {
+        const status = parseMeshStatus(event);
+        if (status !== null) {
+          this.emitMesh(status);
+        }
+      });
+  }
+
+  async watchEvents(delays: boolean = false, state: boolean = false): Promise<boolean> {
+    const params = new Params().set('delays', delays).set('state', state).build();
+    return await this.subscribe('events', 'events.watch', params,
+      (snapshot: Object | null) => {
+        const ev = parseCoreEvent(snapshot);
+        if (ev !== null) {
+          this.emitEvent(ev);
+        }
+      },
+      (event: Object) => {
+        const ev = parseCoreEvent(event);
+        if (ev !== null) {
+          this.emitEvent(ev);
+        }
+      });
+  }
+
+  /** Batch delay test stream (`delay.run`): results arrive on the `onDelayRun` sink; ends with `{type:'done'}`. */
+  async watchDelayRun(proxies: string[], url?: string, timeout?: number, concurrency?: number,
+    expected?: string): Promise<boolean> {
+    const p = new Params().set('proxies', proxies);
+    if (url !== undefined && url !== '') {
+      p.set('url', url);
+    }
+    if (timeout !== undefined) {
+      p.set('timeout', timeout);
+    }
+    if (concurrency !== undefined) {
+      p.set('concurrency', concurrency);
+    }
+    if (expected !== undefined && expected !== '') {
+      p.set('expected', expected);
+    }
+    return await this.subscribe('delayRun', 'delay.run', p.build(),
+      (snapshot: Object | null) => {
+        const ev = parseDelayRunEvent(snapshot);
+        if (ev !== null) {
+          this.emitDelayRun(ev);
+        }
+      },
+      (event: Object) => {
+        const ev = parseDelayRunEvent(event);
+        if (ev !== null) {
+          this.emitDelayRun(ev);
+        }
+      });
+  }
+
+  private emitEngineStatus(status: EngineStatus): void {
+    for (const sink of this.engineStatusSinks) {
+      sink(status);
+    }
+  }
+
+  private emitTraffic(traffic: Traffic): void {
+    for (const sink of this.trafficSinks) {
+      sink(traffic);
+    }
+  }
+
+  private emitProxies(state: ProxyGroups): void {
+    for (const sink of this.proxyStateSinks) {
+      sink(state);
+    }
+  }
+
+  private emitConnections(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
+    for (const sink of this.connectionSinks) {
+      sink(snapshot, delta);
+    }
+  }
+
+  private emitLog(entry: LogEntry): void {
+    for (const sink of this.logSinks) {
+      sink(entry);
+    }
+  }
+
+  private emitDns(entry: DnsEntry): void {
+    for (const sink of this.dnsSinks) {
+      sink(entry);
+    }
+  }
+
+  private emitRoute(stamp: RouteStamp): void {
+    for (const sink of this.routeSinks) {
+      sink(stamp);
+    }
+  }
+
+  private emitMesh(status: MeshStatus): void {
+    for (const sink of this.meshSinks) {
+      sink(status);
+    }
+  }
+
+  private emitEvent(event: CoreEvent): void {
+    for (const sink of this.eventsSinks) {
+      sink(event);
+    }
+  }
+
+  private emitDelayRun(event: DelayRunEvent): void {
+    for (const sink of this.delayRunSinks) {
+      sink(event);
+    }
   }
 
   // ---- RPC API surface mirrored from FlClash v0.9.7 -----------------------
@@ -404,56 +1019,54 @@ export class ConcordCore {
     }
   }
 
-  async engineState(): Promise<EngineState> {
+  /** Current engine status (snapshot of the `engine.state` stream). */
+  async engineState(): Promise<EngineStatus> {
     try {
-      const result = asRecord(await this.rpc.call('engine.state'));
-      if (result === null) {
-        return { running: false };
+      const status = parseEngineStatus(await this.snapshot('engine.state'));
+      if (status !== null) {
+        this.engineStatus = status;
+        return status;
       }
-      return { running: result['running'] === true, mode: str(result['mode'], '') };
     } catch (err) {
-      return { running: false };
+      // fall through
     }
+    return { state: 'created', faults: [] };
   }
 
   async capabilities(): Promise<Object | null> {
     try {
-      return await this.rpc.call('core.capabilities');
+      return await this.request('core.capabilities');
     } catch (err) {
       return null;
     }
   }
 
-  async stats(): Promise<CoreStats> {
+  /** core.lastWarnings → warnings (dashboard config-warnings widget, P7). */
+  async lastWarnings(): Promise<WarningInfo[]> {
     try {
-      const rec = asRecord(await this.rpc.call('core.stats'));
-      if (rec === null) {
-        return {};
-      }
-      return {
-        uptimeMs: num(rec['uptimeMs'], num(rec['uptime'], 0)),
-        memoryBytes: num(rec['memoryBytes'], num(rec['memory'], 0)),
-        connections: num(rec['connections'], 0)
-      };
+      return parseWarnings(await this.request('core.lastWarnings'));
     } catch (err) {
-      return {};
+      return [];
     }
   }
 
+  /** core.stats {view?: "summary"|"detail"} → typed CoreStats (rss, process, connections.open, ...). */
+  async stats(view?: string): Promise<CoreStats> {
+    try {
+      let params: RpcParams | null = null;
+      if (view !== undefined && view !== '') {
+        params = new Params().set('view', view).build();
+      }
+      return parseCoreStats(await this.request('core.stats', params));
+    } catch (err) {
+      return { rss: 0 };
+    }
+  }
+
+  /** config.general → full GeneralState (all keys of the pin schema). */
   async general(): Promise<GeneralState | null> {
     try {
-      const rec = asRecord(await this.rpc.call('config.general'));
-      if (rec === null) {
-        return null;
-      }
-      const tunObj = rec['tun'] !== undefined && rec['tun'] !== null ? asRecord(rec['tun'] as Object) : null;
-      return {
-        tun: tunObj !== null && tunObj['enable'] === true,
-        dns: '',
-        port: num(rec['mixedPort'], num(rec['port'], 0)),
-        mode: str(rec['mode'], ''),
-        raw: JSON.stringify(rec)
-      };
+      return parseGeneralState(await this.request('config.general'));
     } catch (err) {
       return null;
     }
@@ -461,8 +1074,8 @@ export class ConcordCore {
 
   /**
    * Applies a profile file as the active config (`config.apply`).
-   * Params: {source: {whole: {path, selection, options, host?, tailscaleInbound?}}}
-   * (concord schema/api.json ApplySource.whole; host absent keeps current host settings).
+   * Params: {source: {whole: {path, selection, options, tailscaleInbound?}}}
+   * (concord schema/api.json ApplySource.whole).
    * Result: {warnings, compose?, digest}.
    */
   async applyConfig(profilePath: string, selection: Record<string, Object>): Promise<Object | null> {
@@ -477,9 +1090,25 @@ export class ConcordCore {
   }
 
   /**
+   * Applies a Recipe (`config.apply source.compose`, P15/WS3):
+   * {compose: {compose: <Recipe JSON>, selection, options, host?, tailscaleInbound?}}.
+   */
+  async applyCompose(recipe: RpcParams, selection: Record<string, Object>): Promise<Object | null> {
+    const compose: RpcParams = new Params()
+      .set('compose', recipe)
+      .set('selection', selection)
+      .set('options', new Params().build())
+      .set('tailscaleInbound', new Params().build())
+      .build();
+    const source: RpcParams = new Params().set('compose', compose).build();
+    return await this.rpc.call('config.apply', new Params().set('source', source).build(), 30000);
+  }
+
+  /**
    * Hand an inherited TUN descriptor to the core.
    * Params: {source: {kind: 'inherited', handle: u64}, mtu?, address?: string[], dns?: string[]}.
    * `handle` is the u64 returned by concord_adopt_fd (native.adoptFd).
+   * On success the core starts the inherited TUN and the engine.
    */
   async tunStart(handle: number, mtu: number, addresses: string[], dns: string[]): Promise<void> {
     const source: RpcParams = new Params().set('kind', 'inherited').set('handle', handle).build();
@@ -491,6 +1120,11 @@ export class ConcordCore {
       .build(), 30000);
   }
 
+  /** tun.stop: releases the host-owned TUN inside the core and stops the engine. */
+  async tunStop(): Promise<void> {
+    await this.rpc.call('tun.stop');
+  }
+
   async patchConfig(patch: RpcParams): Promise<Object | null> {
     return await this.rpc.call('config.patch', patch);
   }
@@ -500,110 +1134,100 @@ export class ConcordCore {
     return await this.rpc.call('config.decrypt', new Params().set('profile', profile).set('key', key).build());
   }
 
-  async previewProfile(profilePath: string): Promise<Object | null> {
-    const profile: RpcParams = new Params().set('path', profilePath).build();
-    return await this.rpc.call('profile.preview', new Params().set('profile', profile).build());
+  /** profile.preview {compose: <Recipe JSON>, document?} (P20; param is a Recipe, not a path). */
+  async previewProfile(compose: RpcParams, document: boolean = false): Promise<Object | null> {
+    const params = new Params().set('compose', compose);
+    if (document) {
+      params.set('document', true);
+    }
+    return await this.rpc.call('profile.preview', params.build());
   }
 
   async clearProfileEffect(profileId: string): Promise<void> {
     await this.rpc.call('profile.clearEffect', new Params().set('profileId', profileId).build());
   }
 
-  async watchProxies(): Promise<ProxyGroup[]> {
-    const result = await this.rpc.call('proxy.watch');
-    const groups = parseProxyGroups(result);
-    if (groups.length > 0) {
-      this.groups = groups;
-      this.notifyProxy(groups, true);
-    }
-    return groups;
-  }
-
+  /** proxy.select {group, proxy} → {changed, seq}. */
   async selectProxy(group: string, proxy: string): Promise<boolean> {
     const result = await this.rpc.call('proxy.select', new Params().set('group', group).set('proxy', proxy).build());
     const rec = asRecord(result);
-    const changed = rec !== null && rec['changed'] === true;
-    if (changed) {
-      for (const g of this.groups) {
-        if (g.name === group) {
-          g.now = proxy;
-          for (const node of g.nodes) {
-            node.selected = node.name === proxy;
-          }
-        }
-      }
-      this.notifyProxy(this.groups, true);
-    }
-    return changed;
+    return rec !== null && rec['changed'] === true;
   }
 
   async proxyDefinition(name: string): Promise<Object | null> {
     try {
-      return await this.rpc.call('proxy.definition', new Params().set('name', name).build());
+      const result = asRecord(await this.rpc.call('proxy.definition', new Params().set('name', name).build()));
+      if (result === null) {
+        return null;
+      }
+      const proxy = result['proxy'];
+      return proxy !== undefined ? proxy as Object : null;
     } catch (err) {
-      if (err instanceof RpcError && err.code === 'not_found') {
+      if (err instanceof RpcError && (err as RpcError).kind === 'not_found') {
         return null;
       }
       throw err as Error;
     }
   }
 
-  async delayTest(proxy: string, url: string = 'https://www.gstatic.com/generate_204', timeout: number = 5000):
-    Promise<number> {
-    const result = await this.rpc.call('delay.test',
-      new Params().set('proxy', proxy).set('url', url).set('timeout', timeout).build(), timeout + 5000);
-    const rec = asRecord(result);
-    if (rec === null) {
-      return -1;
-    }
-    // DelayResult: {name, url, value} — value is ms when positive, -1 timeout, -2 failure.
-    const delay = num(rec['value'], -2);
-    if (delay > 0) {
-      this.updateNodeDelay(proxy, delay);
-    }
-    return delay;
-  }
-
-  private updateNodeDelay(name: string, delay: number): void {
-    for (const g of this.groups) {
-      for (const node of g.nodes) {
-        if (node.name === name) {
-          node.delay = delay;
-          node.alive = delay > 0;
-        }
-      }
-    }
-    this.notifyProxy(this.groups, true);
-  }
-
-  async listRules(): Promise<RuleItem[]> {
+  /** proxy.groups (unary) → ProxyGroups. */
+  async proxyGroups(): Promise<ProxyGroups> {
     try {
-      return parseRules(await this.rpc.call('rule.list'));
+      return parseProxyGroups(await this.request('proxy.groups'));
+    } catch (err) {
+      return emptyProxyGroups();
+    }
+  }
+
+  /** proxy.states {names?} → per-proxy delay history/alive (P/X8). */
+  async proxyStates(names?: string[]): Promise<ProxyState[]> {
+    try {
+      let params: RpcParams | null = null;
+      if (names !== undefined && names.length > 0) {
+        params = new Params().set('names', names).build();
+      }
+      return parseProxyStates(await this.request('proxy.states', params));
     } catch (err) {
       return [];
     }
   }
 
-  async watchConnections(): Promise<void> {
-    await this.rpc.call('connection.watch', new Params().set('counters', true).build());
+  /**
+   * delay.test {proxy, url?, timeout?, expected?} → DelayResult.value:
+   * ms when positive, -1 timeout, -2 failure.
+   */
+  async delayTest(proxy: string, url: string = 'https://www.gstatic.com/generate_204',
+    timeout: number = 5000, expected?: string): Promise<number> {
+    const p = new Params().set('proxy', proxy).set('url', url).set('timeout', timeout);
+    if (expected !== undefined && expected !== '') {
+      p.set('expected', expected);
+    }
+    const result: DelayResult | null = parseDelayResult(await this.request('delay.test', p.build(), timeout + 5000));
+    return result !== null ? result.value : -2;
   }
 
-  /** Closes connections by id: {ids:[u64]} (concord ConnectionCloseParams). */
+  /** rule.list → RuleEntry[] ({type, payload, target}). */
+  async listRuleEntries(): Promise<RuleEntry[]> {
+    try {
+      return parseRuleList(await this.request('rule.list'));
+    } catch (err) {
+      return [];
+    }
+  }
+
+  /** rule.list mapped to the legacy UI rows (components/RulesView.ets). */
+  async listRules(): Promise<RuleItem[]> {
+    return toRuleItems(await this.listRuleEntries());
+  }
+
+  /** connection.close {ids:[u64]}. */
   async closeConnections(ids: number[]): Promise<void> {
     await this.rpc.call('connection.close', new Params().set('ids', ids).build());
   }
 
-  /** Closes every connection: {all:true}. */
+  /** connection.close {all:true}. */
   async closeAllConnections(): Promise<void> {
     await this.rpc.call('connection.close', new Params().set('all', true).build());
-  }
-
-  async watchLogs(): Promise<void> {
-    await this.rpc.call('log.watch', new Params().build());
-  }
-
-  async watchTraffic(intervalMs: number = 1000): Promise<void> {
-    await this.rpc.call('traffic.watch', new Params().set('intervalMs', intervalMs).set('onlyProxy', true).build());
   }
 
   async clearDnsCache(): Promise<void> {
@@ -626,134 +1250,9 @@ export class ConcordCore {
     await this.rpc.call('provider.update', new Params().set('name', name).build());
   }
 
-  async decodeLinks(links: string[]): Promise<Object | null> {
-    return await this.rpc.call('convert.decodeLinks', new Params().set('links', links).build());
-  }
-
-  // ---- Notifications (server -> client) -----------------------------------
-
-  private notifyProxy(groups: ProxyGroup[], reset: boolean): void {
-    for (const sink of this.proxySinks) {
-      sink(groups, reset);
-    }
-  }
-
-  private onNotification(method: string, params: Object | null): void {
-    if (method.indexOf('traffic') >= 0) {
-      const rec = asRecord(params);
-      if (rec !== null) {
-        const sample = parseTraffic(rec);
-        for (const sink of this.trafficSinks) {
-          sink(sample);
-        }
-      }
-      return;
-    }
-    if (method.indexOf('log') >= 0) {
-      const rec = asRecord(params);
-      if (rec !== null) {
-        const log: LogItem = {
-          time: num(rec['time'], Date.now()),
-          level: str(rec['level'], 'info').toLowerCase(),
-          message: str(rec['message'], str(rec['payload'], ''))
-        };
-        for (const sink of this.logSinks) {
-          sink(log);
-        }
-      }
-      return;
-    }
-    if (method.indexOf('connection') >= 0) {
-      this.handleConnectionEvent(params);
-      return;
-    }
-    if (method.indexOf('proxy') >= 0) {
-      this.handleProxyEvent(params);
-    }
-  }
-
-  private handleProxyEvent(params: Object | null): void {
-    const rec = asRecord(params);
-    if (rec === null) {
-      return;
-    }
-    const snapshot = rec['snapshot'];
-    if (snapshot !== null && snapshot !== undefined) {
-      const groups = parseProxyGroups(snapshot as Object);
-      if (groups.length > 0) {
-        this.groups = groups;
-        this.notifyProxy(groups, true);
-        return;
-      }
-    }
-    // Delta: {group, now} or {name, now}
-    const groupName = str(rec['group'], str(rec['name'], ''));
-    if (groupName !== '') {
-      const now = str(rec['now'], str(rec['proxy'], ''));
-      for (const g of this.groups) {
-        if (g.name === groupName) {
-          g.now = now;
-          for (const node of g.nodes) {
-            node.selected = node.name === now;
-          }
-        }
-      }
-      this.notifyProxy(this.groups, true);
-    }
-  }
-
-  private handleConnectionEvent(params: Object | null): void {
-    const rec = asRecord(params);
-    if (rec === null) {
-      return;
-    }
-    const snapshot = rec['snapshot'];
-    if (snapshot !== null && snapshot !== undefined) {
-      const snap = asRecord(snapshot as Object);
-      const items: ConnectionItem[] = [];
-      if (snap !== null) {
-        const listField = snap['connections'];
-        if (listField !== undefined && Array.isArray(listField)) {
-          for (const raw of listField as Object[]) {
-            const c = asRecord(raw);
-            if (c !== null) {
-              items.push(parseConnection(c));
-            }
-          }
-        }
-      }
-      for (const sink of this.connectionSinks) {
-        sink(items, true);
-      }
-      return;
-    }
-    // Delta event: upsert (has id + host) or close (has id only).
-    const id = str(rec['id'], '');
-    if (id === '') {
-      return;
-    }
-    if (rec['host'] !== undefined || rec['destinationIP'] !== undefined || rec['chains'] !== undefined) {
-      for (const sink of this.connectionSinks) {
-        sink([parseConnection(rec)], false);
-      }
-    } else if (rec['closed'] === true || rec['type'] === 'close') {
-      for (const sink of this.connectionSinks) {
-        sink([{ id: id, host: '', destinationPort: '', network: '', type: 'close', rule: '', rulePayload: '', upload: 0, download: 0, start: '' }], false);
-      }
-    }
-  }
-
-  /** Tears the session down (and stops the in-process listener if we started it). */
-  stop(): void {
-    try {
-      if (this.usingNative) {
-        native.listenStop();
-      }
-    } catch (err) {
-      // ignore
-    }
-    this.rpc.close();
-    this.setState('disconnected', 'stopped');
+  /** convert.decodeLinks {lines: string[]} → {results: [[proxy...], ...]} (param is `lines`, not `links`). */
+  async decodeLinks(lines: string[]): Promise<Object | null> {
+    return await this.rpc.call('convert.decodeLinks', new Params().set('lines', lines).build());
   }
 }
 

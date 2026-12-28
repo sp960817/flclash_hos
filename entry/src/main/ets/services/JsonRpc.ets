@@ -1,9 +1,8 @@
 /**
- * JSON-RPC 2.0 client speaking Concord's framed IPC protocol.
+ * JSON-RPC 2.0 client speaking Concord's framed IPC protocol (WS0).
  *
  * Transport: HarmonyOS LocalSocket (unix domain socket, @ohos.net.socket
- * LocalSocket) with a TCPSocket fallback (used when a desktop-side core
- * listens on 127.0.0.1).
+ * LocalSocket) with a TCPSocket fallback (desktop-side core on 127.0.0.1).
  *
  * Wire format (concord crates/ipc/src/auth.rs + frame.rs):
  *   1. Client -> core: u32 LE length (16) + 16-byte nonce  [initiator]
@@ -11,17 +10,27 @@
  *      HMAC = HMAC-SHA256(key = token_ascii, "concord-ipc/1" || 0x02 || our_nonce || their_nonce)
  *   3. Client -> core: u32 LE length (32) + HMAC
  *      HMAC = HMAC-SHA256(key = token_ascii, "concord-ipc/1" || 0x01 || our_nonce || their_nonce)
- *   4. Frames: u32 LE length + JSON (requests: {jsonrpc:"2.0", id, method, params};
- *      responses: {jsonrpc:"2.0", id, result|error}; notifications: {jsonrpc:"2.0", method, params}).
+ *   4. Frames: u32 LE length + UTF-8 JSON.
+ *      request:       {jsonrpc:"2.0", id:<number>, method, params?}
+ *      response:      {jsonrpc:"2.0", id, result} | {jsonrpc:"2.0", id, error:{code,message,data:{kind,...}}}
+ *      notification:  {jsonrpc:"2.0", method, params}   (client->core: $/credit, $/cancel;
+ *                                                         core->client: $/event)
+ *
+ * This layer only moves JSON: stream bookkeeping ($/event params, $/credit,
+ * $/cancel, resubscribe) lives in ConcordCore.ets, errors are turned into
+ * RpcError by parseRpcError() from models/CoreModels.ets (reads error.data.kind).
  */
 import { socket } from '@kit.NetworkKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
-import { RpcError } from './Models';
+import { RpcError, parseRpcError } from './models/CoreModels';
 
 /** Typed JSON object used as JSON-RPC params. */
 export type RpcParams = Record<string, Object>;
+
+/** Largest frame accepted from the core (concord MAX_MESSAGE is 64 MiB). */
+const MAX_FRAME_BYTES: number = 64 * 1024 * 1024;
 
 class PendingCall {
   resolve: (value: Object | null) => void;
@@ -34,6 +43,12 @@ class PendingCall {
 }
 
 export type NotificationListener = (method: string, params: Object | null) => void;
+
+/** Result of starting a request: its wire id (known before the answer) + the promise. */
+export interface RpcCallHandle {
+  id: number;
+  promise: Promise<Object | null>;
+}
 
 const HANDSHAKE_LABEL: string = 'concord-ipc/1';
 
@@ -131,6 +146,7 @@ export class JsonRpcClient {
   private ourNonce: Uint8Array | null = null;
   private handshakeDone: boolean = false;
   private handshakeWaiter: PendingCall | null = null;
+  private handshakeTimer: number = -1;
   private listener: NotificationListener | null = null;
   private disconnectListener: (() => void) | null = null;
   private isOpen: boolean = false;
@@ -170,7 +186,7 @@ export class JsonRpcClient {
     await this.handshake(token);
   }
 
-  /** Dials a core listening on TCP (e.g. desktop concord daemon) - fallback path. */
+  /** Dials a core listening on TCP (desktop concord daemon) - fallback path. */
   async connectTcp(host: string, port: number, token: string): Promise<void> {
     this.endpointLabel = host + ':' + port.toString();
     const sock = socket.constructTCPSocketInstance();
@@ -196,14 +212,13 @@ export class JsonRpcClient {
     this.ourNonce = nonce;
     const ok = new Promise<boolean>((resolve: (v: boolean) => void, reject: (e: Error) => void) => {
       this.handshakeWaiter = new PendingCall((v: Object | null) => resolve(v === true), reject);
-      const timer = setTimeout(() => {
+      this.handshakeTimer = setTimeout(() => {
         if (this.handshakeWaiter !== null) {
-          this.handshakeWaiter.reject(new Error('concord handshake timed out'));
+          const waiter = this.handshakeWaiter;
           this.handshakeWaiter = null;
+          waiter.reject(new Error('concord handshake timed out'));
         }
       }, 5000);
-      // Keep the timer from leaking past a fast handshake.
-      this.handshakeTimer = timer;
     });
     await this.rawSend(frameBytes(nonce));
     const passed = await ok;
@@ -215,8 +230,6 @@ export class JsonRpcClient {
       throw new Error('concord handshake refused');
     }
   }
-
-  private handshakeTimer: number = -1;
 
   private async onHandshakeFrame(payload: Uint8Array): Promise<void> {
     const waiter = this.handshakeWaiter;
@@ -270,6 +283,10 @@ export class JsonRpcClient {
   private async drainFrames(): Promise<void> {
     while (this.rx.length >= 4) {
       const length = readU32le(this.rx, 0);
+      if (length > MAX_FRAME_BYTES) {
+        this.failAll(new Error('frame too large: ' + length.toString()));
+        return;
+      }
       if (this.rx.length < 4 + length) {
         return;
       }
@@ -290,65 +307,80 @@ export class JsonRpcClient {
     } catch (err) {
       return;
     }
-    let msg: Record<string, Object>;
+    let parsed: Object | null = null;
     try {
-      msg = JSON.parse(text) as Record<string, Object>;
+      parsed = JSON.parse(text) as Object;
     } catch (err) {
       return;
     }
-    if (msg === null || typeof msg !== 'object') {
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return;
     }
+    const msg = parsed as Record<string, Object>;
     const idObj = msg['id'];
-    if (idObj !== undefined && idObj !== null) {
+    const hasId = idObj !== undefined && idObj !== null;
+    if (hasId) {
       const id = Number(idObj);
       const pending = this.pending.get(id);
       if (pending !== undefined) {
         this.pending.delete(id);
-        const errObj = msg['error'] as Record<string, Object> | undefined;
+        const errObj = msg['error'];
         if (errObj !== undefined && errObj !== null) {
-          const codeObj = errObj['code'];
-          const code = codeObj !== undefined ? String(codeObj) : 'error';
-          const messageObj = errObj['message'];
-          const message = messageObj !== undefined ? String(messageObj) : 'RPC error';
-          pending.reject(new RpcError(code, message) as Error);
+          pending.reject(parseRpcError(errObj) as Error);
         } else {
           const result = msg['result'];
           pending.resolve(result !== undefined ? result : null);
         }
         return;
       }
+      // A response for an id we no longer wait for (timed out / cancelled) is dropped.
+      return;
     }
+    // id:null error replies (payload_too_large, still_in_flight) have no caller to settle.
     const method = msg['method'];
     if (typeof method === 'string' && this.listener !== null) {
       const params = msg['params'];
-      (this.listener as NotificationListener)(method, params !== undefined ? params : null);
+      (this.listener as NotificationListener)(method as string, params !== undefined ? params : null);
     }
   }
 
+  /**
+   * Fails everything in flight and marks the client closed. The disconnect
+   * listener fires once per open connection.
+   */
   private failAll(err: Error): void {
+    const wasOpen = this.isOpen;
     this.isOpen = false;
     this.handshakeDone = false;
-    if (this.handshakeWaiter !== null) {
-      this.handshakeWaiter.reject(err);
-      this.handshakeWaiter = null;
+    if (this.handshakeTimer !== -1) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = -1;
     }
+    if (this.handshakeWaiter !== null) {
+      const waiter = this.handshakeWaiter;
+      this.handshakeWaiter = null;
+      waiter.reject(err);
+    }
+    const calls: PendingCall[] = [];
     this.pending.forEach((call: PendingCall) => {
-      call.reject(err);
+      calls.push(call);
     });
     this.pending.clear();
-    if (this.disconnectListener !== null) {
+    for (const call of calls) {
+      call.reject(err);
+    }
+    if (wasOpen && this.disconnectListener !== null) {
       (this.disconnectListener as () => void)();
     }
   }
 
   /**
-   * Sends a JSON-RPC 2.0 request and resolves with `result`.
-   * Throws RpcError when the core answers with an error object.
+   * Sends a JSON-RPC 2.0 request and returns its wire id + result promise.
+   * Returns null when the session is not connected (nothing was sent).
    */
-  call(method: string, params?: RpcParams | null, timeoutMs: number = 15000): Promise<Object | null> {
+  callWithId(method: string, params?: RpcParams | null, timeoutMs: number = 15000): RpcCallHandle | null {
     if (!this.connected) {
-      return Promise.reject(new Error('core not connected'));
+      return null;
     }
     const id = this.nextId++;
     const req: Record<string, Object> = {
@@ -363,9 +395,14 @@ export class JsonRpcClient {
     try {
       body = JSON.stringify(req);
     } catch (err) {
-      return Promise.reject(new Error('failed to encode request'));
+      const failed = Promise.reject<Object | null>(new Error('failed to encode request'));
+      // Avoid an unhandled rejection when the caller never attaches a handler.
+      failed.catch(() => {
+      });
+      return { id: id, promise: failed };
     }
-    return new Promise<Object | null>((resolve: (v: Object | null) => void, reject: (e: Error) => void) => {
+    const promise = new Promise<Object | null>((resolve: (v: Object | null) => void,
+      reject: (e: Error) => void) => {
       let settled = false;
       const timer = setTimeout(() => {
         if (!settled) {
@@ -391,27 +428,75 @@ export class JsonRpcClient {
         const pending = this.pending.get(id);
         if (pending !== undefined) {
           this.pending.delete(id);
-          pending.reject(err);
+          pending.reject(err instanceof Error ? err : new Error('send failed'));
         }
       });
     });
+    return { id: id, promise: promise };
   }
 
+  /**
+   * Sends a JSON-RPC 2.0 request and resolves with `result`.
+   * Rejects with RpcError (kind = error.data.kind) when the core answers with an error.
+   */
+  call(method: string, params?: RpcParams | null, timeoutMs: number = 15000): Promise<Object | null> {
+    const handle = this.callWithId(method, params, timeoutMs);
+    if (handle === null) {
+      return Promise.reject(new Error('core not connected'));
+    }
+    return handle.promise;
+  }
+
+  /**
+   * Sends a one-way notification (`$/credit`, `$/cancel`, ...). Returns false
+   * when the session is not connected.
+   */
+  notify(method: string, params?: RpcParams | null): boolean {
+    if (!this.connected) {
+      return false;
+    }
+    const message: Record<string, Object> = {
+      'jsonrpc': '2.0',
+      'method': method
+    };
+    if (params !== undefined && params !== null) {
+      message['params'] = params;
+    }
+    let body = '';
+    try {
+      body = JSON.stringify(message);
+    } catch (err) {
+      return false;
+    }
+    this.rawSend(frameBytes(utf8Encode(body))).catch(() => {
+      // a failed send surfaces through the socket 'close'/'error' handlers
+    });
+    return true;
+  }
+
+  /** Closes the socket; pending calls reject, the disconnect listener fires once. */
   close(): void {
+    const err = new Error('client closed');
+    this.failAll(err);
     this.isOpen = false;
     this.handshakeDone = false;
-    try {
-      if (this.local !== null) {
-        this.local.close();
-      }
-      if (this.tcp !== null) {
-        this.tcp.close();
-      }
-    } catch (err) {
-      // already closed
-    }
+    const local = this.local;
+    const tcp = this.tcp;
     this.local = null;
     this.tcp = null;
-    this.failAll(new Error('client closed'));
+    try {
+      if (local !== null) {
+        local.close();
+      }
+    } catch (err2) {
+      // already closed
+    }
+    try {
+      if (tcp !== null) {
+        tcp.close();
+      }
+    } catch (err3) {
+      // already closed
+    }
   }
 }
