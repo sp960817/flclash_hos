@@ -26,7 +26,7 @@ LINK=("-L$LIBS")
 if [ -f "$CORE" ]; then
   TSNET="$LIBS/libconcord_tsnet.so"
   if [ ! -f "$TSNET" ]; then
-    OHOS_NDK="$SDK_NATIVE" bash "$ROOT/scripts/build-tsnet-ohos.sh"
+    bash "$ROOT/scripts/build-tsnet-ohos.sh"
   fi
   elf="$("$SDK_NATIVE/llvm/bin/llvm-readelf" -hd "$TSNET")"
   if ! grep -q 'Machine:.*AArch64' <<< "$elf" ||
