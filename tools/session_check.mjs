@@ -10,9 +10,20 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const dir = '/private';
 let token = 'a';
 let core;
+const prefs = new Map();
+const settings = {
+  init: noop, isReady: () => true,
+  getBoolean: (k, fallback) => prefs.get(k) ?? fallback,
+  setBoolean: (k, v) => prefs.set(k, v),
+  getNumber: (_, fallback) => fallback, getString: (_, fallback) => fallback
+};
+let now = 100000;
 const kit = {
+  Date: { now: () => now }, fs: { accessSync: () => true },
+  SettingsStore: { get: () => settings }, FeatureState: class {}, DEFAULT_DELAY_TEST_TIMEOUT: 5000,
   ConcordCore: { get: () => core },
   CoreSession: {
+    socketPath: () => dir + '/concord.sock',
     read: () => token ? { socket: dir + '/concord.sock', token } : null,
     key: info => info?.token ?? '',
     clear: noop, clearSocket: noop
@@ -55,6 +66,9 @@ for (const name of ['State','EngineStatus','Traffic','Proxies','Connections','Lo
   core['on' + name] = cb => { core['emit' + name] = cb; };
   core['watch' + name] = async () => true;
 }
+const traffic = [];
+core.watchTraffic = async (...args) => { traffic.push(args); return true; };
+core.unwatch = kind => traffic.push(kind);
 const store = new Store();
 store.loadPersisted = store.startNetworkMonitor = store.startOwnerMonitor = noop;
 gate = Promise.withResolvers();
@@ -70,6 +84,14 @@ await store.syncCoreOwner();
 await tick();
 assert.equal(store.coreOwner, 'extension');
 assert.equal(store.general.token, 'a');
+assert.deepEqual(traffic.at(-1), [1000, false, false], 'default counts all traffic');
+kit.AppStore = { get: () => store };
+const Settings = load('services/state/SettingsState', 'SettingsState');
+const state = new Settings();
+state.attach({ filesDir: dir, requestRender: noop });
+state.setOnlyStatisticsProxy(true);
+assert.deepEqual(traffic.slice(-2), ['traffic', [1000, true, false]], 'live preference replaces watch');
+assert.equal(prefs.get('settings.onlyStatisticsProxy'), true);
 const count = dials.length;
 await store.syncCoreOwner();
 assert.equal(dials.length, count, 'same session stays connected');
@@ -89,6 +111,9 @@ assert.equal(store.connections.length + store.trafficHistoryUp.length, 0);
 assert.equal(store.selectedProfileId, 'saved');
 stale.resolve({ token: 'a' });
 await old;
+assert.deepEqual(traffic.at(-1), [1000, true, false], 'reconnect retains proxy-only');
+state.setOnlyStatisticsProxy(false);
+assert.deepEqual(traffic.slice(-2), ['traffic', [1000, false, false]]);
 assert.equal(store.general.token, 'b', 'old reply discarded');
 assert.equal(store.rules[0], 'b');
 
@@ -118,7 +143,12 @@ await stopping;
 assert.equal(store.vpnActive, true, 'late stop acknowledgement cannot retire a replacement');
 core.set('disconnected');
 assert.equal(store.coreOwner, 'none');
+const offlineCount = traffic.length;
+state.setOnlyStatisticsProxy(true);
+assert.deepEqual(traffic.slice(offlineCount), ['traffic'], 'offline change removes old definition');
 await store.syncCoreOwner();
+await tick();
+assert.deepEqual(traffic.at(-1), [1000, true, false], 'offline preference restored');
 assert.equal(dials.filter(t => t === 'replacement').length, 2, 'same-token reconnect after EOF');
 const applying = Promise.withResolvers();
 store.profiles = [{ id: 'saved', path: 'saved.yaml' }];
@@ -161,4 +191,61 @@ await tick();
 assert.equal(adoptions, 0, 'no fd adoption after destroy');
 assert.equal(destroys, 1);
 assert.equal(ext.store.vpnActive, false);
-console.log('PASS session handover, stale replies, stop/reconnect, extension teardown');
+for (const mode of ['reject', 'throw', 'none', 'ok']) {
+  const calls = [];
+  const extensionStore = {
+    init: noop, notify: noop, settings: {}, selectedProfileId: mode === 'none' ? '' : 'selected',
+    lastApplyError: 'recipe failed', vpnActive: false,
+    applySelectedForCore: async () => { calls.push('whole'); return true; }
+  };
+  kit.AppStore = { get: () => extensionStore };
+  kit.ProfilesState = { ensure: () => ({ applySelectedForCore: async () => {
+    calls.push('recipe');
+    if (mode === 'throw') throw new Error('recipe failed');
+    return mode === 'ok';
+  } }) };
+  kit.vpnExtension.stopVpnExtensionAbility = async () => calls.push('stop');
+  kit.native.setProtectCallback = noop;
+  core.tunStart = async () => calls.push('tun');
+  core.engineStart = async () => calls.push('engine');
+  core.engineStop = noop;
+  const VPN = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
+  await new VPN().onCreate({});
+  const fail = mode === 'reject' || mode === 'throw';
+  assert.deepEqual(calls, fail ? ['recipe', 'stop'] :
+    mode === 'none' ? ['tun', 'engine'] : ['recipe', 'tun', 'engine'], mode);
+  assert.equal(extensionStore.vpnActive, !fail);
+}
+const legacy = new Store();
+legacy.role = 'extension';
+legacy.selectedProfileId = 'selected';
+legacy.profiles = [{id: 'selected', path: 'selected.yaml'}];
+let wholeCalls = 0;
+core.applyConfig = async () => { wholeCalls++; };
+assert.equal(await legacy.applySelectedForCore(), false);
+assert.equal(wholeCalls, 0, 'unsupported compose cannot bypass recipe in extension');
+
+const retry = new Store();
+retry.filesDir = dir;
+retry.wireCoreSinks();
+core.state = 'disconnected';
+core.isLocalRetired = () => true;
+token = 'recover';
+gate = { promise: Promise.resolve(false) };
+for (let i = 0; i < 5; i++) await retry.syncCoreOwner();
+gate = null;
+await retry.syncCoreOwner();
+assert.equal(dials.filter(t => t === token).length, 5, 'fast retry capped');
+now += 2000;
+await retry.syncCoreOwner();
+assert.equal(retry.vpnActive, true, 'sixth same-token dial after backoff');
+core.isLocalRetired = () => false;
+token = 'slow';
+gate = { promise: Promise.resolve(false) };
+for (let i = 0; i < 5; i++) await retry.syncCoreOwner();
+now += 2000;
+gate = null;
+await retry.syncCoreOwner();
+assert.equal(localStarts, 1, 'no additional local listener over a present socket');
+assert.equal(retry.vpnActive, true);
+console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs');

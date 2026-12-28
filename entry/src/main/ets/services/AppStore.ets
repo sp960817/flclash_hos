@@ -26,6 +26,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
+import { SettingsStore } from './SettingsStore';
 import { CoreRole, CoreSession } from './CoreSession';
 import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
@@ -66,7 +67,7 @@ export const MAX_DNS_ENTRIES: number = 500;
 export const MAX_CORE_EVENTS: number = 100;
 /** How often the UI process follows the extension's session file. */
 export const OWNER_POLL_MS: number = 2000;
-/** Dial attempts per session-file entry before treating it as stale. */
+/** Fast dial attempts before switching to the regular monitor cadence. */
 export const MAX_SESSION_ATTEMPTS: number = 5;
 /** Fast owner-handover retry interval while the VPN extension is starting. */
 export const OWNER_FAST_POLL_MS: number = 300;
@@ -197,6 +198,7 @@ export class AppStore {
   private localTried: boolean = false;
   private sessionAttemptKey: string = '';
   private sessionAttempts: number = 0;
+  private nextSessionRetry: number = 0;
   // ---- default-network monitor (network.update, FIX-C gap 13) -------------
   private netMonitorStarted: boolean = false;
   private lastNetUplink: string = '';
@@ -445,33 +447,48 @@ export class AppStore {
         // session entry means the file is stale (crashed extension): keep local.
         const localHealthy = this.core.isLocalActive() && this.core.getState() === 'connected'
           && this.sessionAttempts > 0;
-        if (!localHealthy && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
-          this.sessionAttempts++;
-          this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
-            + '/' + MAX_SESSION_ATTEMPTS.toString() + '), dialling ' + session.socket);
-          if (this.core.isLocalActive()) {
-            this.core.releaseLocalForExtension();
-          }
-          const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
-          this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
-            + ' state=' + this.core.getState());
-          if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey
-            && key === CoreSession.key(CoreSession.read(this.filesDir))) {
-            this.sessionAttempts = 0;
-            this.coreOwner = 'extension';
-            this.vpnActive = true;
-            this.notify();
+        if (localHealthy) {
+          return;
+        }
+        if (this.sessionAttempts >= MAX_SESSION_ATTEMPTS) {
+          if (Date.now() < this.nextSessionRetry) {
             return;
           }
-          if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
-            this.core.closeExternal();
+          // A timeout alone cannot establish that the extension has exited.
+          // Only consider a local listener if the socket itself is gone.
+          if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried) {
+            let missing = false;
+            try {
+              missing = !fs.accessSync(CoreSession.socketPath(this.filesDir));
+            } catch (err) {
+              // Unknown socket state: keep retrying the published session.
+            }
+            if (missing && key === CoreSession.key(CoreSession.read(this.filesDir))) {
+              await this.tryStartLocalCore(false);
+              return;
+            }
           }
-          return; // retry on the next tick (up to MAX_SESSION_ATTEMPTS)
         }
-        // Session file present but not dialable: fall back to a local core if allowed.
-        if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
-          && this.core.getState() !== 'connected' && this.core.getState() !== 'connecting') {
-          await this.tryStartLocalCore(false);
+        this.sessionAttempts++;
+        this.nextSessionRetry = Date.now() + OWNER_POLL_MS;
+        this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
+          + '), dialling ' + session.socket);
+        if (this.core.isLocalActive()) {
+          this.core.releaseLocalForExtension();
+        }
+        const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
+        this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
+          + ' state=' + this.core.getState());
+        if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey
+          && key === CoreSession.key(CoreSession.read(this.filesDir))) {
+          this.sessionAttempts = 0;
+          this.coreOwner = 'extension';
+          this.vpnActive = true;
+          this.notify();
+          return;
+        }
+        if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
+          this.core.closeExternal();
         }
         return;
       }
@@ -755,6 +772,24 @@ export class AppStore {
     }
   }
 
+  // ConcordCore reuses an open watch by kind, even if its parameters change.
+  // Drop the saved definition offline too, before handshake resubscription.
+  onTrafficPreferenceChanged(): void {
+    this.core.unwatch('traffic');
+    if (this.role === 'ui' && this.core.isConnected()) {
+      this.watchTrafficPreference().catch(() => {
+        // ensureStreams retries on refresh or reconnect.
+      });
+    }
+  }
+
+  private async watchTrafficPreference(): Promise<void> {
+    const prefs = SettingsStore.get();
+    prefs.init(this.filesDir);
+    const onlyProxy = prefs.getBoolean('settings.onlyStatisticsProxy', false);
+    await this.core.watchTraffic(1000, onlyProxy, false);
+  }
+
   private async ensureStreams(generation: number): Promise<void> {
     if (generation !== this.refreshGeneration) {
       return;
@@ -792,7 +827,7 @@ export class AppStore {
       return;
     }
     try {
-      await this.core.watchTraffic(1000, true, false);
+      await this.watchTrafficPreference();
     } catch (err) {
       // optional
     }
@@ -1237,11 +1272,12 @@ export class AppStore {
     }
   }
 
-  /**
-   * Extension-process path: applies the persisted selected profile to the
-   * extension's own core before tun.start (no UI state churn).
-   */
+  /** Legacy whole-file path. VPN startup must never bypass a failed recipe. */
   async applySelectedForCore(): Promise<boolean> {
+    if (this.role === 'extension') {
+      this.lastApplyError = 'The VPN extension requires recipe support';
+      return false;
+    }
     const item = this.profiles.find((p: ProfileItem) => p.id === this.selectedProfileId);
     if (item === undefined) {
       return false;
