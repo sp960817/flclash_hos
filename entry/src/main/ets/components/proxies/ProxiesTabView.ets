@@ -16,6 +16,7 @@ import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
 import { EmptyState } from '../common/EmptyState';
 import { ProxyNodeCard } from './ProxyCard';
+import { GroupIcon } from './GroupIcon';
 
 @Component
 export struct ProxiesTabView {
@@ -69,6 +70,14 @@ export struct ProxiesTabView {
     }
     const g: ProxyGroup | null = this.ps.findGroup(name);
     return g !== null ? g.type : '';
+  }
+
+  private groupIcon(name: string): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    const g: ProxyGroup | null = this.ps.findGroup(name);
+    return g !== null && g.icon !== undefined ? g.icon : '';
   }
 
   private currentNodes(): ProxyNode[] {
@@ -146,6 +155,14 @@ export struct ProxiesTabView {
   @Builder
   groupHeader(name: string) {
     Row({ space: 8 }) {
+      if (this.iconStyle() !== 'hidden') {
+        GroupIcon({
+          src: this.groupIcon(name),
+          groupName: name,
+          iconStyle: this.iconStyle(),
+          boxSize: 36
+        })
+      }
       Column({ space: 2 }) {
         Text(name)
           .fontSize(this.theme.scaled(16))
