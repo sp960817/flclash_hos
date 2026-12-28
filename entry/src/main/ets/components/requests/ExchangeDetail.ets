@@ -2,6 +2,10 @@
  * HTTP exchange detail (FlClash features/connection/mitm_exchange_detail.dart,
  * mitm_body.dart): mitm.exchange {id} summary, route, actions, request /
  * response headers and mitm.body {id, response} (base64 → text).
+ *
+ * Visual layout follows FlClash v0.9.7: DetailHeader (method LabelWell, path
+ * title, outcome tonal labels, copy action) and SectionCard groups for basic
+ * info, route, timing (TimingCardView), matched rules, headers and body.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -15,7 +19,18 @@ import {
 } from '../../services/models/RequestsModels';
 import { RequestsState } from '../../services/state/RequestsState';
 import { Glyph } from '../common/Glyph';
+import { LoadingRow } from '../common/LoadingRow';
 import { clamp, copyText, formatDuration } from './Format';
+import {
+  DetailRowView,
+  EmptyHint,
+  RecordWell,
+  SectionCard,
+  TimingCardView,
+  ToneLabel,
+  httpStatusColor,
+  millisText
+} from './RecordsUi';
 
 @Component
 export struct ExchangeDetail {
@@ -33,7 +48,12 @@ export struct ExchangeDetail {
     if (d === null) {
       return 'HTTP';
     }
-    return d.summary.method + ' ' + d.summary.host + d.summary.path;
+    return d.summary.path !== '' ? d.summary.path : d.summary.url;
+  }
+
+  private headerMethod(): string {
+    const d = this.detail();
+    return d !== null && d.summary.method !== '' ? d.summary.method : 'HTTP';
   }
 
   private statusText(): string {
@@ -64,7 +84,21 @@ export struct ExchangeDetail {
     if (d.summary.status === 0) {
       return this.theme.colors.onSurfaceVariant;
     }
-    return isSuccessStatus(d.summary.statusClass, d.summary.status) ? this.theme.colors.success : this.theme.colors.error;
+    return httpStatusColor(this.theme, d.summary.status);
+  }
+
+  private statusTone(): string {
+    const d = this.detail();
+    if (d === null) {
+      return 'neutral';
+    }
+    if (d.summary.error !== '') {
+      return 'error';
+    }
+    if (d.summary.status === 0) {
+      return 'neutral';
+    }
+    return isSuccessStatus(d.summary.statusClass, d.summary.status) ? 'success' : 'error';
   }
 
   private copyText(): string {
@@ -75,187 +109,243 @@ export struct ExchangeDetail {
     return d.summary.method + ' ' + d.summary.url;
   }
 
-  @Builder
-  row(label: string, value: string, danger: boolean = false) {
-    Row({ space: 10 }) {
-      Text(label)
-        .fontSize(this.theme.scaled(12))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .width(108)
-      Text(value === '' ? '-' : value)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(danger ? this.theme.colors.error : this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .copyOption(CopyOptions.LocalDevice)
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
-    .padding({ top: 5, bottom: 5 })
-  }
-
-  @Builder
-  sectionTitle(title: string) {
-    Text(title)
-      .fontSize(this.theme.scaled(13))
-      .fontWeight(FontWeight.Medium)
-      .fontColor(this.theme.colors.primary)
-      .fontFamily(this.theme.fontFamily)
-      .width('100%')
-      .padding({ top: 12, bottom: 4 })
-  }
+  // ---- builders ------------------------------------------------------------
 
   @Builder
   headerLines(title: string, lines: HeaderLine[]) {
-    Column() {
-      this.sectionTitle(title)
-      ForEach(lines, (h: HeaderLine) => {
-        Row({ space: 8 }) {
-          Text(h.name)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width(120)
-          Text(h.value)
-            .fontSize(12)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .copyOption(CopyOptions.LocalDevice)
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-        .padding({ top: 3, bottom: 3 })
-      }, (h: HeaderLine) => h.name + ':' + h.value)
+    SectionCard({ title: title }) {
+      Column() {
+        ForEach(lines, (h: HeaderLine) => {
+          DetailRowView({ label: h.name, value: h.value })
+        }, (h: HeaderLine) => h.name + ':' + h.value)
+      }
+      .width('100%')
     }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  routeSection(route: MitmRouteNote) {
+    SectionCard({ title: Strings.t(K.rule) }) {
+      Column() {
+        DetailRowView({ label: Strings.t(K.rule), value: route.rule })
+        if (route.rulePayload !== '') {
+          DetailRowView({ label: Strings.t(K.condition), value: route.rulePayload })
+        }
+        DetailRowView({
+          label: Strings.t(K.connection),
+          value: route.chains.length > 0 ? route.chains.join(' → ') : '-'
+        })
+      }
+      .width('100%')
+    }
   }
 
   @Builder
   detailBody(d: MitmExchangeDetail) {
-    Column() {
-      this.sectionTitle(Strings.t(K.connectionInfo))
-      this.row(Strings.t(K.method), d.summary.method)
-      this.row(Strings.t(K.url), d.summary.url)
-      if (d.originalUrl !== '' && d.originalUrl !== d.summary.url) {
-        this.row(Strings.t(K.connectionPath), d.originalUrl)
-      }
-      this.row(Strings.t(K.status), this.statusText())
-      this.row(Strings.t(K.host), d.summary.host)
-      this.row(Strings.t(K.destination), d.summary.path)
-      this.row(Strings.t(K.time), formatDuration(d.summary.duration) +
-        (d.ttfb > 0 ? ' · TTFB ' + formatDuration(d.ttfb) : ''))
-      this.row(Strings.t(K.upload), formatBytes(d.summary.requestSize))
-      this.row(Strings.t(K.download), formatBytes(d.summary.responseSize))
-      if (d.summary.contentType !== '') {
-        this.row(Strings.t(K.content), d.summary.contentType + (d.summary.kind !== '' ? ' · ' + d.summary.kind : ''))
-      }
-      if (d.proto !== '') {
-        this.row(Strings.t(K.connection), d.proto + (d.connection !== '' ? ' · ' + d.connection : ''))
-      }
-      this.row(Strings.t(K.start), d.summary.start)
-      if (d.summary.app !== undefined) {
-        this.row(Strings.t(K.process), d.summary.app.process +
-          (d.summary.app.uid !== undefined ? ' · uid ' + d.summary.app.uid.toString() : ''))
-        if (d.summary.app.processPath !== '') {
-          this.row(Strings.t(K.connectionPath), d.summary.app.processPath)
+    Column({ space: 12 }) {
+      SectionCard({ title: Strings.t(K.basicInfo) }) {
+        Column() {
+          DetailRowView({ label: Strings.t(K.url), value: d.summary.url, stacked: true })
+          if (d.originalUrl !== '' && d.originalUrl !== d.summary.url) {
+            DetailRowView({ label: Strings.t(K.originalUrl), value: d.originalUrl, stacked: true })
+          }
+          DetailRowView({ label: Strings.t(K.method), value: d.summary.method })
+          if (d.proto !== '') {
+            DetailRowView({ label: Strings.t(K.protocol), value: d.proto })
+          }
+          DetailRowView({
+            label: Strings.t(K.status),
+            value: this.statusText(),
+            valueColor: this.statusColor(),
+            copyable: false
+          })
+          if (d.summary.error !== '') {
+            DetailRowView({ label: Strings.t(K.error), value: d.summary.error, danger: true, stacked: true })
+          }
+          DetailRowView({ label: Strings.t(K.host), value: d.summary.host })
+          DetailRowView({ label: Strings.t(K.destination), value: d.summary.path })
+          DetailRowView({
+            label: Strings.t(K.time),
+            value: formatDuration(d.summary.duration) +
+              (d.ttfb > 0 ? ' · TTFB ' + formatDuration(d.ttfb) : '')
+          })
+          DetailRowView({ label: Strings.t(K.upload), value: formatBytes(d.summary.requestSize) })
+          DetailRowView({ label: Strings.t(K.download), value: formatBytes(d.summary.responseSize) })
+          if (d.summary.contentType !== '') {
+            DetailRowView({
+              label: Strings.t(K.content),
+              value: d.summary.contentType + (d.summary.kind !== '' ? ' · ' + d.summary.kind : '')
+            })
+          }
+          if (d.connection !== '') {
+            DetailRowView({ label: Strings.t(K.connection), value: d.connection })
+          }
+          DetailRowView({ label: Strings.t(K.start), value: d.summary.start })
+          if (d.summary.app !== undefined) {
+            DetailRowView({
+              label: Strings.t(K.process),
+              value: d.summary.app.process +
+                (d.summary.app.uid !== undefined ? ' · uid ' + d.summary.app.uid.toString() : '')
+            })
+            if (d.summary.app.processPath !== '') {
+              DetailRowView({
+                label: Strings.t(K.connectionPath),
+                value: d.summary.app.processPath,
+                stacked: true
+              })
+            }
+          }
+          if (d.summary.rewritten || d.summary.answer !== '') {
+            DetailRowView({
+              label: Strings.t(K.connectionInfo),
+              value: (d.summary.rewritten ? Strings.t(K.httpRewritten) : '') +
+                (d.summary.answer !== '' ? (d.summary.rewritten ? ' · ' : '') + d.summary.answer : '') +
+                (d.summary.actionKinds.length > 0 ? ' · ' + d.summary.actionKinds.join(', ') : '')
+            })
+          }
         }
-      }
-      if (d.summary.rewritten || d.summary.answer !== '') {
-        this.row(Strings.t(K.connectionInfo), (d.summary.rewritten ? 'rewritten' : '') +
-          (d.summary.answer !== '' ? ' · ' + d.summary.answer : '') +
-          (d.summary.actionKinds.length > 0 ? ' · ' + d.summary.actionKinds.join(', ') : ''))
+        .width('100%')
       }
 
       if (d.route !== undefined) {
         this.routeSection(d.route as MitmRouteNote)
       }
+
+      if (!d.summary.pending && d.summary.duration > 0) {
+        SectionCard({ title: Strings.t(K.httpTiming) }) {
+          Column() {
+            TimingCardView({ waiting: d.ttfb, total: d.summary.duration })
+          }
+          .width('100%')
+          .padding(10)
+        }
+      }
+
       if (d.actions.length > 0) {
-        this.sectionTitle(Strings.t(K.action))
-        ForEach(d.actions, (a: MitmAction, index: number) => {
-          this.row(a.kind + (a.phase !== '' ? ' / ' + a.phase : ''),
-            (a.module !== '' ? a.module + ' · ' : '') + a.detail, false)
-        }, (a: MitmAction, index: number) => index.toString() + a.kind + a.detail)
+        SectionCard({ title: Strings.t(K.matchedRules) }) {
+          Column() {
+            ForEach(d.actions, (a: MitmAction, index: number) => {
+              Row({ space: 8 }) {
+                Column({ space: 4 }) {
+                  Text(a.kind + (a.phase !== '' ? ' / ' + a.phase : ''))
+                    .fontSize(this.theme.scaled(13))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row({ space: 6 }) {
+                    if (a.module !== '') {
+                      ToneLabel({ label: a.module, tone: 'neutral' })
+                    }
+                    Text(a.detail)
+                      .fontSize(this.theme.scaled(12))
+                      .fontColor(this.theme.colors.onSurfaceVariant)
+                      .fontFamily(this.theme.fontFamily)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+            }, (a: MitmAction, index: number) => index.toString() + a.kind + a.detail)
+          }
+          .width('100%')
+        }
       }
 
       if (d.requestHeader.length > 0) {
-        this.headerLines(Strings.t(K.copyRequest), d.requestHeader)
+        this.headerLines(Strings.t(K.requestHeaders), d.requestHeader)
       }
       if (d.responseHeader.length > 0) {
-        this.headerLines(Strings.t(K.copyResponse), d.responseHeader)
+        this.headerLines(Strings.t(K.responseHeaders), d.responseHeader)
       }
 
-      this.sectionTitle(Strings.t(K.httpBodyImage))
-      Row({ space: 8 }) {
-        Text(Strings.t(K.copyRequest))
-          .fontSize(12)
-          .fontColor(this.state.bodyResponse || !this.state.bodyLoaded ? this.theme.colors.primary : this.theme.colors.onPrimary)
-          .backgroundColor(this.state.bodyResponse || !this.state.bodyLoaded ? this.theme.colors.surfaceContainer : this.theme.colors.primary)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .borderRadius(14)
-          .onClick(() => {
-            this.state.loadExchangeBody(false).catch(() => {
-              // bodyError shown below
-            });
-          })
-        Text(Strings.t(K.copyResponse))
-          .fontSize(12)
-          .fontColor(this.state.bodyResponse && this.state.bodyLoaded ? this.theme.colors.onPrimary : this.theme.colors.primary)
-          .backgroundColor(this.state.bodyResponse && this.state.bodyLoaded ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .borderRadius(14)
-          .onClick(() => {
-            this.state.loadExchangeBody(true).catch(() => {
-              // bodyError shown below
-            });
-          })
-        if (this.state.bodyLoading) {
-          Text('…')
-            .fontSize(13)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-        }
-      }
-      .width('100%')
-      .padding({ top: 4, bottom: 4 })
-
-      if (this.state.bodyError !== '') {
-        this.row(Strings.t(K.error), this.state.bodyError, false)
-      }
-      if (this.state.bodyLoaded) {
-        if (this.state.bodyTruncated) {
-          Text('Truncated')
-            .fontSize(11)
-            .fontColor(this.theme.colors.warning)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ top: 2, bottom: 2 })
-        }
-        Text(this.state.bodyText === '' ? Strings.t(K.noData) : clamp(this.state.bodyText, 20000))
-          .fontSize(11)
-          .fontColor(this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .copyOption(CopyOptions.LocalDevice)
+      SectionCard({ title: Strings.t(K.httpBodyImage) }) {
+        Column() {
+          Row({ space: 8 }) {
+            Text(Strings.t(K.requestBody))
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.state.bodyLoaded && !this.state.bodyResponse ?
+                this.theme.colors.onPrimary : this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(16)
+              .backgroundColor(this.state.bodyLoaded && !this.state.bodyResponse ?
+                this.theme.colors.primary : this.theme.colors.surfaceContainer)
+              .onClick(() => {
+                this.state.loadExchangeBody(false).catch(() => {
+                  // bodyError shown below
+                });
+              })
+            Text(Strings.t(K.responseBody))
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.state.bodyLoaded && this.state.bodyResponse ?
+                this.theme.colors.onPrimary : this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(16)
+              .backgroundColor(this.state.bodyLoaded && this.state.bodyResponse ?
+                this.theme.colors.primary : this.theme.colors.surfaceContainer)
+              .onClick(() => {
+                this.state.loadExchangeBody(true).catch(() => {
+                  // bodyError shown below
+                });
+              })
+            if (this.state.bodyLoading) {
+              Text('…')
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+            }
+          }
           .width('100%')
-          .padding(10)
-          .borderRadius(10)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
+          .padding({ left: 14, right: 14, top: 10, bottom: 6 })
+          .alignItems(VerticalAlign.Center)
 
-  @Builder
-  routeSection(route: MitmRouteNote) {
-    Column() {
-      this.sectionTitle(Strings.t(K.rule))
-      this.row(Strings.t(K.rule), route.rule)
-      if (route.rulePayload !== '') {
-        this.row(Strings.t(K.condition), route.rulePayload)
+          if (this.state.bodyError !== '') {
+            DetailRowView({
+              label: Strings.t(K.error),
+              value: this.state.bodyError,
+              danger: true,
+              stacked: true
+            })
+          }
+          if (this.state.bodyLoaded) {
+            if (this.state.bodyTruncated) {
+              Text(Strings.t(K.httpBodyTruncated))
+                .fontSize(this.theme.scaled(11))
+                .fontColor(this.theme.colors.warning)
+                .fontFamily(this.theme.fontFamily)
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 2, bottom: 4 })
+            }
+            Column() {
+              Text(this.state.bodyText === '' ? Strings.t(K.noData) : clamp(this.state.bodyText, 20000))
+                .fontSize(this.theme.scaled(12))
+                .fontColor(this.theme.colors.onSurface)
+                .fontFamily('monospace')
+                .copyOption(CopyOptions.LocalDevice)
+                .width('100%')
+                .padding(12)
+                .borderRadius(14)
+                .backgroundColor(this.theme.colors.surfaceContainer)
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 4, bottom: 12 })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
-      this.row(Strings.t(K.connection), route.chains.length > 0 ? route.chains.join(' → ') : '-')
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -264,47 +354,68 @@ export struct ExchangeDetail {
   build() {
     Column() {
       if (this.rev >= 0) {
-        Row({ space: 6 }) {
-          Row() {
+        Row({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
             Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
           }
           .width(40)
           .height(40)
-          .justifyContent(FlexAlign.Center)
           .borderRadius(20)
+          .backgroundColor(this.theme.colors.surface)
           .onClick(() => {
             this.state.closeExchange();
           })
-          Column({ space: 2 }) {
+
+          RecordWell({ label: this.headerMethod(), wellSize: 44 })
+
+          Column({ space: 4 }) {
             Text(this.headerTitle())
-              .fontSize(this.theme.scaled(15))
+              .fontSize(this.theme.scaled(17))
               .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.detail() !== null ? this.statusText() : (this.state.exchangeError !== '' ? this.state.exchangeError : '…'))
-              .fontSize(11)
-              .fontColor(this.statusColor())
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Row({ space: 6 }) {
+              if (this.detail() !== null) {
+                ToneLabel({ label: this.statusText(), tone: this.statusTone() })
+              } else {
+                ToneLabel({
+                  label: this.state.exchangeError !== '' ? this.state.exchangeError : '…',
+                  tone: this.state.exchangeError !== '' ? 'error' : 'neutral'
+                })
+              }
+              if (this.detail() !== null) {
+                ToneLabel({
+                  label: millisText((this.detail() as MitmExchangeDetail).summary.duration),
+                  tone: 'neutral'
+                })
+                if ((this.detail() as MitmExchangeDetail).summary.rewritten) {
+                  ToneLabel({ label: Strings.t(K.httpRewritten), tone: 'neutral' })
+                }
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+
           Text(Strings.t(K.copy))
-            .fontSize(12)
+            .fontSize(this.theme.scaled(12))
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
             .fontFamily(this.theme.fontFamily)
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .borderRadius(14)
-            .backgroundColor(this.theme.colors.surfaceContainer)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius(16)
+            .backgroundColor(this.theme.colors.surface)
             .onClick(() => {
               copyText(this.copyText());
             })
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: 6, bottom: 6 })
+        .padding({ left: 14, right: 14, top: 10, bottom: 8 })
         .alignItems(VerticalAlign.Center)
 
         Scroll() {
@@ -312,23 +423,19 @@ export struct ExchangeDetail {
             // ForEach([rev]) re-creates the body whenever RequestsState changes.
             ForEach([this.rev], (rv: number) => {
               if (this.state.exchangeLoading) {
-                Text('…')
-                  .fontSize(this.theme.scaled(14))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .padding({ top: 24, bottom: 24 })
+                LoadingRow({ label: '' })
               } else if (this.detail() !== null) {
                 this.detailBody(this.detail() as MitmExchangeDetail)
               } else {
-                Text(this.state.exchangeError !== '' ? this.state.exchangeError : Strings.t(K.noData))
-                  .fontSize(this.theme.scaled(14))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .fontFamily(this.theme.fontFamily)
-                  .padding({ top: 24, bottom: 24 })
+                EmptyHint({
+                  title: this.state.exchangeError !== '' ? this.state.exchangeError : Strings.t(K.noData),
+                  description: ''
+                })
               }
             }, (rv: number) => 'exchange-detail-' + rv.toString())
           }
           .width('100%')
-          .padding({ left: 14, right: 14, bottom: 24 })
+          .padding({ left: 14, right: 14, top: 8, bottom: 24 })
         }
         .layoutWeight(1)
         .scrollBar(BarState.Auto)

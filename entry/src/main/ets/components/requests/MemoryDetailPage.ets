@@ -3,6 +3,9 @@
  * PLAN row C9): polls `core.stats {view:'detail'}` and lists every section of
  * the concord CoreStats result (process, connections, dns, rules, mitm,
  * scripts, tun, runtime, tailscale, shared idle).
+ *
+ * Visual layout follows FlClash v0.9.7: back header and SectionCard groups of
+ * tabular DetailRows.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -10,7 +13,9 @@ import { formatBytes } from '../../services/Models';
 import { CoreStats } from '../../services/models/CoreModels';
 import { RequestsApi, requestsErrorText } from '../../services/RequestsApi';
 import { Glyph } from '../common/Glyph';
+import { LoadingRow } from '../common/LoadingRow';
 import { budgetText } from './Format';
+import { DetailRowView, EmptyHint, SectionCard } from './RecordsUi';
 
 @Component
 export struct MemoryDetailPage {
@@ -57,198 +62,236 @@ export struct MemoryDetailPage {
     }
   }
 
-  private num(v: number | undefined): string {
-    return v === undefined ? '-' : v.toString();
-  }
-
-  @Builder
-  kv(label: string, value: string) {
-    Row({ space: 10 }) {
-      Text(label)
-        .fontSize(this.theme.scaled(12))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .layoutWeight(1)
-      Text(value)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .copyOption(CopyOptions.LocalDevice)
-    }
-    .width('100%')
-    .padding({ top: 5, bottom: 5 })
-  }
-
-  @Builder
-  sectionTitle(title: string) {
-    Text(title)
-      .fontSize(this.theme.scaled(13))
-      .fontWeight(FontWeight.Medium)
-      .fontColor(this.theme.colors.primary)
-      .fontFamily(this.theme.fontFamily)
-      .width('100%')
-      .padding({ top: 14, bottom: 4 })
-  }
-
   @Builder
   body(s: CoreStats) {
-    Column() {
-      this.sectionTitle(Strings.t(K.core))
-      this.kv('RSS', formatBytes(s.rss))
-      if (s.sharedIdleBytes !== undefined) {
-        this.kv('Shared idle', formatBytes(s.sharedIdleBytes))
+    Column({ space: 12 }) {
+      SectionCard({ title: Strings.t(K.core) }) {
+        Column() {
+          DetailRowView({ label: 'RSS', value: formatBytes(s.rss) })
+          if (s.sharedIdleBytes !== undefined) {
+            DetailRowView({ label: 'Shared idle', value: formatBytes(s.sharedIdleBytes) })
+          }
+        }
+        .width('100%')
       }
 
       if (s.process !== undefined) {
-        this.sectionTitle(Strings.t(K.process))
-        if (s.process.rssAnonBytes !== undefined) {
-          this.kv('RSS anon', formatBytes(s.process.rssAnonBytes))
-        }
-        if (s.process.rssFileBytes !== undefined) {
-          this.kv('RSS file', formatBytes(s.process.rssFileBytes))
-        }
-        if (s.process.rssShmemBytes !== undefined) {
-          this.kv('RSS shmem', formatBytes(s.process.rssShmemBytes))
-        }
-        if (s.process.physicalFootprintBytes !== undefined) {
-          this.kv('Physical footprint', formatBytes(s.process.physicalFootprintBytes))
-        }
-        if (s.process.privateCommitBytes !== undefined) {
-          this.kv('Private commit', formatBytes(s.process.privateCommitBytes))
-        }
-        if (s.process.nativeHeapInUseBytes !== undefined) {
-          this.kv('Native heap in use', formatBytes(s.process.nativeHeapInUseBytes))
-        }
-        if (s.process.nativeHeapReservedBytes !== undefined) {
-          this.kv('Native heap reserved', formatBytes(s.process.nativeHeapReservedBytes))
+        SectionCard({ title: Strings.t(K.process) }) {
+          Column() {
+            if (s.process.rssAnonBytes !== undefined) {
+              DetailRowView({ label: 'RSS anon', value: formatBytes(s.process.rssAnonBytes) })
+            }
+            if (s.process.rssFileBytes !== undefined) {
+              DetailRowView({ label: 'RSS file', value: formatBytes(s.process.rssFileBytes) })
+            }
+            if (s.process.rssShmemBytes !== undefined) {
+              DetailRowView({ label: 'RSS shmem', value: formatBytes(s.process.rssShmemBytes) })
+            }
+            if (s.process.physicalFootprintBytes !== undefined) {
+              DetailRowView({ label: 'Physical footprint', value: formatBytes(s.process.physicalFootprintBytes) })
+            }
+            if (s.process.privateCommitBytes !== undefined) {
+              DetailRowView({ label: 'Private commit', value: formatBytes(s.process.privateCommitBytes) })
+            }
+            if (s.process.nativeHeapInUseBytes !== undefined) {
+              DetailRowView({ label: 'Native heap in use', value: formatBytes(s.process.nativeHeapInUseBytes) })
+            }
+            if (s.process.nativeHeapReservedBytes !== undefined) {
+              DetailRowView({ label: 'Native heap reserved', value: formatBytes(s.process.nativeHeapReservedBytes) })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.connections !== undefined) {
-        this.sectionTitle(Strings.t(K.connectionStats))
-        this.kv('Open', s.connections.open.toString())
-        this.kv('UDP flows', s.connections.udpFlows.toString())
-        this.kv('NAT slots', s.connections.natSlots.toString())
-        if (s.connections.recordEstimatedBytes !== undefined) {
-          this.kv('Records', formatBytes(s.connections.recordEstimatedBytes))
-        }
-        if (s.connections.udpStateEstimatedBytes !== undefined) {
-          this.kv('UDP state', formatBytes(s.connections.udpStateEstimatedBytes))
+        SectionCard({ title: Strings.t(K.connectionStats) }) {
+          Column() {
+            DetailRowView({ label: 'Open', value: s.connections.open.toString() })
+            DetailRowView({ label: 'UDP flows', value: s.connections.udpFlows.toString() })
+            DetailRowView({ label: 'NAT slots', value: s.connections.natSlots.toString() })
+            if (s.connections.recordEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Records', value: formatBytes(s.connections.recordEstimatedBytes) })
+            }
+            if (s.connections.udpStateEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'UDP state', value: formatBytes(s.connections.udpStateEstimatedBytes) })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.dns !== undefined) {
-        this.sectionTitle('DNS')
-        if (s.dns.mainCache !== undefined) {
-          this.kv('Main cache', budgetText(s.dns.mainCache.used, s.dns.mainCache.limit))
-        }
-        if (s.dns.cacheEntries !== undefined) {
-          this.kv('Cache entries', s.dns.cacheEntries.toString())
-        }
-        if (s.dns.cacheStorageEstimatedBytes !== undefined) {
-          this.kv('Cache storage', formatBytes(s.dns.cacheStorageEstimatedBytes))
-        }
-        if (s.dns.fakeIpV4 !== undefined) {
-          this.kv('Fake-IP v4', budgetText(s.dns.fakeIpV4.used, s.dns.fakeIpV4.limit))
-        }
-        if (s.dns.fakeIpV6 !== undefined) {
-          this.kv('Fake-IP v6', budgetText(s.dns.fakeIpV6.used, s.dns.fakeIpV6.limit))
-        }
-        if (s.dns.fakeIpStorageEstimatedBytes !== undefined) {
-          this.kv('Fake-IP storage', formatBytes(s.dns.fakeIpStorageEstimatedBytes))
+        SectionCard({ title: 'DNS' }) {
+          Column() {
+            if (s.dns.mainCache !== undefined) {
+              DetailRowView({
+                label: 'Main cache',
+                value: budgetText(s.dns.mainCache.used, s.dns.mainCache.limit)
+              })
+            }
+            if (s.dns.cacheEntries !== undefined) {
+              DetailRowView({ label: 'Cache entries', value: s.dns.cacheEntries.toString() })
+            }
+            if (s.dns.cacheStorageEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Cache storage', value: formatBytes(s.dns.cacheStorageEstimatedBytes) })
+            }
+            if (s.dns.fakeIpV4 !== undefined) {
+              DetailRowView({
+                label: 'Fake-IP v4',
+                value: budgetText(s.dns.fakeIpV4.used, s.dns.fakeIpV4.limit)
+              })
+            }
+            if (s.dns.fakeIpV6 !== undefined) {
+              DetailRowView({
+                label: 'Fake-IP v6',
+                value: budgetText(s.dns.fakeIpV6.used, s.dns.fakeIpV6.limit)
+              })
+            }
+            if (s.dns.fakeIpStorageEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Fake-IP storage', value: formatBytes(s.dns.fakeIpStorageEstimatedBytes) })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.rules !== undefined) {
-        this.sectionTitle(Strings.t(K.rules))
-        this.kv('Main table', formatBytes(s.rules.mainTableBytes))
-        if (s.rules.mainCount !== undefined) {
-          this.kv('Main count', s.rules.mainCount.toString())
-        }
-        if (s.rules.programEstimatedBytes !== undefined) {
-          this.kv('Program', formatBytes(s.rules.programEstimatedBytes))
-        }
-        if (s.rules.providerEstimatedBytes !== undefined) {
-          this.kv('Providers', formatBytes(s.rules.providerEstimatedBytes))
-        }
-        if (s.rules.providerCount !== undefined) {
-          this.kv('Provider count', s.rules.providerCount.toString())
+        SectionCard({ title: Strings.t(K.rules) }) {
+          Column() {
+            DetailRowView({ label: 'Main table', value: formatBytes(s.rules.mainTableBytes) })
+            if (s.rules.mainCount !== undefined) {
+              DetailRowView({ label: 'Main count', value: s.rules.mainCount.toString() })
+            }
+            if (s.rules.programEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Program', value: formatBytes(s.rules.programEstimatedBytes) })
+            }
+            if (s.rules.providerEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Providers', value: formatBytes(s.rules.providerEstimatedBytes) })
+            }
+            if (s.rules.providerCount !== undefined) {
+              DetailRowView({ label: 'Provider count', value: s.rules.providerCount.toString() })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.mitm !== undefined) {
-        this.sectionTitle(Strings.t(K.mitm))
-        if (s.mitm.captureBytes !== undefined) {
-          this.kv('Capture', budgetText(s.mitm.captureBytes.used, s.mitm.captureBytes.limit))
-        }
-        if (s.mitm.bodyBytes !== undefined) {
-          this.kv('Bodies', budgetText(s.mitm.bodyBytes.used, s.mitm.bodyBytes.limit))
-        }
-        if (s.mitm.cachedLeafCount !== undefined) {
-          this.kv('Cached leaves', s.mitm.cachedLeafCount.toString())
-        }
-        if (s.mitm.cachedLeafDerBytes !== undefined) {
-          this.kv('Leaf DER', formatBytes(s.mitm.cachedLeafDerBytes))
+        SectionCard({ title: Strings.t(K.mitm) }) {
+          Column() {
+            if (s.mitm.captureBytes !== undefined) {
+              DetailRowView({
+                label: 'Capture',
+                value: budgetText(s.mitm.captureBytes.used, s.mitm.captureBytes.limit)
+              })
+            }
+            if (s.mitm.bodyBytes !== undefined) {
+              DetailRowView({
+                label: 'Bodies',
+                value: budgetText(s.mitm.bodyBytes.used, s.mitm.bodyBytes.limit)
+              })
+            }
+            if (s.mitm.cachedLeafCount !== undefined) {
+              DetailRowView({ label: 'Cached leaves', value: s.mitm.cachedLeafCount.toString() })
+            }
+            if (s.mitm.cachedLeafDerBytes !== undefined) {
+              DetailRowView({ label: 'Leaf DER', value: formatBytes(s.mitm.cachedLeafDerBytes) })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.scripts !== undefined) {
-        this.sectionTitle('Scripts')
-        if (s.scripts.quickJsSlots !== undefined) {
-          this.kv('QuickJS slots', budgetText(s.scripts.quickJsSlots.used, s.scripts.quickJsSlots.limit))
-        }
-        if (s.scripts.quickJsBytes !== undefined) {
-          this.kv('QuickJS bytes', budgetText(s.scripts.quickJsBytes.used, s.scripts.quickJsBytes.limit))
-        }
-        if (s.scripts.jqSlots !== undefined) {
-          this.kv('jq slots', budgetText(s.scripts.jqSlots.used, s.scripts.jqSlots.limit))
-        }
-        if (s.scripts.jqTreeBytes !== undefined) {
-          this.kv('jq tree bytes', budgetText(s.scripts.jqTreeBytes.used, s.scripts.jqTreeBytes.limit))
+        SectionCard({ title: 'Scripts' }) {
+          Column() {
+            if (s.scripts.quickJsSlots !== undefined) {
+              DetailRowView({
+                label: 'QuickJS slots',
+                value: budgetText(s.scripts.quickJsSlots.used, s.scripts.quickJsSlots.limit)
+              })
+            }
+            if (s.scripts.quickJsBytes !== undefined) {
+              DetailRowView({
+                label: 'QuickJS bytes',
+                value: budgetText(s.scripts.quickJsBytes.used, s.scripts.quickJsBytes.limit)
+              })
+            }
+            if (s.scripts.jqSlots !== undefined) {
+              DetailRowView({
+                label: 'jq slots',
+                value: budgetText(s.scripts.jqSlots.used, s.scripts.jqSlots.limit)
+              })
+            }
+            if (s.scripts.jqTreeBytes !== undefined) {
+              DetailRowView({
+                label: 'jq tree bytes',
+                value: budgetText(s.scripts.jqTreeBytes.used, s.scripts.jqTreeBytes.limit)
+              })
+            }
+          }
+          .width('100%')
         }
       }
 
       if (s.tun !== undefined) {
-        this.sectionTitle('TUN')
-        this.kv('RX packets', s.tun.rxPackets.toString())
-        this.kv('RX dropped', s.tun.rxDropped.toString())
-        this.kv('TX errors', s.tun.txErrors.toString())
-        this.kv('TCP accepted', s.tun.tcpAccepted.toString())
-        this.kv('TCP refused', s.tun.tcpRefused.toString())
-        this.kv('TCP active', s.tun.tcpActive.toString())
-        this.kv('UDP packets', s.tun.udpPackets.toString())
-        this.kv('UDP replies', s.tun.udpReplies.toString())
-        this.kv('UDP oversize', s.tun.udpOversize.toString())
-        this.kv('UDP sessions', s.tun.udpSessions.toString())
-        this.kv('DNS hijacked', s.tun.dnsHijacked.toString())
-        this.kv('ICMP echo', s.tun.icmpEcho.toString())
+        SectionCard({ title: 'TUN' }) {
+          Column() {
+            DetailRowView({ label: 'RX packets', value: s.tun.rxPackets.toString() })
+            DetailRowView({ label: 'RX dropped', value: s.tun.rxDropped.toString() })
+            DetailRowView({ label: 'TX errors', value: s.tun.txErrors.toString() })
+            DetailRowView({ label: 'TCP accepted', value: s.tun.tcpAccepted.toString() })
+            DetailRowView({ label: 'TCP refused', value: s.tun.tcpRefused.toString() })
+            DetailRowView({ label: 'TCP active', value: s.tun.tcpActive.toString() })
+            DetailRowView({ label: 'UDP packets', value: s.tun.udpPackets.toString() })
+            DetailRowView({ label: 'UDP replies', value: s.tun.udpReplies.toString() })
+            DetailRowView({ label: 'UDP oversize', value: s.tun.udpOversize.toString() })
+            DetailRowView({ label: 'UDP sessions', value: s.tun.udpSessions.toString() })
+            DetailRowView({ label: 'DNS hijacked', value: s.tun.dnsHijacked.toString() })
+            DetailRowView({ label: 'ICMP echo', value: s.tun.icmpEcho.toString() })
+          }
+          .width('100%')
+        }
       }
 
       if (s.runtime !== undefined) {
-        this.sectionTitle('Runtime')
-        this.kv('Workers', s.runtime.workers.toString())
-        this.kv('Alive tasks', s.runtime.aliveTasks.toString())
-        this.kv('Global queue', s.runtime.globalQueueDepth.toString())
+        SectionCard({ title: 'Runtime' }) {
+          Column() {
+            DetailRowView({ label: 'Workers', value: s.runtime.workers.toString() })
+            DetailRowView({ label: 'Alive tasks', value: s.runtime.aliveTasks.toString() })
+            DetailRowView({ label: 'Global queue', value: s.runtime.globalQueueDepth.toString() })
+          }
+          .width('100%')
+        }
       }
 
       if (s.tailscale !== undefined) {
-        this.sectionTitle('Tailscale')
-        this.kv('Go heap', formatBytes(s.tailscale.goBytes))
+        SectionCard({ title: 'Tailscale' }) {
+          Column() {
+            DetailRowView({ label: 'Go heap', value: formatBytes(s.tailscale.goBytes) })
+          }
+          .width('100%')
+        }
       }
 
       if (s.geo !== undefined) {
-        this.sectionTitle('Geo')
-        if (s.geo.ipSourceBytes !== undefined) {
-          this.kv('IP source', formatBytes(s.geo.ipSourceBytes))
-        }
-        if (s.geo.asnSourceBytes !== undefined) {
-          this.kv('ASN source', formatBytes(s.geo.asnSourceBytes))
-        }
-        if (s.geo.siteEstimatedBytes !== undefined) {
-          this.kv('Sites', formatBytes(s.geo.siteEstimatedBytes))
-        }
-        if (s.geo.siteCount !== undefined) {
-          this.kv('Site count', s.geo.siteCount.toString())
+        SectionCard({ title: 'Geo' }) {
+          Column() {
+            if (s.geo.ipSourceBytes !== undefined) {
+              DetailRowView({ label: 'IP source', value: formatBytes(s.geo.ipSourceBytes) })
+            }
+            if (s.geo.asnSourceBytes !== undefined) {
+              DetailRowView({ label: 'ASN source', value: formatBytes(s.geo.asnSourceBytes) })
+            }
+            if (s.geo.siteEstimatedBytes !== undefined) {
+              DetailRowView({ label: 'Sites', value: formatBytes(s.geo.siteEstimatedBytes) })
+            }
+            if (s.geo.siteCount !== undefined) {
+              DetailRowView({ label: 'Site count', value: s.geo.siteCount.toString() })
+            }
+          }
+          .width('100%')
         }
       }
     }
@@ -259,14 +302,14 @@ export struct MemoryDetailPage {
   build() {
     Column() {
       if (this.showHeader) {
-        Row({ space: 6 }) {
-          Row() {
+        Row({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
             Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
           }
           .width(40)
           .height(40)
-          .justifyContent(FlexAlign.Center)
           .borderRadius(20)
+          .backgroundColor(this.theme.colors.surface)
           .onClick(() => {
             this.onClose();
           })
@@ -278,7 +321,7 @@ export struct MemoryDetailPage {
             .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: 6, bottom: 6 })
+        .padding({ left: 14, right: 14, top: 10, bottom: 8 })
         .alignItems(VerticalAlign.Center)
       }
 
@@ -288,16 +331,14 @@ export struct MemoryDetailPage {
             ForEach([this.tick], (t: number) => {
               this.body(this.stats as CoreStats)
             }, (t: number) => 'mem-' + t.toString())
+          } else if (this.errorText !== '') {
+            EmptyHint({ title: this.errorText, description: '' })
           } else {
-            Text(this.errorText !== '' ? this.errorText : '…')
-              .fontSize(this.theme.scaled(14))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-              .padding({ top: 24, bottom: 24 })
+            LoadingRow({ label: '' })
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 14, right: 14, bottom: 24 })
       }
       .layoutWeight(1)
       .scrollBar(BarState.Auto)

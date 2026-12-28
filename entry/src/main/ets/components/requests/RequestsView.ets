@@ -12,6 +12,10 @@
  *  - DNS: dns.watch feed, cached/failed badges, search, tap → DnsDetail
  *    (dns.query), flush fake-ip + clear DNS cache.
  * The Memory button opens the core.stats {view:'detail'} page as an overlay.
+ *
+ * Visual language follows FlClash v0.9.7 records UI: minute group headers,
+ * DecorationListItem-style cards (inset label well, tonal record labels,
+ * tabular trailing figures), tonal pill filters, and SectionCard detail panes.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -26,16 +30,32 @@ import {
   ConnFilterPreset,
   ConnRecord,
   ConnTotals,
-  MitmExchangeSummary
+  MitmExchangeSummary,
+  connIsFailed,
+  connLastChain
 } from '../../services/models/RequestsModels';
 import { RequestsState } from '../../services/state/RequestsState';
 import { SegmentedControl, ChoiceChips } from '../common/SegmentedControl';
 import { SearchField } from '../common/SearchField';
+import { Glyph } from '../common/Glyph';
 import { ConnectionDetail } from './ConnectionDetail';
 import { DnsDetail } from './DnsDetail';
 import { ExchangeDetail } from './ExchangeDetail';
 import { MemoryDetailPage } from './MemoryDetailPage';
-import { clockHms, formatDuration, hostPort } from './Format';
+import { clockHms, formatDuration, hostPort, rfc3339Millis } from './Format';
+import {
+  EmptyHint,
+  NoticeBanner,
+  RecordWell,
+  ToneLabel,
+  httpStatusColor,
+  initialOf,
+  lifetimeText,
+  millisText,
+  minuteKey,
+  minuteLabel,
+  toneBg
+} from './RecordsUi';
 
 /** One option of a chip row. */
 export class FilterOption {
@@ -48,6 +68,17 @@ export class FilterOption {
     this.label = label;
     this.selected = selected;
   }
+}
+
+/** Flattened list row: a minute header or one record. */
+class RecordListRow {
+  key: string = '';
+  header: boolean = false;
+  label: string = '';
+  count: number = 0;
+  conn: ConnRecord | null = null;
+  dns: DnsEntry | null = null;
+  exchange: MitmExchangeSummary | null = null;
 }
 
 const SEGMENT_CONNECTIONS: string = 'connections';
@@ -219,7 +250,7 @@ export struct RequestsView {
       if (status === 'cached' && !e.cached) {
         continue;
       }
-      if (status === 'failed' && !(e.error !== '' || (e.rcode !== '' && e.rcode.toUpperCase() !== 'NOERROR' && e.rcode !== '0'))) {
+      if (status === 'failed' && !this.dnsFailed(e)) {
         continue;
       }
       if (q !== '') {
@@ -244,12 +275,43 @@ export struct RequestsView {
     return this.state.mitmExchanges;
   }
 
-  private connRowKey(r: ConnRecord): string {
-    return r.info.id + ':' + r.status + ':' + r.info.upload.toString() + ':' + r.info.download.toString();
-  }
-
   private mitmRowKey(ex: MitmExchangeSummary): string {
     return ex.id.toString() + ':' + ex.status.toString() + ':' + ex.duration.toString() + ':' + ex.pending.toString();
+  }
+
+  /** Active/total counters for the status chips of a segment. */
+  private statusCount(kind: string, status: string): number {
+    if (this.rev < 0) {
+      return 0;
+    }
+    if (kind === 'conn') {
+      if (status === 'all') {
+        return this.state.records.length;
+      }
+      let n = 0;
+      for (const r of this.state.records) {
+        if (status === 'active' && r.status === 'active') {
+          n++;
+        } else if (status === 'closed' && r.status === 'closed') {
+          n++;
+        } else if (status === 'failed' && connIsFailed(r)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (status === 'all') {
+      return this.state.dns.length;
+    }
+    let n = 0;
+    for (const e of this.state.dns) {
+      if (status === 'cached' && e.cached) {
+        n++;
+      } else if (status === 'failed' && this.dnsFailed(e)) {
+        n++;
+      }
+    }
+    return n;
   }
 
   private connHeaderText(): string {
@@ -465,30 +527,265 @@ export struct RequestsView {
     return this.store.coreState === 'connected' ? Strings.t(K.noData) : Strings.t(K.connection) + ': ' + this.store.coreState;
   }
 
+  // ---- row models ----------------------------------------------------------
+
+  private connListRows(): RecordListRow[] {
+    if (this.rev < 0) {
+      return [];
+    }
+    const rows = this.connRows();
+    const sort = this.state.connFilter.sort;
+    const groupMinutes = sort === 'time_desc' || sort === 'time_asc';
+    const out: RecordListRow[] = [];
+    let lastKey = -1;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (groupMinutes) {
+        const mk = minuteKey(r.info.start);
+        if (mk !== lastKey) {
+          lastKey = mk;
+          let count = 0;
+          for (let j = i; j < rows.length && minuteKey(rows[j].info.start) === mk; j++) {
+            count++;
+          }
+          const header = new RecordListRow();
+          header.header = true;
+          header.key = 'h:' + mk.toString();
+          header.label = minuteLabel(r.info.start);
+          header.count = count;
+          out.push(header);
+        }
+      }
+      const row = new RecordListRow();
+      row.conn = r;
+      row.key = 'c:' + r.info.id + ':' + r.status + ':' + r.info.upload.toString() + ':' +
+        r.info.download.toString() + ':' + this.rev.toString();
+      out.push(row);
+    }
+    return out;
+  }
+
+  private dnsListRows(): RecordListRow[] {
+    const rows = this.dnsRows();
+    const out: RecordListRow[] = [];
+    let lastKey = -1;
+    for (let i = 0; i < rows.length; i++) {
+      const e = rows[i];
+      const mk = minuteKey(e.time);
+      if (mk !== lastKey && e.time > 0) {
+        lastKey = mk;
+        let count = 0;
+        for (let j = i; j < rows.length && minuteKey(rows[j].time) === mk; j++) {
+          count++;
+        }
+        const header = new RecordListRow();
+        header.header = true;
+        header.key = 'h:' + mk.toString();
+        header.label = minuteLabel(e.time);
+        header.count = count;
+        out.push(header);
+      }
+      const row = new RecordListRow();
+      row.dns = e;
+      row.key = 'd:' + e.id.toString() + ':' + e.cached.toString() + ':' + e.rcode + ':' +
+        e.answers.length.toString() + ':' + this.rev.toString();
+      out.push(row);
+    }
+    return out;
+  }
+
+  private httpListRows(): RecordListRow[] {
+    const rows = this.mitmRows();
+    const out: RecordListRow[] = [];
+    let lastKey = -1;
+    for (let i = 0; i < rows.length; i++) {
+      const ex = rows[i];
+      const ms = rfc3339Millis(ex.start);
+      if (ms > 0) {
+        const mk = minuteKey(ms);
+        if (mk !== lastKey) {
+          lastKey = mk;
+          let count = 0;
+          for (let j = i; j < rows.length; j++) {
+            const m2 = rfc3339Millis(rows[j].start);
+            if (m2 > 0 && minuteKey(m2) === mk) {
+              count++;
+            } else if (m2 > 0) {
+              break;
+            }
+          }
+          const header = new RecordListRow();
+          header.header = true;
+          header.key = 'h:' + mk.toString();
+          header.label = minuteLabel(ms);
+          header.count = count;
+          out.push(header);
+        }
+      }
+      const row = new RecordListRow();
+      row.exchange = ex;
+      row.key = 'x:' + this.mitmRowKey(ex) + ':' + this.rev.toString();
+      out.push(row);
+    }
+    return out;
+  }
+
+  private connDuration(r: ConnRecord): number {
+    return r.closedAt > 0 ? r.closedAt - r.info.start : Date.now() - r.info.start;
+  }
+
+  private hostOf(r: ConnRecord): string {
+    const info = r.info;
+    if (info.host !== undefined && info.host !== '') {
+      return info.host;
+    }
+    if (info.sniffHost !== undefined && info.sniffHost !== '') {
+      return info.sniffHost;
+    }
+    if (info.destinationIp !== undefined && info.destinationIp !== '') {
+      return info.destinationIp;
+    }
+    if (info.remoteDestination !== undefined && info.remoteDestination !== '') {
+      return info.remoteDestination;
+    }
+    return 'unknown';
+  }
+
+  private connWellLabel(r: ConnRecord): string {
+    const p = r.info.process;
+    if (p !== undefined && p.trim() !== '') {
+      return initialOf(p);
+    }
+    return initialOf(this.hostOf(r));
+  }
+
+  private connStatusLabel(r: ConnRecord): string {
+    if (r.status === 'active') {
+      return Strings.t(K.connectionsActive);
+    }
+    if (connIsFailed(r)) {
+      return Strings.t(K.connectionsFailed);
+    }
+    return Strings.t(K.connectionClosed);
+  }
+
+  private connStatusTone(r: ConnRecord): string {
+    if (r.status === 'active') {
+      return 'success';
+    }
+    return connIsFailed(r) ? 'error' : 'neutral';
+  }
+
+  private connSubLine(r: ConnRecord): string {
+    const chain = connLastChain(r.info);
+    let out = '';
+    if (chain !== '') {
+      out += chain + ' · ';
+    }
+    if (r.info.mitm) {
+      out += 'MITM · ';
+    }
+    out += lifetimeText(this.connDuration(r));
+    return out;
+  }
+
+  private connDetailLine(r: ConnRecord): string {
+    const info = r.info;
+    let out = info.network + ' · ' + info.inboundType + ' · ' + info.rule;
+    if (info.rulePayload !== '') {
+      out += ' · ' + info.rulePayload;
+    }
+    if (info.process !== undefined && info.process !== '') {
+      out += ' · ' + info.process;
+    }
+    return out;
+  }
+
+  private httpStatusText(ex: MitmExchangeSummary): string {
+    if (ex.pending) {
+      return '…';
+    }
+    if (ex.status > 0) {
+      return ex.status.toString();
+    }
+    if (ex.error !== '') {
+      return Strings.t(K.connectionsFailed);
+    }
+    return '-';
+  }
+
+  private httpStatusColor(ex: MitmExchangeSummary): string {
+    if (ex.error !== '' || ex.status >= 400) {
+      return this.theme.colors.error;
+    }
+    if (ex.status > 0) {
+      return httpStatusColor(this.theme, ex.status);
+    }
+    return this.theme.colors.onSurfaceVariant;
+  }
+
+  private httpMark(ex: MitmExchangeSummary): string {
+    if (ex.answer !== '') {
+      return ex.answer;
+    }
+    if (ex.rewritten) {
+      return Strings.t(K.httpRewritten);
+    }
+    if (ex.kind !== '') {
+      return ex.kind;
+    }
+    return '';
+  }
+
+  private dnsSummary(e: DnsEntry): string {
+    if (this.dnsFailed(e)) {
+      return e.error !== '' ? e.error : e.rcode;
+    }
+    if (e.answers.length > 0) {
+      return e.answers.join(', ');
+    }
+    return e.rcode !== '' ? e.rcode : '-';
+  }
+
+  private dnsDelayText(e: DnsEntry): string {
+    if (e.delay <= 0) {
+      return '-';
+    }
+    return Math.round(e.delay).toString() + ' ms';
+  }
+
   // ---- builders: chips ----------------------------------------------------
 
   @Builder
   statusChipRow(options: FilterOption[], kind: string) {
     Scroll() {
-      Row({ space: 6 }) {
+      Row({ space: 8 }) {
         ForEach(options, (opt: FilterOption) => {
-          Text(opt.label)
-            .fontSize(12)
-            .fontWeight(opt.selected ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .borderRadius(16)
-            .backgroundColor(opt.selected ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-            .onClick(() => {
-              if (kind === 'conn') {
-                this.state.setConnStatus(opt.value);
-              } else {
-                this.state.setDnsStatus(opt.value);
-              }
-            })
-        }, (opt: FilterOption) => opt.value + ':' + (opt.selected ? '1' : '0'))
+          Row({ space: 5 }) {
+            Text(opt.label)
+              .fontSize(this.theme.scaled(13))
+              .fontWeight(opt.selected ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+            Text(this.statusCount(kind, opt.value).toString())
+              .fontSize(this.theme.scaled(12))
+              .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+          }
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .borderRadius(18)
+          .backgroundColor(opt.selected ? this.theme.colors.primary : this.theme.colors.surface)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            if (kind === 'conn') {
+              this.state.setConnStatus(opt.value);
+            } else {
+              this.state.setDnsStatus(opt.value);
+            }
+          })
+        }, (opt: FilterOption) => opt.value + ':' + (opt.selected ? '1' : '0') + ':' + this.rev.toString())
       }
+      .padding({ left: 14, right: 14 })
     }
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
@@ -503,7 +800,56 @@ export struct RequestsView {
       .fontColor(this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
       .width('100%')
-      .padding({ top: 8, bottom: 2 })
+      .padding({ top: 10, bottom: 4 })
+  }
+
+  @Builder
+  addConditionButton() {
+    Stack({ alignContent: Alignment.Center }) {
+      Glyph({ icon: $r('app.media.ic_add'), iconSize: 20, tint: this.theme.colors.primary })
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(20)
+    .backgroundColor(this.theme.colors.surface)
+    .onClick(() => {
+      this.condSheetOpen = true;
+    })
+  }
+
+  @Builder
+  refreshHttpButton() {
+    Stack({ alignContent: Alignment.Center }) {
+      Glyph({ icon: $r('app.media.ic_reset'), iconSize: 20, tint: this.theme.colors.primary })
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(20)
+    .backgroundColor(this.theme.colors.surface)
+    .onClick(() => {
+      this.state.resetMitmList();
+      this.state.refreshMitm().catch(() => {
+        // lastError is set by the state
+      });
+    })
+  }
+
+  @Builder
+  minuteHeader(label: string, count: number) {
+    Row() {
+      Text(label)
+        .fontSize(this.theme.scaled(12))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+      Text('  ' + count.toString())
+        .fontSize(this.theme.scaled(12))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+    }
+    .width('100%')
+    .padding({ left: 6, right: 6, top: 12, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
   }
 
   // ---- builders: connections segment --------------------------------------
@@ -566,33 +912,40 @@ export struct RequestsView {
       }
       Row({ space: 8 }) {
         Text(Strings.t(K.condition) + (this.conditions().length > 0 ? ' (' + this.conditions().length.toString() + ')' : ''))
-          .fontSize(12)
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .borderRadius(14)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(16)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
             this.condSheetOpen = true;
           })
         if (this.conditions().length > 0) {
           Text(this.conditionPreview())
-            .fontSize(11)
+            .fontSize(this.theme.scaled(11))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
       .width('100%')
-      .padding({ top: 6, bottom: 2 })
+      .padding({ top: 8, bottom: 2 })
       .alignItems(VerticalAlign.Center)
 
       if (this.conditions().length > 0) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.conditions(), (c: ConnCondition, index: number) => {
             Text(this.conditionText(c) + '  ✕')
-              .fontSize(11)
+              .fontSize(this.theme.scaled(11))
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: '100%' })
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .margin({ right: 6, bottom: 6 })
               .borderRadius(14)
@@ -607,7 +960,7 @@ export struct RequestsView {
 
       if (this.hasConnConditions()) {
         Text(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
-          .fontSize(12)
+          .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.primary)
           .fontFamily(this.theme.fontFamily)
           .padding({ top: 6, bottom: 6 })
@@ -618,7 +971,7 @@ export struct RequestsView {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding({ left: 14, right: 14, bottom: 6 })
+    .padding({ left: 14, right: 14, top: 4, bottom: 6 })
   }
 
   // ---- builders: condition editor sheet -----------------------------------
@@ -629,45 +982,60 @@ export struct RequestsView {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#66000000')
+        .backgroundColor(this.theme.colors.scrim)
         .onClick(() => {
           this.condSheetOpen = false;
         })
       Column() {
         Row() {
+          Column()
+            .width(36)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor(this.theme.colors.outlineVariant)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: 10, bottom: 8 })
+
+        Row() {
           Text(Strings.t(K.condition))
-            .fontSize(this.theme.scaled(16))
+            .fontSize(this.theme.scaled(18))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
           Text(Strings.t(K.close))
-            .fontSize(13)
+            .fontSize(this.theme.scaled(13))
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
             .fontFamily(this.theme.fontFamily)
-            .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+            .padding({ left: 12, right: 8, top: 6, bottom: 6 })
+            .borderRadius(14)
+            .backgroundColor(this.theme.colors.surfaceContainer)
             .onClick(() => {
               this.condSheetOpen = false;
             })
         }
         .width('100%')
+        .padding({ left: 16, right: 16 })
         .alignItems(VerticalAlign.Center)
 
         Scroll() {
           Column() {
             Text(Strings.t(K.conditionTip))
-              .fontSize(11)
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
-              .padding({ top: 4, bottom: 8 })
+              .padding({ top: 8, bottom: 10 })
 
             Text(Strings.t(K.conditionField))
-              .fontSize(12)
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
-              .padding({ bottom: 4 })
+              .padding({ bottom: 6 })
             ChoiceChips({
               options: this.condFieldLabels(),
               values: CONN_CONDITION_FIELDS,
@@ -685,7 +1053,7 @@ export struct RequestsView {
               }
             })
 
-            Row({ space: 6 }) {
+            Row({ space: 8 }) {
               Row() {
                 SearchField({
                   text: this.condValue,
@@ -697,11 +1065,12 @@ export struct RequestsView {
               }
               .layoutWeight(1)
               Text(Strings.t(K.add))
-                .fontSize(13)
+                .fontSize(this.theme.scaled(14))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onPrimary)
                 .fontFamily(this.theme.fontFamily)
-                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                .borderRadius(18)
+                .padding({ left: 16, right: 16, top: 11, bottom: 11 })
+                .borderRadius(20)
                 .backgroundColor(this.theme.colors.primary)
                 .onClick(() => {
                   this.addCondition();
@@ -712,7 +1081,7 @@ export struct RequestsView {
             .alignItems(VerticalAlign.Center)
 
             Text(this.conditionPreview())
-              .fontSize(11)
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
@@ -721,15 +1090,15 @@ export struct RequestsView {
             if (this.conditions().length > 0) {
               Row() {
                 Text(Strings.t(K.conditionRows))
-                  .fontSize(11)
+                  .fontSize(this.theme.scaled(12))
                   .fontColor(this.theme.colors.onSurfaceVariant)
                   .fontFamily(this.theme.fontFamily)
                   .layoutWeight(1)
                 Text(Strings.t(K.clearAll))
-                  .fontSize(12)
+                  .fontSize(this.theme.scaled(12))
                   .fontColor(this.theme.colors.primary)
                   .fontFamily(this.theme.fontFamily)
-                  .padding({ left: 10, right: 4, top: 4, bottom: 4 })
+                  .padding({ left: 10, right: 8, top: 4, bottom: 4 })
                   .onClick(() => {
                     this.state.clearConditionRows();
                   })
@@ -740,9 +1109,12 @@ export struct RequestsView {
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(this.conditions(), (c: ConnCondition, index: number) => {
                   Text(this.conditionText(c) + '  ✕')
-                    .fontSize(11)
+                    .fontSize(this.theme.scaled(11))
                     .fontColor(this.theme.colors.onSurface)
                     .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .constraintSize({ maxWidth: '100%' })
                     .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                     .margin({ right: 6, bottom: 6 })
                     .borderRadius(14)
@@ -756,13 +1128,13 @@ export struct RequestsView {
             }
 
             Text(Strings.t(K.filters))
-              .fontSize(12)
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .width('100%')
-              .padding({ top: 12, bottom: 4 })
+              .padding({ top: 12, bottom: 6 })
 
-            Row({ space: 6 }) {
+            Row({ space: 8 }) {
               Row() {
                 SearchField({
                   text: this.presetName,
@@ -774,11 +1146,12 @@ export struct RequestsView {
               }
               .layoutWeight(1)
               Text(Strings.t(K.save))
-                .fontSize(13)
+                .fontSize(this.theme.scaled(13))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.primary)
                 .fontFamily(this.theme.fontFamily)
-                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                .borderRadius(18)
+                .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                .borderRadius(20)
                 .backgroundColor(this.theme.colors.surfaceContainer)
                 .onClick(() => {
                   const n = this.presetName.trim();
@@ -795,21 +1168,23 @@ export struct RequestsView {
               ForEach(this.presets(), (p: ConnFilterPreset, index: number) => {
                 Row({ space: 8 }) {
                   Text(p.name)
-                    .fontSize(13)
+                    .fontSize(this.theme.scaled(14))
                     .fontColor(this.theme.colors.onSurface)
                     .fontFamily(this.theme.fontFamily)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
-                    .padding({ top: 6, bottom: 6 })
+                    .padding({ top: 8, bottom: 8 })
                     .onClick(() => {
                       this.state.applyConnPreset(index);
                     })
                   Text(Strings.t(K.delete))
-                    .fontSize(11)
+                    .fontSize(this.theme.scaled(12))
                     .fontColor(this.theme.colors.error)
                     .fontFamily(this.theme.fontFamily)
-                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(12)
+                    .backgroundColor(toneBg(this.theme, 'error'))
                     .onClick(() => {
                       this.state.deleteConnPreset(index);
                     })
@@ -826,13 +1201,12 @@ export struct RequestsView {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Auto)
-        .padding({ top: 2 })
+        .padding({ left: 16, right: 16, bottom: 16 })
       }
       .width('100%')
       .height('82%')
       .backgroundColor(this.theme.colors.background)
-      .borderRadius({ topLeft: 20, topRight: 20 })
-      .padding({ left: 14, right: 14, top: 12, bottom: 16 })
+      .borderRadius({ topLeft: 24, topRight: 24 })
     }
     .width('100%')
     .height('100%')
@@ -840,46 +1214,46 @@ export struct RequestsView {
 
   @Builder
   connRow(r: ConnRecord) {
-    Row({ space: 8 }) {
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          Text(hostPort(this.hostOf(r), r.info.destinationPort))
-            .fontSize(this.theme.scaled(14))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          if (r.status === 'active') {
-            Text(Strings.t(K.connectionsActive))
-              .fontSize(10)
-              .fontColor(this.theme.colors.success)
-              .fontFamily(this.theme.fontFamily)
-          } else if (r.info.failure !== undefined || r.endReason === 'failed') {
-            Text(Strings.t(K.connectionsFailed))
-              .fontSize(10)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-          }
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        RecordWell({ label: this.connWellLabel(r), wellSize: 40 })
+        if (r.status === 'active') {
+          Column()
+            .width(10)
+            .height(10)
+            .borderRadius(5)
+            .backgroundColor(this.theme.colors.success)
+            .border({ width: 2, color: this.theme.colors.surface })
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
+      }
+      .width(42)
+      .height(42)
 
-        Text(r.info.network + ' · ' + r.info.inboundType + ' · ' + r.info.rule +
-          (r.info.rulePayload !== '' ? ' · ' + r.info.rulePayload : ''))
-          .fontSize(11)
-          .fontColor(this.theme.colors.onSurfaceVariant)
+      Column({ space: 4 }) {
+        Text(hostPort(this.hostOf(r), r.info.destinationPort))
+          .fontSize(this.theme.scaled(14))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
 
-        Text((r.info.chains.length > 0 ? r.info.chains.join(' → ') + ' · ' : '') +
-          (r.info.process !== undefined && r.info.process !== '' ? r.info.process + ' · ' : '') +
-          '↑ ' + formatBytes(r.info.upload) + ' ↓ ' + formatBytes(r.info.download) + ' · ' +
-          formatDuration(r.closedAt > 0 ? r.closedAt - r.info.start : Date.now() - r.info.start))
-          .fontSize(11)
+        Row({ space: 6 }) {
+          ToneLabel({ label: this.connStatusLabel(r), tone: this.connStatusTone(r) })
+          Text(this.connSubLine(r))
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text(this.connDetailLine(r))
+          .fontSize(this.theme.scaled(11))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
@@ -889,52 +1263,58 @@ export struct RequestsView {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      if (r.status === 'active') {
-        Text(Strings.t(K.close))
-          .fontSize(11)
-          .fontColor(this.theme.colors.error)
+      Column({ space: 2 }) {
+        Text(formatBytes(r.info.upload + r.info.download))
+          .fontSize(this.theme.scaled(13))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-          .borderRadius(12)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.state.closeConnection(r.info.id).catch(() => {
-              // lastError is set by the state
-            });
-          })
+          .maxLines(1)
+        Text('↑ ' + formatBytes(r.info.upload))
+          .fontSize(this.theme.scaled(10))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+        Text('↓ ' + formatBytes(r.info.download))
+          .fontSize(this.theme.scaled(10))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.End)
+
+      if (r.status === 'active') {
+        Stack({ alignContent: Alignment.Center }) {
+          Glyph({ icon: $r('app.media.ic_close'), iconSize: 16, tint: this.theme.colors.error })
+        }
+        .width(30)
+        .height(30)
+        .borderRadius(15)
+        .backgroundColor(toneBg(this.theme, 'error'))
+        .onClick(() => {
+          this.state.closeConnection(r.info.id).catch(() => {
+            // lastError is set by the state
+          });
+        })
       }
     }
     .width('100%')
-    .padding(10)
-    .borderRadius(12)
+    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+    .margin({ bottom: 6 })
+    .borderRadius(18)
     .backgroundColor(this.theme.colors.surface)
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.state.selectConnection(r.info.id);
     })
-  }
-
-  private hostOf(r: ConnRecord): string {
-    const info = r.info;
-    if (info.host !== undefined && info.host !== '') {
-      return info.host;
-    }
-    if (info.sniffHost !== undefined && info.sniffHost !== '') {
-      return info.sniffHost;
-    }
-    if (info.destinationIp !== undefined && info.destinationIp !== '') {
-      return info.destinationIp;
-    }
-    if (info.remoteDestination !== undefined && info.remoteDestination !== '') {
-      return info.remoteDestination;
-    }
-    return 'unknown';
   }
 
   @Builder
   connectionsSegment() {
     Column() {
       this.statusChipRow(this.connStatusOptions(), 'conn')
-      Row({ space: 6 }) {
+
+      Row({ space: 8 }) {
         Row() {
           SearchField({
             text: this.connQueryText(),
@@ -945,73 +1325,78 @@ export struct RequestsView {
           })
         }
         .layoutWeight(1)
+        this.addConditionButton()
         Text(Strings.t(K.filter))
-          .fontSize(12)
+          .fontSize(this.theme.scaled(13))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.filterOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(16)
-          .backgroundColor(this.filterOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .borderRadius(20)
+          .backgroundColor(this.filterOpen ? this.theme.colors.primary : this.theme.colors.surface)
           .onClick(() => {
             this.filterOpen = !this.filterOpen;
           })
-        if (this.totals().active > 0) {
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 10, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.totals().active > 0) {
+        Row() {
           Text(Strings.t(K.closeActiveConnections))
-            .fontSize(12)
+            .fontSize(this.theme.scaled(12))
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.error)
             .fontFamily(this.theme.fontFamily)
-            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .padding({ left: 12, right: 12, top: 7, bottom: 7 })
             .borderRadius(16)
-            .backgroundColor(this.theme.colors.surfaceContainer)
+            .backgroundColor(toneBg(this.theme, 'error'))
             .onClick(() => {
               this.state.closeVisibleActive().catch(() => {
                 // lastError is set by the state
               });
             })
         }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 2, bottom: 2 })
       }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
-      .alignItems(VerticalAlign.Center)
 
       if (this.filterOpen) {
         Scroll() {
           this.filterPanel()
         }
-        .constraintSize({ maxHeight: 260 })
+        .constraintSize({ maxHeight: 280 })
         .scrollBar(BarState.Auto)
         .width('100%')
       }
 
       Text(this.connHeaderText())
-        .fontSize(11)
+        .fontSize(this.theme.scaled(11))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .padding({ left: 16, right: 16, top: 2, bottom: 4 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 4 })
 
       if (this.connRows().length === 0) {
-        Column({ space: 6 }) {
-          Text(Strings.t(K.noData))
-            .fontSize(this.theme.scaled(15))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-          Text(this.connEmptyHint())
-            .fontSize(12)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .width('100%')
-        .padding({ top: 32, bottom: 32 })
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Start)
+        EmptyHint({
+          title: Strings.t(K.noData),
+          description: this.connEmptyHint(),
+          icon: $r('app.media.ic_requests')
+        })
       } else {
-        List({ space: 6 }) {
-          ForEach(this.connRows(), (r: ConnRecord) => {
+        List() {
+          ForEach(this.connListRows(), (row: RecordListRow) => {
             ListItem() {
-              this.connRow(r)
+              if (row.header) {
+                this.minuteHeader(row.label, row.count)
+              } else if (row.conn !== null) {
+                this.connRow(row.conn as ConnRecord)
+              }
             }
-          }, (r: ConnRecord) => this.connRowKey(r))
+          }, (row: RecordListRow) => row.key)
         }
         .width('100%')
         .layoutWeight(1)
@@ -1026,9 +1411,81 @@ export struct RequestsView {
   // ---- builders: HTTP segment ---------------------------------------------
 
   @Builder
+  exchangeRow(ex: MitmExchangeSummary) {
+    Row({ space: 10 }) {
+      RecordWell({ label: ex.method !== '' ? ex.method : '?', wellSize: 40 })
+
+      Column({ space: 4 }) {
+        Text(ex.path !== '' ? ex.path : ex.url)
+          .fontSize(this.theme.scaled(14))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Row({ space: 6 }) {
+          Text(ex.host)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          ToneLabel({ label: millisText(ex.duration), tone: 'neutral' })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.httpMark(ex) !== '' || ex.error !== '') {
+          Row({ space: 6 }) {
+            if (ex.error !== '') {
+              ToneLabel({ label: ex.error, tone: 'error' })
+            }
+            if (this.httpMark(ex) !== '') {
+              ToneLabel({ label: this.httpMark(ex), tone: 'warning' })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Column({ space: 2 }) {
+        Text(this.httpStatusText(ex))
+          .fontSize(this.theme.scaled(13))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.httpStatusColor(ex))
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+        Text(ex.pending ? '—' : formatBytes(ex.responseSize))
+          .fontSize(this.theme.scaled(10))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.End)
+    }
+    .width('100%')
+    .padding({ left: 10, right: 12, top: 10, bottom: 10 })
+    .margin({ bottom: 6 })
+    .borderRadius(18)
+    .backgroundColor(this.theme.colors.surface)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.state.openExchange(ex.id).catch(() => {
+        // exchange overlay shows the error
+      });
+    })
+  }
+
+  @Builder
   httpSegment() {
     Column() {
-      Row({ space: 6 }) {
+      Row({ space: 8 }) {
         Row() {
           SearchField({
             text: this.mitmTextValue(),
@@ -1039,87 +1496,84 @@ export struct RequestsView {
           })
         }
         .layoutWeight(1)
-        Text(Strings.t(K.search))
-          .fontSize(12)
-          .fontColor(this.theme.colors.onPrimary)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(16)
-          .backgroundColor(this.theme.colors.primary)
-          .onClick(() => {
-            this.state.resetMitmList();
-            this.state.refreshMitm().catch(() => {
-              // lastError is set by the state
-            });
-          })
+        this.refreshHttpButton()
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 4 })
       .alignItems(VerticalAlign.Center)
 
       if (this.mitmFacetKeys().length > 0) {
         Scroll() {
-          Row({ space: 6 }) {
+          Row({ space: 8 }) {
             ForEach(this.mitmFacetKeys(), (k: string) => {
               Text(this.mitmFacetLabel(k))
-                .fontSize(11)
+                .fontSize(this.theme.scaled(12))
                 .fontWeight(this.state.mitmStatus === k ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(this.state.mitmStatus === k ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
                 .fontFamily(this.theme.fontFamily)
-                .padding({ left: 11, right: 11, top: 5, bottom: 5 })
-                .borderRadius(14)
-                .backgroundColor(this.state.mitmStatus === k ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .borderRadius(16)
+                .backgroundColor(this.state.mitmStatus === k ? this.theme.colors.primary : this.theme.colors.surface)
                 .onClick(() => {
                   this.state.setMitmStatus(k);
                 })
-            }, (k: string) => k + ':' + (this.state.mitmStatus === k ? '1' : '0') + ':' + (this.state.mitmStatusFacets[k] !== undefined ? this.state.mitmStatusFacets[k].toString() : '0') + ':' + this.rev.toString())
+            }, (k: string) => k + ':' + (this.state.mitmStatus === k ? '1' : '0') + ':' +
+              (this.state.mitmStatusFacets[k] !== undefined ? this.state.mitmStatusFacets[k].toString() : '0') + ':' +
+              this.rev.toString())
           }
+          .padding({ left: 14, right: 14 })
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .width('100%')
-        .padding({ left: 14, right: 14, top: 2, bottom: 2 })
+        .padding({ top: 2, bottom: 2 })
       }
 
       Text(this.mitmHeaderText())
-        .fontSize(11)
+        .fontSize(this.theme.scaled(11))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .padding({ left: 16, right: 16, top: 2, bottom: 4 })
+        .padding({ left: 16, right: 16, top: 6, bottom: 4 })
 
-      if (this.mitmRows().length === 0) {
-        Column({ space: 6 }) {
-          Text(this.mitmEmptyText())
-            .fontSize(this.theme.scaled(15))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-          Text(this.mitmHintText())
-            .fontSize(12)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
+      if (this.mitmHintText() !== '') {
+        Row() {
+          NoticeBanner({ text: this.mitmHintText(), tone: 'warning' })
         }
         .width('100%')
-        .padding({ top: 32, bottom: 32 })
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Start)
+        .padding({ left: 14, right: 14, top: 2, bottom: 4 })
+      }
+
+      if (this.mitmRows().length === 0) {
+        EmptyHint({
+          title: this.mitmEmptyText(),
+          description: this.mitmHintText(),
+          icon: $r('app.media.ic_requests')
+        })
       } else {
-        List({ space: 6 }) {
-          ForEach(this.mitmRows(), (ex: MitmExchangeSummary) => {
+        List() {
+          ForEach(this.httpListRows(), (row: RecordListRow) => {
             ListItem() {
-              this.exchangeRow(ex)
+              if (row.header) {
+                this.minuteHeader(row.label, row.count)
+              } else if (row.exchange !== null) {
+                this.exchangeRow(row.exchange as MitmExchangeSummary)
+              }
             }
-          }, (ex: MitmExchangeSummary) => this.mitmRowKey(ex))
+          }, (row: RecordListRow) => row.key)
           if (this.mitmHasMore()) {
             ListItem() {
               Row() {
                 Text(this.mitmMoreLabel())
-                  .fontSize(13)
+                  .fontSize(this.theme.scaled(13))
+                  .fontWeight(FontWeight.Medium)
                   .fontColor(this.theme.colors.primary)
                   .fontFamily(this.theme.fontFamily)
-                  .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-                  .borderRadius(18)
-                  .backgroundColor(this.theme.colors.surfaceContainer)
+                  .padding({ left: 18, right: 18, top: 10, bottom: 10 })
+                  .borderRadius(20)
+                  .backgroundColor(this.theme.colors.surface)
                   .onClick(() => {
                     this.state.loadMoreMitm().catch(() => {
                       // lastError is set by the state
@@ -1128,6 +1582,7 @@ export struct RequestsView {
               }
               .width('100%')
               .justifyContent(FlexAlign.Center)
+              .padding({ top: 4, bottom: 8 })
             }
           }
         }
@@ -1141,67 +1596,85 @@ export struct RequestsView {
     .layoutWeight(1)
   }
 
-  @Builder
-  exchangeRow(ex: MitmExchangeSummary) {
-    Row({ space: 8 }) {
-      Text(ex.method)
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.theme.colors.onPrimary)
-        .backgroundColor(this.theme.colors.primary)
-        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-        .borderRadius(6)
-        .width(46)
-        .textAlign(TextAlign.Center)
-      Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text(ex.host + ex.path)
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text(ex.pending ? '…' : (ex.error !== '' ? Strings.t(K.error) : (ex.status > 0 ? ex.status.toString() : '-')))
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ex.error !== '' ? this.theme.colors.error : this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .width('100%')
+  // ---- builders: DNS segment ----------------------------------------------
 
-        Text(formatDuration(ex.duration) + ' · ↑ ' + formatBytes(ex.requestSize) + ' ↓ ' + formatBytes(ex.responseSize) +
-          (ex.kind !== '' ? ' · ' + ex.kind : '') + (ex.rewritten ? ' · rewritten' : '') +
-          (ex.answer !== '' ? ' · ' + ex.answer : '') +
-          (ex.app !== undefined && ex.app.process !== '' ? ' · ' + ex.app.process : ''))
-          .fontSize(11)
-          .fontColor(this.theme.colors.onSurfaceVariant)
+  @Builder
+  dnsRow(e: DnsEntry) {
+    Row({ space: 10 }) {
+      RecordWell({ label: e.type !== '' ? e.type : 'DNS', wellSize: 40 })
+
+      Column({ space: 4 }) {
+        Text(e.domain)
+          .fontSize(this.theme.scaled(14))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+
+        Row({ space: 6 }) {
+          Text(this.dnsSummary(e))
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.dnsFailed(e) ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (e.cached) {
+            ToneLabel({ label: Strings.t(K.cache), tone: 'neutral' })
+          }
+          if (this.dnsFailed(e)) {
+            ToneLabel({ label: Strings.t(K.connectionsFailed), tone: 'error' })
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (e.initiator !== '' || e.upstream !== '') {
+          Text((e.initiator !== '' ? e.initiator : '-') + (e.upstream !== '' ? ' · ' + e.upstream : ''))
+            .fontSize(this.theme.scaled(11))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+
+      Column({ space: 2 }) {
+        Text(this.dnsDelayText(e))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+        Text(clockHms(e.time))
+          .fontSize(this.theme.scaled(10))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
-    .padding(10)
-    .borderRadius(12)
+    .padding({ left: 10, right: 12, top: 10, bottom: 10 })
+    .margin({ bottom: 6 })
+    .borderRadius(18)
     .backgroundColor(this.theme.colors.surface)
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
-      this.state.openExchange(ex.id).catch(() => {
-        // exchange overlay shows the error
-      });
+      this.state.selectDns(e.id);
     })
   }
-
-  // ---- builders: DNS segment ----------------------------------------------
 
   @Builder
   dnsSegment() {
     Column() {
       this.statusChipRow(this.dnsStatusOptions(), 'dns')
-      Row({ space: 6 }) {
+
+      Row({ space: 8 }) {
         Row() {
           SearchField({
             text: this.dnsQueryText(),
@@ -1213,11 +1686,13 @@ export struct RequestsView {
         }
         .layoutWeight(1)
         Text(Strings.t(K.dnsQueries))
-          .fontSize(12)
+          .fontSize(this.theme.scaled(13))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onPrimary)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(16)
+          .maxLines(1)
+          .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+          .borderRadius(20)
           .backgroundColor(this.theme.colors.primary)
           .onClick(() => {
             const name = this.state.dnsQuery.trim();
@@ -1227,29 +1702,31 @@ export struct RequestsView {
           })
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 4 })
       .alignItems(VerticalAlign.Center)
 
       Row({ space: 8 }) {
         Text(Strings.t(K.fakeIpMapping) + ' ↺')
-          .fontSize(12)
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.surface)
           .onClick(() => {
             this.state.flushFakeIp().catch(() => {
               // lastError is set by the state
             });
           })
         Text(Strings.t(K.clearDnsCache))
-          .fontSize(12)
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
           .fontFamily(this.theme.fontFamily)
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.surface)
           .onClick(() => {
             this.state.clearDnsCache().catch(() => {
               // lastError is set by the state
@@ -1257,7 +1734,7 @@ export struct RequestsView {
           })
         Blank()
         Text(this.dnsCountText())
-          .fontSize(11)
+          .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
       }
@@ -1266,23 +1743,22 @@ export struct RequestsView {
       .alignItems(VerticalAlign.Center)
 
       if (this.dnsRows().length === 0) {
-        Column({ space: 6 }) {
-          Text(this.dnsEmptyText())
-            .fontSize(this.theme.scaled(15))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-        }
-        .width('100%')
-        .padding({ top: 32, bottom: 32 })
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Start)
+        EmptyHint({
+          title: this.dnsEmptyText(),
+          description: '',
+          icon: $r('app.media.ic_search')
+        })
       } else {
-        List({ space: 6 }) {
-          ForEach(this.dnsRows(), (e: DnsEntry) => {
+        List() {
+          ForEach(this.dnsListRows(), (row: RecordListRow) => {
             ListItem() {
-              this.dnsRow(e)
+              if (row.header) {
+                this.minuteHeader(row.label, row.count)
+              } else if (row.dns !== null) {
+                this.dnsRow(row.dns as DnsEntry)
+              }
             }
-          }, (e: DnsEntry) => e.id.toString() + ':' + e.cached.toString() + ':' + e.rcode + ':' + e.answers.length.toString())
+          }, (row: RecordListRow) => row.key)
         }
         .width('100%')
         .layoutWeight(1)
@@ -1294,78 +1770,13 @@ export struct RequestsView {
     .layoutWeight(1)
   }
 
-  @Builder
-  dnsRow(e: DnsEntry) {
-    Row({ space: 8 }) {
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          Text(e.domain)
-            .fontSize(this.theme.scaled(14))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text(e.type)
-            .fontSize(10)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-            .borderRadius(5)
-            .backgroundColor(this.theme.colors.surfaceContainer)
-          if (e.cached) {
-            Text(Strings.t(K.cache))
-              .fontSize(10)
-              .fontColor(this.theme.colors.success)
-              .fontFamily(this.theme.fontFamily)
-          }
-          if (this.dnsFailed(e)) {
-            Text(Strings.t(K.connectionsFailed))
-              .fontSize(10)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-          }
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        Text((e.answers.length > 0 ? e.answers.join(', ') : (e.rcode !== '' ? e.rcode : '-')) +
-          (e.upstream !== '' ? ' · ' + e.upstream : ''))
-          .fontSize(11)
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-
-        Text(e.initiator + (e.error !== '' ? ' · ' + e.error : '') + ' · ' + clockHms(e.time) + ' · ' + formatDuration(e.delay))
-          .fontSize(11)
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding(10)
-    .borderRadius(12)
-    .backgroundColor(this.theme.colors.surface)
-    .onClick(() => {
-      this.state.selectDns(e.id);
-    })
-  }
-
   // ---- root ---------------------------------------------------------------
 
   build() {
     Stack() {
       Column() {
         if (this.rev >= 0) {
-          Row({ space: 6 }) {
+          Row({ space: 8 }) {
             Row() {
               SegmentedControl({
                 options: this.segmentLabels(),
@@ -1378,35 +1789,34 @@ export struct RequestsView {
             }
             .layoutWeight(1)
             Text(Strings.t(K.memoryInfo))
-              .fontSize(12)
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-              .borderRadius(16)
-              .backgroundColor(this.theme.colors.surfaceContainer)
+              .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+              .borderRadius(20)
+              .backgroundColor(this.theme.colors.surface)
               .onClick(() => {
                 this.showMemory = true;
               })
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+          .padding({ left: 14, right: 14, top: 10, bottom: 6 })
           .alignItems(VerticalAlign.Center)
 
           if (this.lastErrorText() !== '') {
-            Text(this.lastErrorText())
-              .fontSize(11)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+            Row() {
+              NoticeBanner({ text: this.lastErrorText(), tone: 'error' })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 2, bottom: 2 })
           }
           if (this.noticeText() !== '') {
-            Text(this.noticeText())
-              .fontSize(11)
-              .fontColor(this.theme.colors.success)
-              .fontFamily(this.theme.fontFamily)
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+            Row() {
+              NoticeBanner({ text: this.noticeText(), tone: 'success' })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 2, bottom: 2 })
           }
 
           if (this.segment === SEGMENT_CONNECTIONS) {

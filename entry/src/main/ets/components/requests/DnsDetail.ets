@@ -6,6 +6,9 @@
  *
  * All data lives in RequestsState (rev-driven); the whole body is rebuilt
  * from `rev` via ForEach([rev]) so every field reflects the latest state.
+ *
+ * Visual layout follows FlClash v0.9.7: DetailHeader (type LabelWell, domain,
+ * tonal labels), then SectionCard groups for error / answers / fields / lookup.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -20,7 +23,14 @@ import {
 } from '../../services/models/RequestsModels';
 import { RequestsState } from '../../services/state/RequestsState';
 import { Glyph } from '../common/Glyph';
+import { LoadingRow } from '../common/LoadingRow';
 import { clockHms, formatDuration } from './Format';
+import {
+  DetailRowView,
+  RecordWell,
+  SectionCard,
+  ToneLabel
+} from './RecordsUi';
 
 @Component
 export struct DnsDetail {
@@ -32,6 +42,7 @@ export struct DnsDetail {
   @Prop domain: string = '';
   onClose: () => void = () => {
   };
+  @State lookupType: string = '';
   private state: RequestsState = RequestsState.get();
 
   aboutToAppear(): void {
@@ -98,87 +109,124 @@ export struct DnsDetail {
     return Strings.t(K.failureDns);
   }
 
-  @Builder
-  row(label: string, value: string, danger: boolean) {
-    Row({ space: 10 }) {
-      Text(label)
-        .fontSize(this.theme.scaled(12))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .width(108)
-      Text(value === '' ? '-' : value)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(danger ? this.theme.colors.error : this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .copyOption(CopyOptions.LocalDevice)
-        .layoutWeight(1)
+  private askedByText(e: DnsEntry): string {
+    if (e.initiator === '') {
+      return '';
     }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
-    .padding({ top: 5, bottom: 5 })
+    return Strings.t(K.dnsQueryAskedBy, [e.initiator]);
+  }
+
+  private recordTypeLabel(): string {
+    if (this.lookupType !== '') {
+      return this.lookupType;
+    }
+    return this.entryType() !== '' ? this.entryType() : 'A';
+  }
+
+  private runLookup(type: string): void {
+    this.lookupType = type;
+    this.state.runDnsQuery(this.entryDomain(), type).catch(() => {
+      // dnsQueryError is set by the state
+    });
+  }
+
+  // ---- builders ------------------------------------------------------------
+
+  @Builder
+  lookupTypeChip(type: string) {
+    Text(type)
+      .fontSize(this.theme.scaled(12))
+      .fontWeight(this.recordTypeLabel() === type ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.recordTypeLabel() === type ? this.theme.colors.onPrimary : this.theme.colors.primary)
+      .fontFamily(this.theme.fontFamily)
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(16)
+      .backgroundColor(this.recordTypeLabel() === type ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+      .onClick(() => {
+        this.runLookup(type);
+      })
   }
 
   @Builder
-  sectionTitle(title: string) {
-    Text(title)
-      .fontSize(this.theme.scaled(13))
-      .fontWeight(FontWeight.Medium)
-      .fontColor(this.theme.colors.primary)
-      .fontFamily(this.theme.fontFamily)
-      .width('100%')
-      .padding({ top: 12, bottom: 4 })
+  answerRow(text: string) {
+    Row() {
+      Text(text)
+        .fontSize(this.theme.scaled(13))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily('monospace')
+        .copyOption(CopyOptions.LocalDevice)
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
   recordLine(rec: DnsRecord) {
-    Row({ space: 8 }) {
-      Text(dnsTypeName(rec.rtype))
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.theme.colors.onPrimary)
-        .backgroundColor(this.theme.colors.primary)
-        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-        .borderRadius(6)
-        .width(56)
-        .textAlign(TextAlign.Center)
-      Text(rec.data)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .copyOption(CopyOptions.LocalDevice)
-        .layoutWeight(1)
-      Text('TTL ' + rec.ttl.toString())
-        .fontSize(11)
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
+    Row({ space: 10 }) {
+      RecordWell({ label: dnsTypeName(rec.rtype), wellSize: 34 })
+      Column({ space: 2 }) {
+        Text(rec.data)
+          .fontSize(this.theme.scaled(13))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily('monospace')
+          .copyOption(CopyOptions.LocalDevice)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text('TTL ' + rec.ttl.toString())
+          .fontSize(this.theme.scaled(11))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
     }
     .width('100%')
-    .padding({ top: 4, bottom: 4 })
+    .padding({ left: 14, right: 14, top: 7, bottom: 7 })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  recordGroup(title: string, records: DnsRecord[]) {
+    Column() {
+      Text(title)
+        .fontSize(this.theme.scaled(12))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 4 })
+      ForEach(records, (rec: DnsRecord, index: number) => {
+        this.recordLine(rec)
+      }, (rec: DnsRecord, index: number) => title + index.toString() + rec.data)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   queryBody(r: DnsQueryResult) {
     Column() {
-      this.row(Strings.t(K.responseCode), dnsRcodeName(r.rcode) + ' (' + r.rcode.toString() + ')', r.rcode !== 0)
+      DetailRowView({
+        label: Strings.t(K.responseCode),
+        value: dnsRcodeName(r.rcode) + ' (' + r.rcode.toString() + ')',
+        danger: r.rcode !== 0
+      })
       ForEach(r.questions, (q: DnsQuestion, index: number) => {
-        this.row(dnsTypeName(q.qtype), q.name, false)
+        DetailRowView({ label: dnsTypeName(q.qtype), value: q.name })
       }, (q: DnsQuestion, index: number) => 'q' + index.toString() + q.name)
       if (r.answers.length > 0) {
-        this.sectionTitle(Strings.t(K.answers))
-        ForEach(r.answers, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'a' + index.toString() + rec.data)
+        this.recordGroup(Strings.t(K.answers), r.answers)
       }
       if (r.authorities.length > 0) {
-        ForEach(r.authorities, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'au' + index.toString() + rec.data)
+        this.recordGroup('Authority', r.authorities)
       }
       if (r.additionals.length > 0) {
-        ForEach(r.additionals, (rec: DnsRecord) => {
-          this.recordLine(rec)
-        }, (rec: DnsRecord, index: number) => 'ad' + index.toString() + rec.data)
+        this.recordGroup('Additional', r.additionals)
       }
     }
     .width('100%')
@@ -187,96 +235,95 @@ export struct DnsDetail {
 
   @Builder
   entryBody(e: DnsEntry) {
-    Column() {
-      this.sectionTitle('DNS')
-      this.row(Strings.t(K.recordType), e.type, false)
-      this.row(Strings.t(K.initiator), e.initiator, false)
-      if (e.upstream !== '') {
-        this.row(Strings.t(K.upstream), e.upstream, false)
-      }
-      this.row(Strings.t(K.cache), e.cached ? Strings.t(K.yes) : Strings.t(K.no), false)
-      if (e.rcode !== '') {
-        this.row(Strings.t(K.responseCode), e.rcode, dnsEntryFailed(e))
-      }
-      this.row(Strings.t(K.time), clockHms(e.time), false)
-      this.row(Strings.t(K.delay), formatDuration(e.delay), false)
-
+    Column({ space: 12 }) {
       if (dnsEntryFailed(e)) {
-        this.sectionTitle(Strings.t(K.error))
-        this.row(this.failureTitle(e), e.error !== '' ? e.error : e.rcode, true)
+        SectionCard({ title: Strings.t(K.error) }) {
+          Column() {
+            DetailRowView({
+              label: this.failureTitle(e),
+              value: e.error !== '' ? e.error : e.rcode,
+              danger: true,
+              stacked: true
+            })
+          }
+          .width('100%')
+        }
       }
 
       if (e.answers.length > 0) {
-        this.sectionTitle(Strings.t(K.answers))
-        ForEach(e.answers, (ans: string, index: number) => {
-          Text(ans)
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .copyOption(CopyOptions.LocalDevice)
-            .width('100%')
-            .padding({ top: 4, bottom: 4 })
-        }, (ans: string, index: number) => index.toString() + ':' + ans)
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  lookupBody() {
-    Column() {
-      this.sectionTitle(Strings.t(K.dnsQueryFields))
-      Row({ space: 8 }) {
-        Text('A')
-          .fontSize(12)
-          .fontColor(this.theme.colors.primary)
-          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.state.runDnsQuery(this.entryDomain(), 'A').catch(() => {
-              // dnsQueryError is set by the state
-            });
-          })
-        Text('AAAA')
-          .fontSize(12)
-          .fontColor(this.theme.colors.primary)
-          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.state.runDnsQuery(this.entryDomain(), 'AAAA').catch(() => {
-              // dnsQueryError is set by the state
-            });
-          })
-        Text('TXT')
-          .fontSize(12)
-          .fontColor(this.theme.colors.primary)
-          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-          .borderRadius(14)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.state.runDnsQuery(this.entryDomain(), 'TXT').catch(() => {
-              // dnsQueryError is set by the state
-            });
-          })
-        Blank()
-        if (this.state.dnsQueryLoading) {
-          Text('…')
-            .fontSize(13)
-            .fontColor(this.theme.colors.onSurfaceVariant)
+        SectionCard({
+          title: Strings.t(K.answers) + ' ' + e.answers.length.toString()
+        }) {
+          Column() {
+            ForEach(e.answers, (ans: string, index: number) => {
+              this.answerRow(ans)
+            }, (ans: string, index: number) => 'ans' + index.toString() + ':' + ans)
+          }
+          .width('100%')
         }
       }
-      .width('100%')
-      .padding({ top: 4, bottom: 4 })
-      .alignItems(VerticalAlign.Center)
 
-      if (this.state.dnsQueryError !== '') {
-        this.row(Strings.t(K.error), this.state.dnsQueryError, true)
+      SectionCard({ title: Strings.t(K.dnsQueryFields) }) {
+        Column() {
+          DetailRowView({ label: Strings.t(K.recordType), value: e.type })
+          if (e.initiator !== '') {
+            DetailRowView({ label: Strings.t(K.initiator), value: e.initiator })
+          }
+          if (e.upstream !== '') {
+            DetailRowView({ label: Strings.t(K.upstream), value: e.upstream })
+          }
+          DetailRowView({
+            label: Strings.t(K.cache),
+            value: e.cached ? Strings.t(K.yes) : Strings.t(K.no)
+          })
+          if (e.rcode !== '') {
+            DetailRowView({
+              label: Strings.t(K.responseCode),
+              value: e.rcode,
+              danger: dnsEntryFailed(e)
+            })
+          }
+          DetailRowView({ label: Strings.t(K.time), value: clockHms(e.time) })
+          DetailRowView({ label: Strings.t(K.delay), value: formatDuration(e.delay) })
+        }
+        .width('100%')
       }
-      if (this.state.dnsQueryResult !== null) {
-        this.queryBody(this.state.dnsQueryResult as DnsQueryResult)
+
+      SectionCard({ title: 'DNS' }) {
+        Column() {
+          Row({ space: 8 }) {
+            this.lookupTypeChip('A')
+            this.lookupTypeChip('AAAA')
+            this.lookupTypeChip('TXT')
+            Blank()
+            if (this.state.dnsQueryLoading) {
+              Text('…')
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 10, bottom: 8 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.state.dnsQueryError !== '') {
+            DetailRowView({
+              label: Strings.t(K.error),
+              value: this.state.dnsQueryError,
+              danger: true,
+              stacked: true
+            })
+          }
+          if (this.state.dnsQueryLoading) {
+            LoadingRow({ label: '' })
+          }
+          if (this.state.dnsQueryResult !== null) {
+            this.queryBody(this.state.dnsQueryResult as DnsQueryResult)
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
     }
     .width('100%')
@@ -285,35 +332,51 @@ export struct DnsDetail {
 
   build() {
     Column() {
-      Row({ space: 6 }) {
-        Row() {
+      Row({ space: 10 }) {
+        Stack({ alignContent: Alignment.Center }) {
           Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
         }
         .width(40)
         .height(40)
-        .justifyContent(FlexAlign.Center)
         .borderRadius(20)
+        .backgroundColor(this.theme.colors.surface)
         .onClick(() => {
           this.onClose();
         })
-        Column({ space: 2 }) {
+
+        RecordWell({
+          label: this.entryOrEmpty().type !== '' ? this.entryOrEmpty().type : 'DNS',
+          wellSize: 44
+        })
+
+        Column({ space: 4 }) {
           Text(this.entryDomain() === '' ? 'DNS' : this.entryDomain())
-            .fontSize(this.theme.scaled(16))
+            .fontSize(this.theme.scaled(17))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(Strings.t(K.details) + ' · DNS' + (this.entryType() !== '' ? ' · ' + this.entryType() : ''))
-            .fontSize(11)
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+          Row({ space: 6 }) {
+            if (this.askedByText(this.entryOrEmpty()) !== '') {
+              ToneLabel({ label: this.askedByText(this.entryOrEmpty()), tone: 'neutral' })
+            }
+            if (this.entryOrEmpty().time > 0) {
+              ToneLabel({ label: clockHms(this.entryOrEmpty().time), tone: 'neutral' })
+            }
+            if (this.entryOrEmpty().delay > 0) {
+              ToneLabel({ label: formatDuration(this.entryOrEmpty().delay), tone: 'neutral' })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
       }
       .width('100%')
-      .padding({ left: 8, right: 14, top: 6, bottom: 6 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 8 })
       .alignItems(VerticalAlign.Center)
 
       Scroll() {
@@ -321,7 +384,6 @@ export struct DnsDetail {
           ForEach([this.rev], (rv: number) => {
             if (this.entry() !== null || this.domain !== '') {
               this.entryBody(this.entryOrEmpty())
-              this.lookupBody()
             } else {
               Text(Strings.t(K.noData))
                 .fontSize(this.theme.scaled(14))
@@ -332,7 +394,7 @@ export struct DnsDetail {
           }, (rv: number) => 'dns-detail-' + rv.toString())
         }
         .width('100%')
-        .padding({ left: 14, right: 14, bottom: 24 })
+        .padding({ left: 14, right: 14, top: 8, bottom: 24 })
       }
       .layoutWeight(1)
       .scrollBar(BarState.Auto)

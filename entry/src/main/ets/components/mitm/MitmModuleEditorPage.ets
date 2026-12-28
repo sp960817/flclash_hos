@@ -17,20 +17,17 @@
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { SubPageArg } from '../../services/SubPageRegistry';
-import { AppStore } from '../../services/AppStore';
 import { MitmState, ensureMitmState } from '../../services/state/MitmState';
 import { MitmApi, MitmStore } from '../../services/MitmApi';
 import {
   MitmModuleArgument,
-  MitmModuleSpec,
   MitmModuleView,
   MitmScriptOutput
 } from '../../services/models/MitmModels';
-import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
 import { ActionButton } from '../common/ActionButton';
 import { AppDialog } from '../common/Dialog';
 import { Glyph } from '../common/Glyph';
+import { NoticeBanner, ToneLabel } from '../requests/RecordsUi';
 
 function moduleTemplate(name: string): string {
   return '#!name=' + name + '\n#!desc=\n\n[URL Rewrite]\n\n[MITM]\nhostname = %APPEND%\n';
@@ -239,12 +236,13 @@ export struct MitmModuleEditorView {
   @Builder
   headerRow() {
     Row({ space: 8 }) {
-      Row() {
+      Stack({ alignContent: Alignment.Center }) {
         Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
       }
-      .width(36)
-      .height(36)
-      .justifyContent(FlexAlign.Center)
+      .width(40)
+      .height(40)
+      .borderRadius(20)
+      .backgroundColor(this.theme.colors.surface)
       .onClick(() => {
         this.onBack();
       })
@@ -253,17 +251,28 @@ export struct MitmModuleEditorView {
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-      ActionButton({
-        label: Strings.t(K.mitmModules),
-        variant: 'text',
-        isEnabled: this.existing && !this.busy,
-        onTap: () => {
-          this.showDeleteDialog = true;
-        }
-      })
+      if (this.existing) {
+        Text(Strings.t(K.delete))
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.error)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.surface)
+          .opacity(this.busy ? 0.45 : 1)
+          .onClick(() => {
+            if (!this.busy) {
+              this.showDeleteDialog = true;
+            }
+          })
+      }
     }
     .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 6 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -278,15 +287,16 @@ export struct MitmModuleEditorView {
               .fontSize(this.theme.scaled(14))
               .fontColor(this.theme.colors.onSurface)
               .placeholderColor(this.theme.colors.outline)
-              .backgroundColor(this.theme.colors.surfaceContainer)
-              .borderRadius(12)
+              .backgroundColor(this.theme.colors.surface)
+              .borderRadius(14)
+              .height(44)
               .layoutWeight(1)
               .onChange((value: string) => {
                 this.name = value;
               })
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
+          .padding({ left: 14, right: 14 })
         }
 
         Row({ space: 8 }) {
@@ -316,86 +326,103 @@ export struct MitmModuleEditorView {
           })
         }
         .width('100%')
-        .padding({ left: 16, right: 16 })
+        .padding({ left: 14, right: 14 })
 
         if (this.note !== '') {
-          Text(this.note)
-            .fontSize(this.theme.scaled(12))
-            .fontColor(this.noteError ? this.theme.colors.error : this.theme.colors.success)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 20, right: 16 })
-            .width('100%')
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row() {
+            NoticeBanner({ text: this.note, tone: this.noteError ? 'error' : 'success' })
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14 })
         }
 
         TextArea({ text: this.text, placeholder: moduleTemplate('name') })
           .fontSize(this.theme.scaled(13))
           .fontFamily('monospace')
           .fontColor(this.theme.colors.onSurface)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .borderRadius(12)
-          .margin({ left: 16, right: 16 })
+          .backgroundColor(this.theme.colors.surface)
+          .borderRadius(16)
+          .padding(12)
+          .margin({ left: 14, right: 14, top: 2 })
           .layoutWeight(1)
           .onChange((value: string) => {
             this.text = value;
           })
 
         if (this.parsed) {
-          Scroll() {
-            Column({ space: 4 }) {
-              Text('format: ' + this.format + '  ·  views: ' + this.viewCount.toString() +
-                '  ·  rules: ' + this.ruleCount.toString() +
-                '  ·  ignored: ' + this.ignoredCount.toString() +
-                '  ·  scripts: ' + this.declaredScripts.toString())
-                .fontSize(this.theme.scaled(12))
-                .fontFamily('monospace')
-                .fontColor(this.theme.colors.onSurfaceVariant)
+          Row() {
+            Scroll() {
+              Column({ space: 6 }) {
+                Flex({ wrap: FlexWrap.Wrap }) {
+                  Row() {
+                    ToneLabel({ label: this.format, tone: 'neutral' })
+                  }
+                  .margin({ right: 6, bottom: 6 })
+                  Row() {
+                    ToneLabel({ label: 'views ' + this.viewCount.toString(), tone: 'neutral' })
+                  }
+                  .margin({ right: 6, bottom: 6 })
+                  Row() {
+                    ToneLabel({ label: 'rules ' + this.ruleCount.toString(), tone: 'neutral' })
+                  }
+                  .margin({ right: 6, bottom: 6 })
+                  Row() {
+                    ToneLabel({ label: 'ignored ' + this.ignoredCount.toString(), tone: 'neutral' })
+                  }
+                  .margin({ right: 6, bottom: 6 })
+                  Row() {
+                    ToneLabel({ label: 'scripts ' + this.declaredScripts.toString(), tone: 'neutral' })
+                  }
+                  .margin({ right: 6, bottom: 6 })
+                }
                 .width('100%')
-              if (this.metaName !== '') {
-                Text('#!name=' + this.metaName + (this.metaDesc !== '' ? ' — ' + this.metaDesc : ''))
-                  .fontSize(this.theme.scaled(12))
-                  .fontColor(this.theme.colors.onSurface)
-                  .fontFamily(this.theme.fontFamily)
+                if (this.metaName !== '') {
+                  Text('#!name=' + this.metaName + (this.metaDesc !== '' ? ' — ' + this.metaDesc : ''))
+                    .fontSize(this.theme.scaled(12))
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .width('100%')
+                }
+                if (this.offReason !== '') {
+                  Row() {
+                    NoticeBanner({ text: 'off: ' + this.offReason, tone: 'warning' })
+                  }
                   .width('100%')
+                }
+                if (this.asksConsent) {
+                  Row() {
+                    NoticeBanner({ text: Strings.t(K.mitmModuleRiskTitle), tone: 'warning' })
+                  }
+                  .width('100%')
+                }
+                ForEach(this.args, (arg: MitmModuleArgument) => {
+                  Text('arg ' + arg.name + ' [' + arg.kind + '] = ' + arg.defaultValue +
+                    (arg.label !== '' ? '  (' + arg.label + ')' : '') + '  #L' + arg.line.toString())
+                    .fontSize(this.theme.scaled(11))
+                    .fontFamily('monospace')
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .width('100%')
+                }, (arg: MitmModuleArgument) => arg.name + arg.defaultValue + arg.line.toString())
+                ForEach(this.issueLines, (line: string, idx: number) => {
+                  Text(line)
+                    .fontSize(this.theme.scaled(11))
+                    .fontFamily('monospace')
+                    .fontColor(this.theme.colors.error)
+                    .width('100%')
+                }, (line: string, idx: number) => idx.toString() + line)
               }
-              if (this.offReason !== '') {
-                Text('off: ' + this.offReason)
-                  .fontSize(this.theme.scaled(12))
-                  .fontColor(this.theme.colors.warning)
-                  .fontFamily(this.theme.fontFamily)
-                  .width('100%')
-              }
-              if (this.asksConsent) {
-                Text(Strings.t(K.mitmModuleRiskTitle))
-                  .fontSize(this.theme.scaled(12))
-                  .fontColor(this.theme.colors.warning)
-                  .fontFamily(this.theme.fontFamily)
-                  .width('100%')
-              }
-              ForEach(this.args, (arg: MitmModuleArgument) => {
-                Text('arg ' + arg.name + ' [' + arg.kind + '] = ' + arg.defaultValue +
-                  (arg.label !== '' ? '  (' + arg.label + ')' : '') + '  #L' + arg.line.toString())
-                  .fontSize(this.theme.scaled(12))
-                  .fontFamily('monospace')
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .width('100%')
-              }, (arg: MitmModuleArgument) => arg.name + arg.defaultValue + arg.line.toString())
-              ForEach(this.issueLines, (line: string, idx: number) => {
-                Text(line)
-                  .fontSize(this.theme.scaled(12))
-                  .fontFamily('monospace')
-                  .fontColor(this.theme.colors.error)
-                  .width('100%')
-              }, (line: string, idx: number) => idx.toString() + line)
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
-            .alignItems(HorizontalAlign.Start)
+            .height(140)
+            .scrollBar(BarState.Off)
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(this.theme.colors.surface)
           }
           .width('100%')
-          .height(120)
-          .scrollBar(BarState.Off)
-          .padding({ left: 20, right: 20 })
+          .padding({ left: 14, right: 14 })
         }
 
         Row({ space: 8 }) {
@@ -403,8 +430,9 @@ export struct MitmModuleEditorView {
             .fontSize(this.theme.scaled(14))
             .fontColor(this.theme.colors.onSurface)
             .placeholderColor(this.theme.colors.outline)
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
+            .backgroundColor(this.theme.colors.surface)
+            .borderRadius(14)
+            .height(44)
             .layoutWeight(1)
             .onChange((value: string) => {
               this.scriptName = value;
@@ -419,7 +447,7 @@ export struct MitmModuleEditorView {
           })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 12 })
+        .padding({ left: 14, right: 14, bottom: 12 })
         .alignItems(VerticalAlign.Center)
       }
       .width('100%')
@@ -428,7 +456,7 @@ export struct MitmModuleEditorView {
       AppDialog({
         show: $showDeleteDialog,
         title: Strings.t(K.delete),
-        message: this.moduleName + ' — ' + Strings.t(K.deleteTip),
+        message: this.moduleName + ' — ' + Strings.t(K.deleteTip, [Strings.t(K.mitmModule)]),
         confirmText: Strings.t(K.delete),
         cancelText: Strings.t(K.cancel),
         destructive: true,
