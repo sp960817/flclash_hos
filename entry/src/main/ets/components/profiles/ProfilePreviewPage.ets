@@ -252,7 +252,6 @@ export struct ProfilePreviewPage {
             .width('100%')
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           }
-          .width('100%')
           if (this.preview.proxies.length > 0) {
             SectionHeader({ title: Strings.t(K.proxies), inset: 4 })
             Text(this.joinedRefs(this.preview.proxies, 120))
@@ -295,7 +294,6 @@ export struct ProfilePreviewPage {
               .width('100%')
               .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             }
-            .width('100%')
           }
           if (this.preview.sections.length > 0) {
             SectionHeader({ title: Strings.t(K.profileResources), inset: 4 })
@@ -326,7 +324,6 @@ export struct ProfilePreviewPage {
               }
               .width('100%')
             }
-            .width('100%')
           }
           if (this.showDocument && this.documentText !== '') {
             SectionHeader({ title: Strings.t(K.runtimeConfig), inset: 4 })
@@ -340,7 +337,6 @@ export struct ProfilePreviewPage {
                 .width('100%')
                 .copyOption(CopyOptions.LocalDevice)
             }
-            .width('100%')
           }
         }
         if (this.inspect !== null) {
@@ -365,7 +361,6 @@ export struct ProfilePreviewPage {
             .width('100%')
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           }
-          .width('100%')
         }
       }
       .width('100%')

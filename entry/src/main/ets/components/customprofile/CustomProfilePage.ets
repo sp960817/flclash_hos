@@ -1116,7 +1116,6 @@ export struct CustomProfilePage {
                 this.linkText = v;
               })
           }
-          .width('100%')
           if (this.formError !== '') {
             Text(this.formError)
               .fontSize(this.theme.scaled(13))
@@ -1861,7 +1860,6 @@ export struct CustomProfilePage {
           .width('100%')
           .copyOption(CopyOptions.LocalDevice)
       }
-      .width('100%')
       Row({ space: 10 }) {
         ActionButton({
           label: Strings.t(K.save),

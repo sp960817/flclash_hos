@@ -113,7 +113,6 @@ export struct GroupIconPicker {
         .width('100%')
         .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
 
       if (this.sets.length === 0) {
         Text(Strings.t(K.iconSetsEmptyTip))

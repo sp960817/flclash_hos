@@ -302,7 +302,7 @@ export struct TailscalePage {
   }
 
   private statusColor(): string {
-    if (this.applyError !== '' || this.watchError !== '' ||
+    if (this.applyError !== '' || this.mesh().watchError !== '' ||
       this.phaseLabel === Strings.t(K.tailnetFailed)) {
       return this.theme.colors.error;
     }

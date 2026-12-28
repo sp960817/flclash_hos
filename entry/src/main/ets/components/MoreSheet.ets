@@ -72,7 +72,6 @@ export struct MoreSheet {
         }
         .width('100%')
       }
-      .width('100%')
     }
   }
 }

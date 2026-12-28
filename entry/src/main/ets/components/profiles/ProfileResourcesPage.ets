@@ -360,7 +360,6 @@ export struct ProfileResourcesPage {
             }
             .width('100%')
           }
-          .width('100%')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -417,7 +416,6 @@ export struct ProfileResourcesPage {
             }
             .width('100%')
           }
-          .width('100%')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -606,7 +604,6 @@ export struct ProfileResourcesPage {
               .width('100%')
               .copyOption(CopyOptions.LocalDevice)
           }
-          .width('100%')
         }
       }
       .width('100%')

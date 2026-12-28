@@ -381,13 +381,13 @@ export struct SettingsActionRow {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @Prop title: string = '';
   @Prop accent: boolean = true;
-  @Prop enabled: boolean = true;
+  @Prop isEnabled: boolean = true;
   icon: Resource = $r('app.media.ic_add');
   onTap: () => void = () => {
   };
 
   private tint(): string {
-    if (!this.enabled) {
+    if (!this.isEnabled) {
       return this.theme.colors.outline;
     }
     return this.accent ? this.theme.colors.primary : this.theme.colors.onSurface;
@@ -411,7 +411,7 @@ export struct SettingsActionRow {
     .padding({ left: SETTINGS_ROW_INSET, right: SETTINGS_ROW_INSET, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
-      if (this.enabled) {
+      if (this.isEnabled) {
         this.onTap();
       }
     })

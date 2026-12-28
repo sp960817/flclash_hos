@@ -261,7 +261,6 @@ export struct ProfileExtendPage {
       }
       .width('100%')
     }
-    .width('100%')
   }
 
   @Builder
@@ -300,7 +299,6 @@ export struct ProfileExtendPage {
       }
       .width('100%')
     }
-    .width('100%')
   }
 
   @Builder
@@ -313,7 +311,6 @@ export struct ProfileExtendPage {
         .width('100%')
         .copyOption(CopyOptions.LocalDevice)
     }
-    .width('100%')
   }
 
   build() {
@@ -366,7 +363,6 @@ export struct ProfileExtendPage {
             .fontColor(this.theme.colors.onSurfaceVariant)
             .width('100%')
         }
-        .width('100%')
 
         if (this.isUrl) {
           Card({ inset: 6, cornerRadius: PROFILE_CARD_RADIUS }) {
@@ -381,7 +377,6 @@ export struct ProfileExtendPage {
               }
             })
           }
-          .width('100%')
         }
 
         SectionHeader({ title: Strings.t(K.overrideEntries), inset: 4 })
@@ -413,7 +408,6 @@ export struct ProfileExtendPage {
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
-        .width('100%')
 
         SectionHeader({ title: Strings.t(K.preview), inset: 4 })
         this.codeCard(this.recipeJson, 'container')

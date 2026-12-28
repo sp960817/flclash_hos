@@ -250,7 +250,6 @@ export struct ScriptsPage {
           }
           .width('100%')
         }
-        .width('100%')
       }
     }
     .width('100%')
@@ -468,7 +467,6 @@ export struct ScriptsPage {
             }
             .width('100%')
           }
-          .width('100%')
         }
       }
       .width('100%')

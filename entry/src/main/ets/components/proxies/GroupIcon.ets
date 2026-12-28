@@ -146,8 +146,7 @@ export struct GroupIcon {
     }
     .width(this.boxSize)
     .height(this.boxSize)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
+    .alignContent(Alignment.Center)
     .borderRadius(this.iconStyle === 'filled' ? this.tileRadius() : 0)
     .backgroundColor(this.iconStyle === 'filled' ? this.theme.colors.surfaceContainerHigh : '#00000000')
   }

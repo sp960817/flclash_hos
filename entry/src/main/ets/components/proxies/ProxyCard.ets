@@ -133,8 +133,7 @@ export struct ProxyNodeCard {
     .width(20)
     .height(20)
     .borderRadius(10)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
+    .alignContent(Alignment.Center)
     .backgroundColor(pin
       ? (this.selected ? this.theme.colors.primary : this.theme.colors.primaryContainer)
       : this.theme.colors.primary)

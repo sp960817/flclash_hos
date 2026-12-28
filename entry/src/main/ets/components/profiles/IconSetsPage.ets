@@ -249,7 +249,6 @@ export struct IconSetsPage {
           }
           .width('100%')
         }
-        .width('100%')
       }
     }
     .width('100%')
@@ -430,7 +429,6 @@ export struct IconSetsPage {
             }
             .width('100%')
           }
-          .width('100%')
         }
       }
       .width('100%')

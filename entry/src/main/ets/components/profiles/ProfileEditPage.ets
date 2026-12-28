@@ -200,7 +200,6 @@ export struct ProfileEditPage {
               }
               .width('100%')
             }
-            .width('100%')
 
             Column() {
               Card({ inset: 6, cornerRadius: PROFILE_CARD_RADIUS }) {
@@ -212,7 +211,6 @@ export struct ProfileEditPage {
                   }
                 })
               }
-              .width('100%')
               Text(Strings.t(K.trustSubscriptionDesc))
                 .fontSize(this.theme.scaled(12))
                 .fontColor(this.theme.colors.onSurfaceVariant)
@@ -235,7 +233,6 @@ export struct ProfileEditPage {
                 }
               })
             }
-            .width('100%')
           }
 
           Column({ space: 10 }) {
@@ -286,7 +283,6 @@ export struct ProfileEditPage {
               }
             })
           }
-          .width('100%')
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 32 })
