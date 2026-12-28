@@ -45,6 +45,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   private conn: vpnExtension.VpnConnection | null = null;
   private core: ConcordCore = ConcordCore.get();
   private store: AppStore = AppStore.get();
+  private cleanupTask: Promise<void> | null = null;
   private destroyed: boolean = false;
   private tunFd: number = -1;
   private adoptedSession: string = '';
@@ -56,12 +57,17 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     try {
       await this.startTunnel();
     } catch (err) {
+      if (this.destroyed) {
+        return;
+      }
       const message = err instanceof Error ? err.message : 'unknown error';
       hilog.error(DOMAIN, TAG, 'tunnel start failed: %s', message);
       this.store.vpnActive = false;
       this.store.notify();
       await this.cleanup();
-      await this.stopSelfExtension();
+      if (!this.destroyed) {
+        await this.stopSelfExtension();
+      }
     }
   }
 
@@ -141,8 +147,11 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     // 1. This process owns the core: load persisted state, start concord in-process,
     //    listen on filesDir/concord.sock and publish filesDir/concord-session.json
     //    for the UI process (concord-session {socket, token}).
-    await this.store.init(this.context.filesDir, 'extension');
     this.listenerOwned = true;
+    await this.store.init(this.context.filesDir, 'extension');
+    if (this.destroyed) {
+      return;
+    }
     if (!this.core.isConnected()) {
       throw new Error('Concord core did not start: ' + this.core.getDetail());
     }
@@ -155,7 +164,10 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.conn = conn;
     const fd: number = await conn.create(this.buildConfig());
     if (this.destroyed) {
-      await conn.destroy();
+      // create may finish after teardown already tried to destroy the pending connection.
+      if (this.conn === null) {
+        await conn.destroy();
+      }
       return;
     }
     this.tunFd = fd;
@@ -170,6 +182,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'protectProcessNet unavailable, relying on per-fd protect');
     }
 
+    if (this.destroyed) {
+      return;
+    }
     // 4. Register the per-fd protect host callback with the core. The JS thread
     //    cannot await `conn.protect()` inside a synchronous callback, so the
     //    process-level protection above is the guarantee; per-fd protect is
@@ -206,6 +221,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     try {
       applied = await ProfilesState.ensure().applySelectedForCore();
     } catch (err) {
+      if (this.destroyed) {
+        return;
+      }
       applied = await this.store.applySelectedForCore();
     }
     if (applied) {
@@ -214,6 +232,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'no selected profile applied: %s', this.store.lastApplyError);
     }
 
+    if (this.destroyed) {
+      return;
+    }
     // 7. tun.start {source:{kind:'inherited', handle}} — starts the inherited TUN
     //    and the engine (concord engine/tun.rs start_inherited_tun → start_admitted).
     const s = this.store.settings;
@@ -227,6 +248,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     try {
       await this.core.tunStart(handle, s.mtu, addrs, dnsList);
+      if (this.destroyed) {
+        return;
+      }
       this.tunStarted = true;
       hilog.info(DOMAIN, TAG, 'tun.start accepted handle=%d', handle);
     } catch (err) {
@@ -243,6 +267,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'engine.start failed (tun.start already started the engine)');
     }
 
+    if (this.destroyed) {
+      return;
+    }
     this.store.vpnActive = true;
     this.store.notify();
     hilog.info(DOMAIN, TAG, 'tunnel + core running');
@@ -252,7 +279,16 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
    * Teardown in the planned order: tun.stop → engine.stop → conn.destroy() →
    * listenStop (core.stop() stops the listener and removes the session file).
    */
-  private async cleanup(): Promise<void> {
+  private cleanup(): Promise<void> {
+    // A rejected start and onDestroy may race. Only one teardown may
+    // remove the session file and destroy the VPN connection.
+    if (this.cleanupTask === null) {
+      this.cleanupTask = this.teardown();
+    }
+    return this.cleanupTask;
+  }
+
+  private async teardown(): Promise<void> {
     try {
       native.clearProtectCallback();
     } catch (err) {

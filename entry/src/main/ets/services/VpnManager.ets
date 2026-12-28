@@ -4,6 +4,7 @@
 import { vpnExtension } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
 import { ConcordCore } from './ConcordCore';
+import { CoreSession } from './CoreSession';
 import { AppStore } from './AppStore';
 
 export const BUNDLE_NAME: string = 'com.flclash.harmony';
@@ -31,11 +32,15 @@ export class VpnManager {
   }
 
   static async stop(): Promise<void> {
+    const store = AppStore.get();
+    const key = CoreSession.key(CoreSession.read(store.filesDir));
+    let accepted = false;
     try {
       await vpnExtension.stopVpnExtensionAbility(VpnManager.want());
+      accepted = true;
     } finally {
       // Even a failed stop request means the UI must not keep claiming 运行中.
-      AppStore.get().onVpnStopRequested();
+      store.onVpnStopRequested(accepted, key);
     }
   }
 }

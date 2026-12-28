@@ -26,7 +26,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
-import { CoreRole, CoreSession, CoreSessionInfo } from './CoreSession';
+import { CoreRole, CoreSession } from './CoreSession';
 import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
   AppSettings,
@@ -183,7 +183,9 @@ export class AppStore {
 
   private listeners: StoreListener[] = [];
   private lastEngineState: string = '';
-  private reloadingConfig: boolean = false;
+  private sessionGeneration: number = 0;
+  private refreshGeneration: number = 0;
+  private stoppedSessionKey: string = '';
   private features: Map<string, FeatureState> = new Map<string, FeatureState>();
   private featureHost: StoreFeatureHost = new StoreFeatureHost(this);
   private ownerTimer: number = -1;
@@ -289,30 +291,13 @@ export class AppStore {
       await this.tryStartLocalCore(true);
       return;
     }
-    // UI process: dial the VPN extension's core when its session file exists.
-    const session = CoreSession.read(filesDir);
-    if (session !== null) {
-      this.log('init: session file present, dialling ' + session.socket);
-      this.sessionAttemptKey = CoreSession.key(session);
-      this.sessionAttempts = 1;
-      const ok = await this.core.connectExternal(session.socket, session.token, filesDir);
-      if (ok) {
-        this.log('init: attached to extension core');
-        this.coreOwner = 'extension';
-        this.vpnActive = true;
-        this.notify();
-        this.startOwnerMonitor();
-        return;
-      }
-      this.log('init: external dial failed, closing external session');
-      this.core.closeExternal();
-      this.notify();
-    } else {
-      this.log('init: no session file, starting local core');
-    }
-    const localOk = await this.tryStartLocalCore(false);
-    this.log('init: local core started=' + (localOk ? 'true' : 'false') + ' state=' + this.core.getState());
+    // Serialize cold start with onForeground. A transient dial failure must
+    // not immediately start a second listener on the extension's socket.
     this.startOwnerMonitor();
+    await this.syncCoreOwner();
+    if (this.sessionAttempts > 0) {
+      this.requestOwnerSync('init-retry');
+    }
   }
 
   private async tryStartLocalCore(publishSession: boolean): Promise<boolean> {
@@ -365,6 +350,10 @@ export class AppStore {
     if (this.attachTimer !== -1) {
       clearTimeout(this.attachTimer);
       this.attachTimer = -1;
+    }
+    if (this.attachReason === 'vpn-start' && !this.core.isExternalConnected()) {
+      this.vpnActive = false;
+      this.notify();
     }
     this.syncPumpRunning = false;
     this.attachDeadline = 0;
@@ -434,8 +423,14 @@ export class AppStore {
       if (session !== null) {
         const key = CoreSession.key(session);
         if (this.core.isExternalConnected()) {
-          this.sessionAttemptKey = key;
-          this.sessionAttempts = 0;
+          if (key === this.sessionAttemptKey && key !== this.stoppedSessionKey) {
+            return;
+          }
+          // The socket path is reused. A new token means a new process,
+          // even if EOF from the old process has not been delivered yet.
+          this.core.closeExternal();
+        }
+        if (key === this.stoppedSessionKey) {
           return;
         }
         if (this.core.getState() === 'connecting') {
@@ -460,16 +455,17 @@ export class AppStore {
           const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
           this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
             + ' state=' + this.core.getState());
-          if (ok) {
-            this.sessionAttemptKey = key;
+          if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey
+            && key === CoreSession.key(CoreSession.read(this.filesDir))) {
             this.sessionAttempts = 0;
             this.coreOwner = 'extension';
             this.vpnActive = true;
             this.notify();
             return;
           }
-          this.core.closeExternal();
-          this.notify();
+          if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
+            this.core.closeExternal();
+          }
           return; // retry on the next tick (up to MAX_SESSION_ATTEMPTS)
         }
         // Session file present but not dialable: fall back to a local core if allowed.
@@ -508,7 +504,18 @@ export class AppStore {
   }
 
   /** VpnManager.stop() calls this right after the extension was asked to stop. */
-  onVpnStopRequested(): void {
+  onVpnStopRequested(accepted: boolean = true, requestedKey: string = ''): void {
+    // A delayed stop acknowledgement belongs to the old extension only.
+    const currentKey = CoreSession.key(CoreSession.read(this.filesDir));
+    if (requestedKey !== '' && currentKey !== '' && requestedKey !== currentKey) {
+      this.requestOwnerSync('session-replaced');
+      return;
+    }
+    this.stopAttachPump('vpn-stop');
+    this.stoppedSessionKey = accepted ? currentKey : '';
+    if (this.core.isExternalConnected()) {
+      this.core.closeExternal();
+    }
     this.vpnActive = false;
     this.engineStatus = null;
     this.lastEngineState = '';
@@ -523,18 +530,21 @@ export class AppStore {
       this.onCoreState(state, detail);
     });
     this.core.onEngineStatus((status: EngineStatus) => {
+      if (this.core.isExternalActive() && this.sessionAttemptKey === this.stoppedSessionKey) {
+        return;
+      }
       const changed = status.state !== this.lastEngineState;
       if (changed) {
         this.log('engine status ' + (this.lastEngineState !== '' ? this.lastEngineState : '-') + ' -> ' + status.state + ' owner=' + this.coreOwner);
       }
       this.lastEngineState = status.state;
       this.engineStatus = status;
-      if (changed && this.role === 'ui' && !this.reloadingConfig
+      if (changed && this.role === 'ui'
         && (status.state === 'initialized' || status.state === 'configured' || status.state === 'running')) {
         // The core (re)applied a config — e.g. the extension applied the selected
         // profile after the UI had already dialled it: re-read config.general /
         // rule.list and retry any stream that failed before the config existed.
-        this.reloadConfigState().catch(() => {
+        this.refreshAll().catch(() => {
           // best effort; the next state change or refreshAll retries
         });
       }
@@ -580,6 +590,31 @@ export class AppStore {
       + ' extActive=' + (this.core.isExternalActive() ? '1' : '0')
       + ' external=' + (this.core.isExternalConnected() ? '1' : '0')
       + ' local=' + (this.core.isLocalActive() ? '1' : '0'));
+    // resubscribeAll can deliver snapshots while connecting. Clear on
+    // teardown, before feature callbacks, never over the next handshake.
+    if (state === 'disconnected' || state === 'error' || (previous === 'connected' && state !== 'connected')) {
+      this.sessionGeneration++;
+      this.refreshGeneration++;
+      this.coreOwner = 'none';
+      this.vpnActive = false;
+      this.engineStatus = null;
+      this.lastEngineState = '';
+      this.general = null;
+      this.rules = [];
+      this.lastWarnings = [];
+      this.lastApplyError = '';
+      this.proxyState = emptyProxyGroups();
+      this.groups = [];
+      this.selectedGroupName = '';
+      this.connectionInfos = [];
+      this.connections = [];
+      this.route = null;
+      this.meshStatus = null;
+      this.coreEvents = [];
+      this.traffic = { up: 0, down: 0, totalUp: 0, totalDown: 0, ts: 0 };
+      this.trafficHistoryUp = [];
+      this.trafficHistoryDown = [];
+    }
     if (previous === 'connected' && state !== 'connected') {
       this.features.forEach((feature: FeatureState) => {
         feature.onCoreDisconnected();
@@ -587,6 +622,11 @@ export class AppStore {
     }
     if (state === 'connected') {
       if (this.core.isExternalConnected()) {
+        if (this.sessionAttemptKey === this.stoppedSessionKey ||
+          this.sessionAttemptKey !== CoreSession.key(CoreSession.read(this.filesDir))) {
+          this.core.closeExternal();
+          return;
+        }
         this.coreOwner = 'extension';
         this.vpnActive = true;
       } else if (this.core.isLocalActive()) {
@@ -604,23 +644,6 @@ export class AppStore {
         feature.onCoreConnected();
       });
       return;
-    }
-    if (state === 'disconnected' || state === 'error') {
-      if (!this.core.isLocalActive() && !this.core.isExternalActive()) {
-        this.coreOwner = 'none';
-      }
-      // No live core session: the engine cannot be running from this process.
-      // A stale `running` (e.g. the VPN extension died or was closed from the
-      // system UI) would otherwise keep the dashboard on 运行中 with a stop
-      // icon whose tap starts a new session.
-      if (this.engineStatus !== null || this.lastEngineState !== '') {
-        this.log('core state ' + state + ': clearing engineStatus=' + this.lastEngineState);
-      }
-      this.engineStatus = null;
-      this.lastEngineState = '';
-      if (!this.core.isLocalActive() && this.coreOwner !== 'local') {
-        this.vpnActive = false;
-      }
     }
     this.notify();
   }
@@ -697,67 +720,76 @@ export class AppStore {
     if (!this.core.isConnected()) {
       return;
     }
+    const generation = ++this.refreshGeneration;
+    let general: GeneralState | null = null;
     try {
-      this.general = await this.core.general();
+      general = await this.core.general();
     } catch (err) {
-      this.general = null;
+      // Keep the last good snapshot for this session.
+    }
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
+    if (general !== null) {
+      this.general = general;
     }
     this.notify();
-    this.rules = await this.core.listRules();
+    const rules = await this.core.listRules();
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
+    this.rules = rules;
     this.notify();
-    await this.ensureStreams();
+    await this.ensureStreams(generation);
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
     try {
-      this.lastWarnings = await this.core.lastWarnings();
+      const warnings = await this.core.lastWarnings();
+      if (generation === this.refreshGeneration) {
+        this.lastWarnings = warnings;
+        this.notify();
+      }
     } catch (err) {
       // lastWarnings is optional (P7)
     }
-    this.notify();
   }
 
-  /** Re-reads config.general / rule.list / core.lastWarnings after the engine state changed. */
-  private async reloadConfigState(): Promise<void> {
-    if (this.reloadingConfig || !this.core.isConnected()) {
+  private async ensureStreams(generation: number): Promise<void> {
+    if (generation !== this.refreshGeneration) {
       return;
     }
-    this.reloadingConfig = true;
-    try {
-      const general = await this.core.general();
-      if (general !== null) {
-        this.general = general;
-      }
-      this.rules = await this.core.listRules();
-      try {
-        this.lastWarnings = await this.core.lastWarnings();
-      } catch (err) {
-        // optional
-      }
-      await this.ensureStreams();
-      this.notify();
-    } finally {
-      this.reloadingConfig = false;
-    }
-  }
-
-  private async ensureStreams(): Promise<void> {
     try {
       await this.core.watchEngineState();
     } catch (err) {
       // optional
+    }
+    if (generation !== this.refreshGeneration) {
+      return;
     }
     try {
       await this.core.watchProxies();
     } catch (err) {
       // optional (no config applied yet)
     }
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
     try {
       await this.core.watchConnections(true);
     } catch (err) {
       // optional
     }
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
     try {
       await this.core.watchLogs();
     } catch (err) {
       // optional
+    }
+    if (generation !== this.refreshGeneration) {
+      return;
     }
     try {
       await this.core.watchTraffic(1000, true, false);
@@ -766,10 +798,16 @@ export class AppStore {
     }
     // route.watch (route stamps → AppStore.route) and events.watch
     // (delays + state → AppStore.coreEvents), as FlClash core_manager.dart.
+    if (generation !== this.refreshGeneration) {
+      return;
+    }
     try {
       await this.core.watchRoute();
     } catch (err) {
       // optional
+    }
+    if (generation !== this.refreshGeneration) {
+      return;
     }
     try {
       await this.core.watchEvents(true, true);
@@ -1180,20 +1218,19 @@ export class AppStore {
     if (!this.core.isConnected()) {
       return false;
     }
+    const session = this.sessionGeneration;
     try {
       await this.core.applyConfig(item.path, this.currentSelection());
-      this.lastApplyError = '';
-      this.general = await this.core.general();
-      this.rules = await this.core.listRules();
-      await this.ensureStreams();
-      try {
-        this.lastWarnings = await this.core.lastWarnings();
-      } catch (err) {
-        // optional
+      if (session !== this.sessionGeneration) {
+        return false;
       }
-      this.notify();
-      return true;
+      this.lastApplyError = '';
+      await this.refreshAll();
+      return session === this.sessionGeneration;
     } catch (err) {
+      if (session !== this.sessionGeneration) {
+        return false;
+      }
       this.lastApplyError = err instanceof Error ? err.message : 'apply failed';
       this.notify();
       return false;
