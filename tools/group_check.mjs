@@ -9,6 +9,7 @@ function source(file) {
 const api = source('services/EditorApi').replace(/^import [^;]+;/gm, '');
 const page = source('components/customprofile/CustomProfilePage');
 const form = page.slice(page.indexOf('  private startAddGroup()'), page.indexOf('  private deleteGroup('));
+const saveForm = page.slice(page.indexOf('  private saveProfile()'), page.indexOf('  // ---- reusable builders'));
 const picker = source('components/customprofile/GroupIconPicker');
 const filter = picker.slice(picker.indexOf('  private filterIcons('), picker.indexOf('  build()'));
 const code = [
@@ -16,7 +17,7 @@ const code = [
   source('services/models/CoreModels'), source('services/models/EditorModels'),
   'const util = {generateRandomUUID: () => "id"};', api,
   'export class Form { draftClone(){return this.draft.clone()} groupNames(){return []}',
-  'setDraft(next){this.draft=next}', form, '}'
+  'setDraft(next){this.draft=next}', form, saveForm, '}'
 ].join('\n');
 const js = stripTypeScriptTypes(code);
 const { EditorApi, Form, Picker, PROXY_GROUP_KINDS, CustomProfileDraft } =
@@ -107,4 +108,40 @@ const hashes = read(`proxy-groups:
     icon: 'quoted #hash' # comment
 `);
 assert.deepEqual(hashes.groups.map(g => g.icon), ['https://example.com/#frag', 'quoted #hash']);
-console.log('PASS: gallery search/deduplication/ranking, URL fragments, 5 group types add/edit/clear, clone, YAML round trip, advanced group/provider and root fields');
+for (const rules of ['[MATCH,DIRECT]', '["MATCH,DIRECT"]']) {
+  const original = read(`proxy-groups:
+  - name: A
+    type: select
+    proxies: [DIRECT]
+    filter: |
+      HK|JP
+rules: ${rules}
+`);
+  formPage.draft = original.clone();
+  formPage.startEditGroup(0);
+  formPage.gIcon = icon;
+  formPage.submitGroup();
+  const updated = save(formPage.draft);
+  const reopened = read(updated);
+  assert.equal(reopened.groups[0].extraFields.get('filter'), 'HK|JP\n');
+  assert.equal(reopened.groups[0].icon, icon);
+  assert.equal(reopened.rules.length, rules.includes('"') ? 1 : 2);
+  assert.match(updated, /rules:\n  - 'MATCH,DIRECT'|rules:\n  - MATCH\n  - DIRECT/);
+  assert.equal(save(reopened), updated);
+}
+const literal = read('proxy-groups:\n- name: X\n  filter: |-\n    #regex\n\n    JP\n  proxies: [DIRECT]\n');
+assert.equal(literal.groups[0].extraFields.get('filter'), '#regex\n\nJP');
+assert.deepEqual(literal.groups[0].members, ['DIRECT']);
+for (const bad of ['filter: >\n      folded', 'filter: foo\n      unconsumed']) {
+  const partial = read('proxy-groups:\n  - name: A\n    ' + bad + '\nrules: ["MATCH,DIRECT"]');
+  assert.ok(partial.parseError);
+  assert.equal(save(partial), '');
+  formPage.draft = partial.clone();
+  formPage.saveProfile();
+  assert.match(formPage.message, /Unsupported YAML/);
+}
+const kept = read('proxy-groups:\r\n- name: A\r\n  filter: |+\r\n    HK\r\n\r\nrules: ["MATCH,A"]');
+assert.equal(read(save(kept)).groups[0].extraFields.get('filter'), 'HK\n\n');
+kept.rules[0].target = 'DIRECT';
+assert.match(save(kept), /MATCH,DIRECT/);
+console.log('PASS: literal block icon-only edits, partial save guard, gallery search/deduplication/ranking, URL fragments, 5 group types add/edit/clear, clone, YAML round trip, advanced group/provider and root fields');

@@ -133,6 +133,9 @@ export function parseRuleRanges(payload: string): number[] | null {
 
 /** Port of FlClash `Rule` + `RuleExt` (`rawValue`, `payloadError`, `parse`). */
 export class RuleDef {
+  // The form only models a subset of rule syntax. Preserve untouched imports.
+  importedText: string = '';
+  importedValue: string = '';
   id: string = '';
   action: string = 'DOMAIN';
   content: string = '';
@@ -191,6 +194,8 @@ export class RuleDef {
   clone(): RuleDef {
     const r: RuleDef = new RuleDef();
     r.id = this.id;
+    r.importedText = this.importedText;
+    r.importedValue = this.importedValue;
     r.action = this.action;
     r.content = this.content;
     r.target = this.target;
@@ -592,6 +597,7 @@ export class CustomDialerDef {
 }
 
 export class CustomProfileDraft {
+  parseError: boolean = false;
   extraYaml: string[] = [];
   id: string = '';
   name: string = '';
@@ -604,6 +610,7 @@ export class CustomProfileDraft {
 
   clone(): CustomProfileDraft {
     const d: CustomProfileDraft = new CustomProfileDraft();
+    d.parseError = this.parseError;
     d.extraYaml = this.extraYaml.slice();
     d.id = this.id;
     d.name = this.name;
