@@ -103,26 +103,35 @@ export struct DisclaimerPage {
 
   @Builder
   consentBar() {
+    // Each button sits in a weighted half: ActionButton `stretch` is
+    // width('100%') (fine in a Column) and would push the sibling off-screen
+    // in a Row, so the wrapper Rows share the width via layoutWeight instead.
     Row({ space: 12 }) {
       if (this.requireConsent) {
+        Row() {
+          ActionButton({
+            label: Strings.t(K.exit),
+            variant: 'outlined',
+            onTap: () => {
+              this.onExit();
+            }
+          })
+        }
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      }
+      Row() {
         ActionButton({
-          label: Strings.t(K.exit),
-          variant: 'outlined',
-          stretch: true,
+          label: Strings.t(K.agree),
+          variant: 'filled',
+          isEnabled: !this.accepted,
           onTap: () => {
-            this.onExit();
+            this.showRestate = true;
           }
         })
       }
-      ActionButton({
-        label: Strings.t(K.agree),
-        variant: 'filled',
-        isEnabled: !this.accepted,
-        stretch: true,
-        onTap: () => {
-          this.showRestate = true;
-        }
-      })
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 10, bottom: 14 })
@@ -296,8 +305,9 @@ export struct DisclaimerPage {
         }
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+        .enableScrollInteraction(true)
 
         // FlClash: only the requireConsent layout renders the Agree bar; the
         // normal view is a read-only terms page.
