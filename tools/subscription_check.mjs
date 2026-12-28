@@ -69,10 +69,10 @@ const store = {
   }
 };
 const params = source('ConcordCore').match(/export class Params [^]*?\n}/)[0].slice(7);
-const {ProfilesState, RpcError} = Function('fs','http','util','AppStore','ConcordCore','FeatureState','Strings','K',
+const {ProfilesState, RpcError} = Function('fs','http','util','AppStore','ConcordCore','FeatureState','Strings','K','providerDirectory',
   stripTypeScriptTypes(params + '\n' + code) + '\nreturn {ProfilesState, RpcError}')(
   fs, http, {generateRandomUUID:() => randomUUID(), TextEncoder:class { encodeInto(s) {return new TextEncoder().encode(s);} }},
-  {get:()=>store}, {get:()=>core}, class {}, {t:()=> 'key required'}, {});
+  {get:()=>store}, {get:()=>core}, class {}, {t:()=> 'key required'}, {}, (dir, id) => dir + '/profiles/providers/' + id);
 const state = new ProfilesState();
 for (const id of ['a','b']) {
   const path = '/app/' + id + '.yaml';
@@ -81,6 +81,9 @@ for (const id of ['a','b']) {
 }
 const a = store.profiles[0];
 const meta = state.metaOf('a');
+meta.providersPath = '/untrusted.yaml';
+assert.equal(state.recipeOptionsFor(a).providersPath, '/app/profiles/providers/a');
+assert.deepEqual(state.currentSelection(), {group:'A'});
 meta.lastUpdateMs = 1;
 meta.subscriptionInfo = {total:10,toJson:()=>({total:10})};
 function unchanged() {
@@ -108,6 +111,8 @@ reject = true;
 assert.equal(await state.updateProfile('a'), false);
 assert.equal(state.lastError(), 'apply rejected');
 unchanged();
+assert.equal(await state.reapplyIfSelected('b'), true);
+assert.equal(await state.reapplyIfSelected('a'), false);
 assert.equal(await state.applyProfile('b'), false);
 assert.equal(store.selectedProfileId, 'a');
 assert.equal(a.selected, true);
@@ -149,6 +154,7 @@ store.general.selections.group = 'B';
 assert.equal(await state.applyProfile('a'), true);
 assert.deepEqual(calls.at(-1)[1], {group:'A'});
 online = false;
+assert.equal(await state.reapplyIfSelected('a'), true);
 assert.equal(await state.applyProfile('b'), false);
 assert.equal(JSON.parse(files.get('/app/profiles_meta.json')).selectedId, 'b');
 online = true;
