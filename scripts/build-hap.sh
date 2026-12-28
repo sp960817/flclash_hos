@@ -15,5 +15,32 @@ HAP="$ROOT/entry/build/default/outputs/default/entry-default-signed.hap"
 if [ ! -f "$HAP" ]; then
   HAP="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
 fi
+# Verify the selected archive, including incremental and signed builds. Hvigor
+# normally strips native libraries, so accept either original or stripped ELF.
+ABI=arm64-v8a
+if [ -f "entry/libs/$ABI/libconcord.so" ]; then
+  BIN="$DEVECO_SDK_HOME/default/openharmony/native/llvm/bin"
+  TMP="$(mktemp -d)"
+  trap 'rm -rf "$TMP"' EXIT
+  for name in libconcord.so libconcordbridge.so libconcord_tsnet.so; do
+    unzip -p "$HAP" "libs/$ABI/$name" > "$TMP/$name"
+    if ! cmp -s "entry/libs/$ABI/$name" "$TMP/$name"; then
+      "$BIN/llvm-strip" --strip-all -o "$TMP/stripped" "entry/libs/$ABI/$name"
+      if ! cmp -s "$TMP/stripped" "$TMP/$name"; then
+        echo "!! $name in $HAP differs from this build" >&2
+        exit 1
+      fi
+    fi
+  done
+  dynamic="$("$BIN/llvm-readelf" -d "$TMP/libconcordbridge.so")"
+  preload=0
+  if grep -q '(NEEDED).*\[libconcord_tsnet.so\]' <<< "$dynamic"; then
+    preload=1
+  fi
+  if [ "$preload" != "${FLCLASH_TSNET_PRELOAD:-0}" ]; then
+    echo "!! packaged bridge has unexpected tsnet dependency (preload=$preload)" >&2
+    exit 1
+  fi
+fi
 echo ">> HAP: $HAP"
 ls -l "$HAP"
