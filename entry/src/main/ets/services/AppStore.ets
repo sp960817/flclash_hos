@@ -21,9 +21,10 @@
  * `ConcordCore.get().request(method, params)` — no edits to this file needed.
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
-import { http } from '@kit.NetworkKit';
+import { connection, http } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
-import { ConcordCore } from './ConcordCore';
+import { ConcordCore, Params } from './ConcordCore';
 import { CoreRole, CoreSession, CoreSessionInfo } from './CoreSession';
 import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
@@ -66,6 +67,26 @@ export const MAX_CORE_EVENTS: number = 100;
 export const OWNER_POLL_MS: number = 2000;
 /** Dial attempts per session-file entry before treating it as stale. */
 export const MAX_SESSION_ATTEMPTS: number = 5;
+/** Debounce of @ohos.net.connection default-network events before network.update. */
+export const NET_REPORT_DEBOUNCE_MS: number = 300;
+
+/** Default network snapshot read from @ohos.net.connection. */
+interface NetStateInfo {
+  /** netId + interfaceName of the default network; '' when offline. */
+  uplink: string;
+  /** Socket addresses ("1.1.1.1:53" / "[::1]:53") of the system resolvers. */
+  dns: string[];
+  dnsKey: string;
+}
+
+/** System resolver → socket address string (concord parses SocketAddr). */
+function dnsSocketAddress(addr: string, family: number, port: number): string {
+  const p = port > 0 ? port : 53;
+  if (family === 2 || addr.indexOf(':') >= 0) {
+    return '[' + addr + ']:' + p;
+  }
+  return addr + ':' + p;
+}
 
 class PersistedProfiles {
   profiles: ProfileItem[] = [];
@@ -162,6 +183,18 @@ export class AppStore {
   private localTried: boolean = false;
   private sessionAttemptKey: string = '';
   private sessionAttempts: number = 0;
+  // ---- default-network monitor (network.update, FIX-C gap 13) -------------
+  private netMonitorStarted: boolean = false;
+  private lastNetUplink: string = '';
+  private lastNetDnsKey: string = '';
+  private netDebounceTimer: number = -1;
+  private netConn: connection.NetConnection | null = null;
+  private netAvailableCb: ((data: connection.NetHandle) => void) | null = null;
+  private netLostCb: ((data: connection.NetHandle) => void) | null = null;
+  private netCapsCb: ((data: connection.NetCapabilityInfo) => void) | null = null;
+  private netPropsCb: ((data: connection.NetConnectionPropertyInfo) => void) | null = null;
+  /** Count of network.update calls sent (diagnostics). */
+  networkUpdatesSent: number = 0;
 
   subscribe(listener: StoreListener): () => void {
     this.listeners.push(listener);
@@ -230,6 +263,7 @@ export class AppStore {
     this.filesDir = filesDir;
     this.loadPersisted();
     this.wireCoreSinks();
+    this.startNetworkMonitor();
     this.coreState = this.core.getState();
     this.notify();
     if (role === 'extension') {
@@ -607,6 +641,194 @@ export class AppStore {
     } catch (err) {
       // optional
     }
+    // route.watch (route stamps → AppStore.route) and events.watch
+    // (delays + state → AppStore.coreEvents), as FlClash core_manager.dart.
+    try {
+      await this.core.watchRoute();
+    } catch (err) {
+      // optional
+    }
+    try {
+      await this.core.watchEvents(true, true);
+    } catch (err) {
+      // optional
+    }
+  }
+
+  // ---- Default-network monitor → network.update (gap 13) -------------------
+
+  /**
+   * Subscribes @ohos.net.connection default-network events (netAvailable /
+   * netLost / netCapabilitiesChange / netConnectionPropertiesChange) and
+   * mirrors FlClash `reportNetworkChange`: on a default-uplink change sends
+   * `network.update {interfaceChanged:true}`; on a resolver change sends
+   * `network.update {dnsServers:[...], interfaceChanged:false}`. The last
+   * seen state is updated even while the core is disconnected so a change is
+   * not replayed later (same as FlClash `_lastNetwork`).
+   */
+  startNetworkMonitor(): void {
+    if (this.netMonitorStarted) {
+      return;
+    }
+    this.netMonitorStarted = true;
+    try {
+      const primed = this.readNetState();
+      this.lastNetUplink = primed.uplink;
+      this.lastNetDnsKey = primed.dnsKey;
+    } catch (err) {
+      // no permission / no SDK support: leave primed empty
+    }
+    try {
+      // createNetConnection() without a specifier listens to the default network.
+      const nc: connection.NetConnection = connection.createNetConnection();
+      this.netConn = nc;
+      this.netAvailableCb = (data: connection.NetHandle) => {
+        this.onNetworkEvent();
+      };
+      this.netLostCb = (data: connection.NetHandle) => {
+        this.onNetworkEvent();
+      };
+      this.netCapsCb = (data: connection.NetCapabilityInfo) => {
+        this.onNetworkEvent();
+      };
+      this.netPropsCb = (data: connection.NetConnectionPropertyInfo) => {
+        this.onNetworkEvent();
+      };
+      nc.on('netAvailable', this.netAvailableCb);
+      nc.on('netLost', this.netLostCb);
+      nc.on('netCapabilitiesChange', this.netCapsCb);
+      nc.on('netConnectionPropertiesChange', this.netPropsCb);
+      nc.register((err: BusinessError) => {
+        if (err) {
+          return;
+        }
+        // Re-check once registered: a change may have happened while priming.
+        this.onNetworkEvent();
+      });
+    } catch (err) {
+      // connection events unavailable (permission or platform): monitor off
+    }
+  }
+
+  private onNetworkEvent(): void {
+    if (this.netDebounceTimer !== -1) {
+      clearTimeout(this.netDebounceTimer);
+    }
+    this.netDebounceTimer = setTimeout(() => {
+      this.netDebounceTimer = -1;
+      this.reportNetworkChange().catch(() => {
+        // network.update failures are best effort
+      });
+    }, NET_REPORT_DEBOUNCE_MS);
+  }
+
+  private readNetState(): NetStateInfo {
+    const empty: NetStateInfo = { uplink: '', dns: [], dnsKey: '' };
+    try {
+      const handle: connection.NetHandle = connection.getDefaultNetSync();
+      if (handle === undefined || handle.netId === 0) {
+        return empty;
+      }
+      const props: connection.ConnectionProperties = connection.getConnectionPropertiesSync(handle);
+      const iface = props.interfaceName !== undefined ? props.interfaceName : '';
+      const uplink = handle.netId.toString() + ':' + iface;
+      const dns: string[] = [];
+      if (props.dnses !== undefined) {
+        for (const d of props.dnses) {
+          if (d.address !== undefined && d.address !== '') {
+            const fam = d.family !== undefined ? d.family : 1;
+            const port = d.port !== undefined ? d.port : 0;
+            dns.push(dnsSocketAddress(d.address, fam, port));
+          }
+        }
+      }
+      return { uplink: uplink, dns: dns, dnsKey: dns.join(',') };
+    } catch (err) {
+      return empty;
+    }
+  }
+
+  /**
+   * Compares the current default network with the last reported one and sends
+   * network.update when the uplink or the resolvers changed. Never throws.
+   */
+  async reportNetworkChange(): Promise<void> {
+    const state = this.readNetState();
+    const prevUplink = this.lastNetUplink;
+    const prevDnsKey = this.lastNetDnsKey;
+    this.lastNetUplink = state.uplink;
+    this.lastNetDnsKey = state.dnsKey;
+    if (!this.core.isConnected()) {
+      return;
+    }
+    const uplinkChanged = prevUplink !== '' && state.uplink !== '' && state.uplink !== prevUplink;
+    const dnsChanged = state.dns.length > 0 && state.dnsKey !== prevDnsKey;
+    if (!uplinkChanged && !dnsChanged) {
+      return;
+    }
+    await this.sendNetworkUpdate(dnsChanged ? state.dns : null, uplinkChanged);
+  }
+
+  /**
+   * `network.update` wrapper (schema: NetworkUpdateParams {dnsServers?: string[],
+   * interfaceChanged: boolean}). Guarded on the core connection; returns true
+   * when the RPC was sent and accepted.
+   */
+  async sendNetworkUpdate(dnsServers: string[] | null, interfaceChanged: boolean): Promise<boolean> {
+    if (!this.core.isConnected()) {
+      return false;
+    }
+    try {
+      const p = new Params();
+      if (dnsServers !== null && dnsServers.length > 0) {
+        p.set('dnsServers', dnsServers);
+      }
+      p.set('interfaceChanged', interfaceChanged);
+      await this.core.request('network.update', p.build());
+      this.networkUpdatesSent++;
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // ---- Memory pressure (core.setPressure, gap 15) --------------------------
+
+  /**
+   * `core.setPressure {level}` wrapper. HarmonyOS has no public memory-pressure
+   * callback for third-party apps (no resourceManager/ability memoryLevel
+   * event in the public SDK), so callers (DeveloperPage, tests) drive it.
+   * level is clamped to 0..3 as the pinned core does (1 scripts, 2 bodies,
+   * 3 interception; held 60 s).
+   */
+  async sendPressure(level: number): Promise<boolean> {
+    if (!this.core.isConnected()) {
+      return false;
+    }
+    let lvl = Math.round(level);
+    if (!isFinite(lvl) || lvl < 0) {
+      lvl = 0;
+    } else if (lvl > 3) {
+      lvl = 3;
+    }
+    try {
+      await this.core.request('core.setPressure', new Params().set('level', lvl).build());
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // ---- Core watch state getters (route.watch / events.watch, gap 14) --------
+
+  /** Latest route.watch stamp (null until the first snapshot/event). */
+  latestRoute(): RouteStamp | null {
+    return this.route;
+  }
+
+  /** Newest-first core events from events.watch (delays + state), capped at MAX_CORE_EVENTS. */
+  recentCoreEvents(): CoreEvent[] {
+    return this.coreEvents;
   }
 
   /** Dashboard memory widget helper (core.stats {view}). */
