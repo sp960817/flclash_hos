@@ -201,8 +201,12 @@ export class SettingsState extends FeatureState {
   }
 
   setOnlyStatisticsProxy(value: boolean): void {
+    if (this.onlyStatisticsProxy === value) {
+      return;
+    }
     this.onlyStatisticsProxy = value;
     this.setPrefBool('onlyStatisticsProxy', value);
+    AppStore.get().onTrafficPreferenceChanged();
   }
 
   setCheckCertificate(value: boolean): void {

@@ -212,24 +212,14 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     hilog.info(DOMAIN, TAG, 'adoptFd handle=%d', handle);
 
-    // 6. Apply the persisted selected profile to the extension's core.
-    //    WS3 recipe-aware apply (source + script/providers + override/host patch via
-    //    config.apply compose); ProfilesState.applySelectedForCore() itself falls back
-    //    to the whole-file AppStore.applySelectedForCore() when the core answers
-    //    `unsupported`. A thrown error also falls back to the old whole apply.
-    let applied: boolean = false;
-    try {
-      applied = await ProfilesState.ensure().applySelectedForCore();
-    } catch (err) {
-      if (this.destroyed) {
-        return;
+    // Empty selection is supported. A selected recipe must succeed before
+    // publishing a working tunnel, including its script and host overrides.
+    if (this.store.selectedProfileId !== '') {
+      const applied = await ProfilesState.ensure().applySelectedForCore();
+      if (!applied) {
+        throw new Error('selected profile apply failed: ' + this.store.lastApplyError);
       }
-      applied = await this.store.applySelectedForCore();
-    }
-    if (applied) {
       hilog.info(DOMAIN, TAG, 'selected profile applied');
-    } else {
-      hilog.warn(DOMAIN, TAG, 'no selected profile applied: %s', this.store.lastApplyError);
     }
 
     if (this.destroyed) {
