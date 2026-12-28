@@ -209,11 +209,11 @@ export function parseWatchOpen(result: Object | null): WatchOpen | null {
     return null;
   }
   const subRaw = rec['sub'];
-  if (subRaw === undefined || subRaw === null) {
+  if (typeof subRaw !== 'number') {
     return null;
   }
   const sub = Number(subRaw);
-  if (!isFinite(sub) || sub < 0) {
+  if (!Number.isSafeInteger(sub) || sub < 0) {
     return null;
   }
   const hasSnapshot = rec['snapshot'] !== undefined && rec['snapshot'] !== null;
@@ -232,18 +232,18 @@ export interface WatchEventBatch {
   data: Object[];
 }
 
-/** Parses +/event params. Returns null when they are not a batch for a sub. */
+/** Parses $/event params. Returns null when they are not a batch for a sub. */
 export function parseWatchEvent(params: Object | null): WatchEventBatch | null {
   const rec = asRecord(params);
   if (rec === null) {
     return null;
   }
   const subRaw = rec['sub'];
-  if (subRaw === undefined || subRaw === null) {
+  if (typeof subRaw !== 'number') {
     return null;
   }
   const sub = Number(subRaw);
-  if (!isFinite(sub) || sub < 0) {
+  if (!Number.isSafeInteger(sub) || sub < 0) {
     return null;
   }
   const resync = recBool(rec, 'resync', false);

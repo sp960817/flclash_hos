@@ -174,15 +174,27 @@ export class JsonRpcClient {
     const sock = socket.constructLocalSocketInstance();
     this.local = sock;
     sock.on('message', (info: socket.LocalSocketMessageInfo) => {
+      if (this.local !== sock) {
+        return;
+      }
       this.onChunk(new Uint8Array(info.message));
     });
     sock.on('error', (err: BusinessError) => {
+      if (this.local !== sock) {
+        return;
+      }
       this.failAll(new Error('local socket error: ' + err.code + ' ' + err.message));
     });
     sock.on('close', () => {
+      if (this.local !== sock) {
+        return;
+      }
       this.failAll(new Error('local socket closed'));
     });
     await sock.connect({ address: { address: path }, timeout: 5000 });
+    if (this.local !== sock) {
+      throw new Error('socket closed during connect');
+    }
     await this.handshake(token);
   }
 
@@ -192,15 +204,27 @@ export class JsonRpcClient {
     const sock = socket.constructTCPSocketInstance();
     this.tcp = sock;
     sock.on('message', (info: socket.SocketMessageInfo) => {
+      if (this.tcp !== sock) {
+        return;
+      }
       this.onChunk(new Uint8Array(info.message));
     });
     sock.on('error', (err: BusinessError) => {
+      if (this.tcp !== sock) {
+        return;
+      }
       this.failAll(new Error('tcp socket error: ' + err.code + ' ' + err.message));
     });
     sock.on('close', () => {
+      if (this.tcp !== sock) {
+        return;
+      }
       this.failAll(new Error('tcp socket closed'));
     });
     await sock.connect({ address: { address: host, port: port, family: 1 }, timeout: 5000 });
+    if (this.tcp !== sock) {
+      throw new Error('socket closed during connect');
+    }
     await this.handshake(token);
   }
 
@@ -214,13 +238,15 @@ export class JsonRpcClient {
       this.handshakeWaiter = new PendingCall((v: Object | null) => resolve(v === true), reject);
       this.handshakeTimer = setTimeout(() => {
         if (this.handshakeWaiter !== null) {
-          const waiter = this.handshakeWaiter;
-          this.handshakeWaiter = null;
-          waiter.reject(new Error('concord handshake timed out'));
+          this.failAll(new Error('concord handshake timed out'));
         }
       }, 5000);
     });
-    await this.rawSend(frameBytes(nonce));
+    this.rawSend(frameBytes(nonce)).catch((err: Error) => {
+      if (this.ourNonce === nonce) {
+        this.failAll(err);
+      }
+    });
     const passed = await ok;
     if (this.handshakeTimer !== -1) {
       clearTimeout(this.handshakeTimer);
@@ -233,7 +259,10 @@ export class JsonRpcClient {
 
   private async onHandshakeFrame(payload: Uint8Array): Promise<void> {
     const waiter = this.handshakeWaiter;
-    this.handshakeWaiter = null;
+    if (waiter === null) {
+      this.failAll(new Error('unexpected handshake frame'));
+      return;
+    }
     try {
       if (payload.length !== 48 || this.ourNonce === null) {
         throw new Error('malformed handshake reply');
@@ -243,22 +272,27 @@ export class JsonRpcClient {
       const label = utf8Encode(HANDSHAKE_LABEL);
       const responderMac = await hmacSha256(this.token,
         concatBytes([label, new Uint8Array([2]), this.ourNonce, theirNonce]));
+      if (this.handshakeWaiter !== waiter) {
+        return;
+      }
       if (!constantTimeEquals(responderMac, claimed)) {
         throw new Error('concord handshake proof rejected');
       }
       const initiatorMac = await hmacSha256(this.token,
         concatBytes([label, new Uint8Array([1]), this.ourNonce, theirNonce]));
+      if (this.handshakeWaiter !== waiter) {
+        return;
+      }
       await this.rawSend(frameBytes(initiatorMac));
-      this.handshakeDone = true;
-      if (waiter !== null) {
+      if (this.handshakeWaiter === waiter) {
+        this.handshakeWaiter = null;
+        this.handshakeDone = true;
         waiter.resolve(true);
       }
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('handshake failed');
-      if (waiter !== null) {
-        waiter.reject(error);
+      if (this.handshakeWaiter === waiter) {
+        this.failAll(err instanceof Error ? err : new Error('handshake failed'));
       }
-      this.failAll(error);
     }
   }
 
@@ -350,6 +384,10 @@ export class JsonRpcClient {
    */
   private failAll(err: Error): void {
     const wasOpen = this.isOpen;
+    this.rx = new Uint8Array(0);
+    this.ourNonce = null;
+    this.token = '';
+    this.closeSockets();
     this.isOpen = false;
     this.handshakeDone = false;
     if (this.handshakeTimer !== -1) {
@@ -408,6 +446,8 @@ export class JsonRpcClient {
         if (!settled) {
           settled = true;
           this.pending.delete(id);
+          const cancel: RpcParams = { 'id': id };
+          this.notify('$/cancel', cancel);
           reject(new Error('RPC timeout: ' + method));
         }
       }, timeoutMs);
@@ -478,22 +518,23 @@ export class JsonRpcClient {
   close(): void {
     const err = new Error('client closed');
     this.failAll(err);
-    this.isOpen = false;
-    this.handshakeDone = false;
+  }
+
+  private closeSockets(): void {
     const local = this.local;
     const tcp = this.tcp;
     this.local = null;
     this.tcp = null;
     try {
       if (local !== null) {
-        local.close();
+        local.close().catch(() => {});
       }
     } catch (err2) {
       // already closed
     }
     try {
       if (tcp !== null) {
-        tcp.close();
+        tcp.close().catch(() => {});
       }
     } catch (err3) {
       // already closed
