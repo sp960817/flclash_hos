@@ -19,7 +19,7 @@ import { ProfileMeta, daysLeft, formatAgo, formatTraffic } from '../services/mod
 import { ProfilesState, ImportOutcome } from '../services/state/ProfilesState';
 import { copyToClipboard, saveTextFile } from '../services/ProfileApi';
 import { ProfileCard, ProfileCardModel } from './profiles/ProfileCard';
-import { AddProfileSheet, ADD_QR, ADD_FILE, ADD_CLIPBOARD, ADD_CUSTOM } from './profiles/AddProfileSheet';
+import { AddProfileSheet, ADD_QR, ADD_FILE, ADD_CUSTOM } from './profiles/AddProfileSheet';
 import { OptionsSheet, OptionItem } from './profiles/OptionsSheet';
 import { RouteHost, ProfileNav } from './profiles/RouteHost';
 import { EmptyState } from './common/EmptyState';
@@ -222,8 +222,6 @@ export struct ProfilesView {
         if (ctx !== undefined) {
           outcome = await this.state.importFromFile(ctx);
         }
-      } else if (action === ADD_CLIPBOARD) {
-        outcome = await this.state.importFromClipboard();
       } else if (action === ADD_CUSTOM) {
         // D-1: no pre-created stub — the builder creates the profile on first save
         this.busy = false;

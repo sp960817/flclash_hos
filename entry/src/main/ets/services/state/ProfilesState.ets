@@ -42,7 +42,6 @@ import {
   isAgeArmored,
   pickProfileFile,
   proxiesToYaml,
-  readClipboardText,
   readTextFile,
   scanQrCode,
   writeProfileFile
@@ -612,17 +611,6 @@ export class ProfilesState extends FeatureState {
       const cancelled: ImportOutcome = new ImportOutcome();
       cancelled.message = 'cancelled';
       return cancelled;
-    }
-    return this.importFromText(text, '');
-  }
-
-  /** Clipboard text → URL / share link / inline YAML. */
-  async importFromClipboard(): Promise<ImportOutcome> {
-    const text: string = await readClipboardText();
-    if (text.trim() === '') {
-      const empty: ImportOutcome = new ImportOutcome();
-      empty.message = 'Clipboard is empty';
-      return empty;
     }
     return this.importFromText(text, '');
   }

@@ -292,7 +292,11 @@ export async function scanQrCode(context: common.Context): Promise<string> {
   }
 }
 
-/** Current clipboard text ('' when empty). */
+/**
+ * Current clipboard text ('' when empty). Needs clipboard read access: call it
+ * directly from a PasteButton onClick handler (one-time authorization grant);
+ * without READ_PASTEBOARD it returns '' outside that grant.
+ */
 export async function readClipboardText(): Promise<string> {
   try {
     const data = pasteboard.getSystemPasteboard().getDataSync();

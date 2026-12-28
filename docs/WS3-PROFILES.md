@@ -24,12 +24,13 @@ Branch `ws/ws3`. Owns `components/ProfilesView.ets` (rewrite), `components/profi
 
    ```json5
    {"name": "ohos.permission.CAMERA", "reason": "$string:module_desc", "usedScene": {"abilities": ["EntryAbility"], "when": "inuse"}}
-   {"name": "ohos.permission.READ_PASTEBOARD"}
    ```
 
-   CAMERA is for `@kit.ScanKit` `scanBarcode.startScanForResult` (QR import). READ_PASTEBOARD
-   is for "import from clipboard" (`pasteboard.getSystemPasteboard().getDataSync()`; the
-   compiler warns without it).
+   CAMERA is for `@kit.ScanKit` `scanBarcode.startScanForResult` (QR import). "Import from
+   clipboard" needs no permission: the add-profile sheet shows an ArkUI security component
+   `PasteButton` whose onClick receives a one-time pasteboard read grant
+   (`PasteButtonOnClickResult.SUCCESS`) and then calls `readClipboardText()`. No
+   `READ_PASTEBOARD` ACL permission is requested.
 
 3. **OverrideState → Recipe contract (WS2)** — `services/Recipe.ets` exports:
 
