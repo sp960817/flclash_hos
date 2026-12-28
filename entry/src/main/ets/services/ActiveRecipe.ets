@@ -33,6 +33,6 @@ export async function applyActiveRecipe(inbound: RpcParams | null, mitm: RpcPara
     .set('tailscaleInbound', inbound === null ? RecipeHooks.tailscaleInbound() : inbound)
     .build();
   const source = new Params().set('compose', setup).build();
-  await ConcordCore.get().request('config.apply', new Params().set('source', source).build(), 30000);
+  await ConcordCore.get().request('config.apply', new Params().set('source', source).build(), 180000);
   return true;
 }

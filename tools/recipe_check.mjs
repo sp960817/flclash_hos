@@ -12,6 +12,7 @@ const code = [
   body('Recipe'), body('IntegrationHooks'), body('ActiveRecipe'), body('MeshApi'), body('MitmApi'),
   profile.slice(profile.indexOf('class RecipeOptions'), profile.indexOf('async function applyProfileWithRecipe')),
   core.slice(core.indexOf('class Params {'), core.indexOf('const PROTOCOL_MIN')),
+  core.match(/^const CONFIG_APPLY_TIMEOUT_MS\b[^;]+;/m)?.[0] ?? '',
   'class Core { ' + core.slice(start, core.indexOf('\n  }', start) + 4) + ' }',
   'return { Core, MeshApi, MitmApi, MitmStore, installIntegrationHooks, buildRecipeForProfile, RecipeHooks, RecipeOptions };'
 ].join('\n');
@@ -60,7 +61,7 @@ function check(recipe, enabled, hostname) {
 function take(inbound, capture) {
   const [method, params, timeout] = calls.shift();
   assert.equal(method, 'config.apply');
-  assert.equal(timeout, 30000);
+  assert.equal(timeout, 180000);
   assert.deepEqual(Object.keys(params.source), ['compose']);
   const setup = params.source.compose;
   assert.deepEqual(setup.selection, { group: 'node' });
