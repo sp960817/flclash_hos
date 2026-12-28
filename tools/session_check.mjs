@@ -176,7 +176,8 @@ const conn = { create: async () => 8, protectProcessNet: () => protect.promise,
 kit.vpnExtension = { createVpnConnection: () => conn };
 let adoptions = 0;
 kit.native.adoptFd = () => { adoptions++; return '1'; };
-kit.AppStore = { get: () => ({ init: noop, notify: noop, settings: {} }) };
+kit.AppStore = { get: () => ({ init: noop, notify: noop, settings: {}, selectedProfileId: '' }) };
+kit.ProfilesState = { ensure: () => ({}) };
 core.stop = noop;
 core.state = 'connected';
 const Extension = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
@@ -191,8 +192,9 @@ await tick();
 assert.equal(adoptions, 0, 'no fd adoption after destroy');
 assert.equal(destroys, 1);
 assert.equal(ext.store.vpnActive, false);
-for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject']) {
+for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', 'destroy-pending']) {
   const calls = [];
+  const applyGate = Promise.withResolvers();
   const metaOnly = mode.startsWith('meta-');
   const extensionStore = {
     init: noop, notify: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
@@ -205,21 +207,56 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject']) 
     if (metaOnly) extensionStore.selectedProfileId = 'from-meta';
     return { applySelectedForCore: async () => {
       calls.push('recipe');
+      if (mode === 'destroy-pending' || mode === 'ok') return applyGate.promise;
       if (mode === 'throw') throw new Error('recipe failed');
       return mode === 'ok' || mode === 'meta-ok';
     } };
   } };
   kit.vpnExtension.stopVpnExtensionAbility = async () => calls.push('stop');
-  kit.native.setProtectCallback = noop;
+  kit.vpnExtension.createVpnConnection = () => {
+    calls.push('connection');
+    return {
+      create: async () => { calls.push('create'); return 8; },
+      protectProcessNet: async () => calls.push('protect'),
+      destroy: async () => calls.push('destroy')
+    };
+  };
+  kit.native.setProtectCallback = () => calls.push('callback');
+  kit.native.adoptFd = () => { calls.push('adopt'); return '1'; };
+  kit.native.clearProtectCallback = () => calls.push('clearCallback');
+  kit.CoreSession.clear = () => calls.push('clearSession');
+  kit.CoreSession.clearSocket = () => calls.push('clearSocket');
   core.tunStart = async () => calls.push('tun');
   core.engineStart = async () => calls.push('engine');
-  core.engineStop = noop;
+  core.tunStop = async () => calls.push('tunStop');
+  core.engineStop = async () => calls.push('engineStop');
+  core.stop = () => calls.push('coreStop');
   const VPN = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
-  await new VPN().onCreate({});
+  const vpn = new VPN();
+  const starting = vpn.onCreate({});
+  const cancelled = mode === 'destroy-pending';
+  if (cancelled || mode === 'ok') {
+    await tick();
+    assert.deepEqual(calls, ['recipe'], 'no network takeover while recipe is pending');
+    if (cancelled) vpn.onDestroy();
+    applyGate.resolve(true);
+  }
+  await starting;
   const fail = mode === 'reject' || mode === 'throw' || mode === 'meta-reject';
-  assert.deepEqual(calls, fail ? ['recipe', 'stop'] :
-    mode === 'none' ? ['tun', 'engine'] : ['recipe', 'tun', 'engine'], mode);
-  assert.equal(extensionStore.vpnActive, !fail);
+  const cleanup = ['engineStop', 'clearSession', 'clearSocket'];
+  if (fail || cancelled) {
+    await tick();
+    assert.deepEqual(calls, ['recipe', 'clearCallback', ...cleanup, 'coreStop', ...(fail ? ['stop'] : [])], mode);
+    assert.equal(extensionStore.vpnActive, false);
+  } else {
+    assert.deepEqual(calls, [...(mode === 'none' ? [] : ['recipe']), 'connection', 'create',
+      'protect', 'callback', 'adopt', 'tun', 'engine'], mode);
+    assert.equal(extensionStore.vpnActive, true);
+    calls.length = 0;
+    vpn.onDestroy();
+    await tick();
+    assert.deepEqual(calls, ['clearCallback', 'tunStop', ...cleanup, 'destroy', 'coreStop'], mode);
+  }
 }
 const legacy = new Store();
 legacy.role = 'extension';
