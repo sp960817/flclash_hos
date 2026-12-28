@@ -33,7 +33,7 @@ export struct ListRow {
   build() {
     Row({ space: 12 }) {
       if (this.icon !== null) {
-        Glyph({ icon: this.icon, iconSize: 22, tint: this.iconTint !== '' ? this.iconTint : this.titleColor() })
+        Glyph({ icon: this.icon, iconSize: 22, prefix: true, tint: this.iconTint !== '' ? this.iconTint : this.titleColor() })
       }
       Column({ space: 2 }) {
         Text(this.title)

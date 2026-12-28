@@ -1,22 +1,21 @@
 /**
  * Tools tab hub (FlClash v0.9.7 `lib/views/tools.dart`).
  *
- * Same role as WS1's ToolsPlaceholder; integration swaps
- * `ToolsPlaceholder(this.toolsParams())` in Shell for
- * `ToolsView(this.toolsParams())` (see ToolsViewParams) or pushes the
+ * Same role as the removed WS1 ToolsPlaceholder; integration mounts
+ * `ToolsView(this.toolsParams())` in Shell (see ToolsViewParams) or pushes the
  * registered 'tools' route.
  *
  * Sections:
- *   coreGroup — General/Settings, TUN, DNS, Sniffer, NTP, Hosts, User-Agent,
+ *   coreGroup — General, TUN, DNS, Sniffer, NTP, Hosts, User-Agent,
  *               Access control, Tailscale, MITM
  *   settings  — Language, Theme, Backup & restore
  *   other     — Disclaimer, Developer, About, Check update
  *
  * Every row pushes a SubPageRegistry route id; a row whose route is not
  * registered is shown disabled ("service coming soon") instead of failing.
- * Route ids: 'general' (falls back to 'settings'), 'tun', 'dns', 'sniffer',
- * 'ntp', 'hosts', 'user_agents', 'access', 'tailscale', 'mitm', 'language',
- * 'theme', 'backup', 'disclaimer', 'developer', 'about', 'check_update'.
+ * Route ids: 'general', 'tun', 'dns', 'sniffer', 'ntp', 'hosts',
+ * 'user_agents', 'access', 'tailscale', 'mitm', 'language', 'theme', 'backup',
+ * 'disclaimer', 'developer', 'about', 'check_update'.
  */
 import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
@@ -70,7 +69,7 @@ struct ToolsViewBody {
 
   private coreRows(): ToolRow[] {
     return [
-      new ToolRow(Strings.t(K.general), ['general', 'settings'], $r('app.media.ic_settings')),
+      new ToolRow(Strings.t(K.general), ['general'], $r('app.media.ic_settings')),
       new ToolRow(Strings.t(K.tun), ['tun'], $r('app.media.ic_tools_tun')),
       new ToolRow('DNS', ['dns'], $r('app.media.ic_tools_dns')),
       new ToolRow(Strings.t(K.sniffer), ['sniffer'], $r('app.media.ic_tools_sniffer')),

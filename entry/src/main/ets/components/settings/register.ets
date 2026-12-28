@@ -111,10 +111,12 @@ export function registerWs2Pages(): void {
   Ws2Bodies.register('general', K.general, wrapBuilder(generalBody));
   Ws2Bodies.register('tun', K.tun, wrapBuilder(tunBody));
   Ws2Bodies.register('tun_override', K.overrideEntries, wrapBuilder(tunOverrideBody));
-  Ws2Bodies.register('dns', 'dns', wrapBuilder(dnsBody));
+  // FlClash titles these pages with literal 'DNS' / 'NTP' / 'Hosts' (not l10n
+  // keys); Strings.t returns an unknown key verbatim, so pass the literals.
+  Ws2Bodies.register('dns', 'DNS', wrapBuilder(dnsBody));
   Ws2Bodies.register('sniffer', K.sniffer, wrapBuilder(snifferBody));
-  Ws2Bodies.register('ntp', 'ntp', wrapBuilder(ntpBody));
-  Ws2Bodies.register('hosts', 'hosts', wrapBuilder(hostsBody));
+  Ws2Bodies.register('ntp', 'NTP', wrapBuilder(ntpBody));
+  Ws2Bodies.register('hosts', 'Hosts', wrapBuilder(hostsBody));
   Ws2Bodies.register('user_agents', K.userAgent, wrapBuilder(userAgentsBody));
   Ws2Bodies.register('port', K.port, wrapBuilder(portBody));
   Ws2Bodies.register('ondemand', K.onDemand, wrapBuilder(onDemandBody));
@@ -124,10 +126,10 @@ export function registerWs2Pages(): void {
   reg.registerRoute('general', K.general, wrapBuilder(ws2HostBuilder), $r('app.media.ic_settings'));
   reg.registerRoute('tun', K.tun, wrapBuilder(ws2HostBuilder), $r('app.media.ic_resources'));
   reg.registerRoute('tun_override', K.overrideEntries, wrapBuilder(ws2HostBuilder), $r('app.media.ic_resources'));
-  reg.registerRoute('dns', 'dns', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
+  reg.registerRoute('dns', 'DNS', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
   reg.registerRoute('sniffer', K.sniffer, wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
-  reg.registerRoute('ntp', 'ntp', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
-  reg.registerRoute('hosts', 'hosts', wrapBuilder(ws2HostBuilder), $r('app.media.ic_edit'));
+  reg.registerRoute('ntp', 'NTP', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
+  reg.registerRoute('hosts', 'Hosts', wrapBuilder(ws2HostBuilder), $r('app.media.ic_edit'));
   reg.registerRoute('user_agents', K.userAgent, wrapBuilder(ws2HostBuilder), $r('app.media.ic_edit'));
   reg.registerRoute('port', K.port, wrapBuilder(ws2HostBuilder), $r('app.media.ic_settings'));
   reg.registerRoute('ondemand', K.onDemand, wrapBuilder(ws2HostBuilder), $r('app.media.ic_settings'));

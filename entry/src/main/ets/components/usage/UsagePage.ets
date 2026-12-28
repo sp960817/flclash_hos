@@ -21,6 +21,33 @@ import { trafficText } from '../../services/models/DashboardModels';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { SubPageArg } from '../../services/SubPageRegistry';
 
+/**
+ * Short weekday names, Monday first (FlClash: DateFormat.E(locale) in the week
+ * bars). ArkTS has no Intl, so the CLDR abbreviated names for the 7 locales
+ * are kept here; an unknown locale falls back to English.
+ */
+function shortWeekdays(locale: string): string[] {
+  if (locale === 'zh') {
+    return ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  }
+  if (locale === 'ja') {
+    return ['月', '火', '水', '木', '金', '土', '日'];
+  }
+  if (locale === 'ko') {
+    return ['월', '화', '수', '목', '금', '토', '일'];
+  }
+  if (locale === 'ru') {
+    return ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+  }
+  if (locale === 'es') {
+    return ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+  }
+  if (locale === 'fr') {
+    return ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+  }
+  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+}
+
 @Component
 export struct UsagePage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
@@ -186,7 +213,7 @@ export struct UsagePage {
       return '';
     }
     if (this.period === 'week') {
-      const names: string[] = ['一', '二', '三', '四', '五', '六', '日'];
+      const names: string[] = shortWeekdays(Strings.current());
       const date: Date = this.range().dateOfBar(index);
       return names[date.getDay() === 0 ? 6 : date.getDay() - 1];
     }

@@ -57,7 +57,9 @@ export function aboutPageBuilder(_arg: SubPageArg) {
 
 @Builder
 export function disclaimerPageBuilder(_arg: SubPageArg) {
-  DisclaimerPage()
+  // Normal view: the terms are read-only (FlClash `DisclaimerView()` without
+  // requireConsent). The first-run Agree bar belongs to the Shell gate.
+  DisclaimerPage({ requireConsent: false })
 }
 
 @Builder

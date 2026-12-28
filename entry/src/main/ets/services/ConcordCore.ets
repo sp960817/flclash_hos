@@ -1143,7 +1143,8 @@ export class ConcordCore {
     return await this.rpc.call('profile.preview', params.build());
   }
 
-  async clearProfileEffect(profileId: string): Promise<void> {
+  /** profile.clearEffect {profileId: int64} — the profile id is a JSON number, not a string. */
+  async clearProfileEffect(profileId: number): Promise<void> {
     await this.rpc.call('profile.clearEffect', new Params().set('profileId', profileId).build());
   }
 
@@ -1215,7 +1216,7 @@ export class ConcordCore {
     }
   }
 
-  /** rule.list mapped to the legacy UI rows (components/RulesView.ets). */
+  /** rule.list mapped to flat UI rows (index/type/payload/proxy; connection detail). */
   async listRules(): Promise<RuleItem[]> {
     return toRuleItems(await this.listRuleEntries());
   }

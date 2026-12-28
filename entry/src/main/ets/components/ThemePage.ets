@@ -1,12 +1,16 @@
 /**
- * Theme page — port of FlClash v0.9.7 `lib/views/theme.dart` items that fit
- * ArkUI: live preview, theme mode, pure black, theme color (palette + custom
- * hex + reset), color style, bottom bar style, tab animation, font family,
- * text scaling.
+ * Theme page — port of FlClash v0.9.7 `lib/views/theme.dart` items: live
+ * preview, theme mode, pure black, theme color (palette + custom hex + reset),
+ * color style, bottom bar style, tab animation, Liquid Glass, sidebar blur,
+ * filled prefix icons, font family, text scaling.
  *
- * Not shown here because FlClash itself treats them as desktop/Flutter-only
- * visuals: Liquid Glass (liquidGlass), sidebar blur (sidebarBlur), filled
- * prefix icons (filledPrefixIcons). They stay stored in ThemeManager prefs.
+ * HarmonyOS notes:
+ *  - liquidGlass persists in ThemeManager prefs (same config key as FlClash)
+ *    but has no ArkUI visual yet.
+ *  - sidebarBlur is a desktop (macOS/Windows) item in FlClash: shown disabled
+ *    with a platform hint; the pref stays in ThemeManager prefs.
+ *  - filledPrefixIcons is live: ListRow's leading Glyph draws a filled tile
+ *    when it is on (see components/common/Glyph.ets `prefix`).
  */
 import {
   MAX_TEXT_SCALE,
@@ -212,6 +216,42 @@ export struct ThemePage {
               selected: this.theme.tabAnimation,
               onSelect: (value: string) => {
                 this.manager().setTabAnimation(value);
+              }
+            })
+          }
+
+          SectionHeader({ title: Strings.t(K.liquidGlass) })
+          Card() {
+            SegmentedControl({
+              options: [Strings.t(K.none), Strings.t(K.standard), Strings.t(K.ultra)],
+              values: ['none', 'standard', 'ultra'],
+              selected: this.theme.liquidGlass,
+              onSelect: (value: string) => {
+                this.manager().setLiquidGlass(value);
+              }
+            })
+          }
+
+          SectionHeader({ title: Strings.t(K.sidebar) })
+          Card() {
+            SwitchRow({
+              title: Strings.t(K.backgroundBlur),
+              subtitle: 'macOS / Windows',
+              isOn: this.theme.sidebarBlur,
+              interactive: false,
+              onToggle: (value: boolean) => {
+                this.manager().setSidebarBlur(value);
+              }
+            })
+          }
+
+          SectionHeader({ title: Strings.t(K.listIcons) })
+          Card() {
+            SwitchRow({
+              title: Strings.t(K.filledIcons),
+              isOn: this.theme.filledPrefixIcons,
+              onToggle: (value: boolean) => {
+                this.manager().setFilledPrefixIcons(value);
               }
             })
           }

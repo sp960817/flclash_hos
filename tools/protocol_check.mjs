@@ -661,11 +661,18 @@ check('proxy.states: history records', () => {
 });
 check('warnings: core.lastWarnings shape', () => {
   const warnings = M.parseWarnings({
-    warnings: [{ level: 'warning', code: 'x', path: 'rules[2]', message: 'bad rule', subject: { name: 's' } }]
+    warnings: [{ level: 'warning', code: 'x', path: 'rules[2]', message: 'bad rule', subject: { kind: 'node', name: 's' } }]
   });
   eq(warnings.length, 1);
   eq(warnings[0].path, 'rules[2]');
   eq(warnings[0].message, 'bad rule');
+  // subject is a typed WarningSubject {kind, name}, not String(obj) -> "[object Object]"
+  eq(warnings[0].subject !== null && warnings[0].subject.kind, 'node');
+  eq(warnings[0].subject !== null && warnings[0].subject.name, 's');
+  const noSubject = M.parseWarnings({
+    warnings: [{ level: 'warning', code: 'y', path: 'rules[3]', message: 'no subject' }]
+  });
+  eq(noSubject[0].subject, null);
 });
 
 // ---------------------------------------------------------------------------
