@@ -26,6 +26,9 @@ import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
 import { BottomSheet } from '../common/Sheet';
 import { SwitchRow } from '../common/SwitchRow';
+import { SectionHeader } from '../common/SectionHeader';
+import { EmptyState } from '../common/EmptyState';
+import { Glyph } from '../common/Glyph';
 
 // ---------------------------------------------------------------------------
 // RuleEditor — single rule form (add or edit)
@@ -160,96 +163,199 @@ export struct RuleEditor {
   }
 
   @Builder
-  fieldLabel(label: string) {
-    Text(label)
-      .fontSize(this.theme.scaled(12))
-      .fontColor(this.theme.colors.onSurfaceVariant)
-      .width('100%')
+  errorBanner() {
+    Row({ space: 8 }) {
+      Text('!')
+        .fontSize(this.theme.scaled(14))
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.theme.colors.error)
+      Text(this.errorMsg)
+        .fontSize(this.theme.scaled(14))
+        .fontColor(this.theme.colors.error)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(16)
+    .backgroundColor(this.theme.colors.surfaceContainerHigh)
+    .margin({ top: 4, bottom: 2 })
   }
 
   @Builder
   selectRow(label: string, value: string, onTap: () => void) {
-    Row({ space: 8 }) {
+    Row({ space: 10 }) {
       Text(label)
-        .fontSize(this.theme.scaled(15))
+        .fontSize(this.theme.scaled(16))
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text(value)
-        .fontSize(this.theme.scaled(14))
-        .fontColor(this.theme.colors.primary)
+        .fontSize(this.theme.scaled(15))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: '60%' })
-      Text('›')
-        .fontSize(this.theme.scaled(16))
-        .fontColor(this.theme.colors.onSurfaceVariant)
+        .constraintSize({ maxWidth: '48%' })
+        .textAlign(TextAlign.End)
+      Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 18, tint: this.theme.colors.outline })
     }
     .width('100%')
-    .padding({ top: 12, bottom: 12 })
+    .padding({ top: 13, bottom: 13 })
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       onTap();
     })
   }
 
+  /** FormRow + FormRowTextField: label on the left, bare right-aligned input. */
+  @Builder
+  inputRow(label: string, value: string, placeholder: string, onChange: (v: string) => void) {
+    Row({ space: 10 }) {
+      Text(label)
+        .fontSize(this.theme.scaled(16))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .constraintSize({ maxWidth: '50%' })
+      TextInput({ text: value, placeholder: placeholder })
+        .layoutWeight(1)
+        .height(44)
+        .fontSize(this.theme.scaled(15))
+        .fontColor(this.theme.colors.onSurface)
+        .placeholderColor(this.theme.colors.outline)
+        .backgroundColor('#00000000')
+        .padding(0)
+        .textAlign(TextAlign.End)
+        .caretColor(this.theme.colors.primary)
+        .onChange((v: string) => {
+          onChange(v);
+        })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  actionPicker() {
+    Scroll() {
+      Column() {
+        ForEach(this.actionOptions(), (item: string) => {
+          Row({ space: 8 }) {
+            Text(item)
+              .fontSize(this.theme.scaled(14))
+              .fontColor(item === this.action ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface)
+              .fontFamily('monospace')
+              .layoutWeight(1)
+            if (item === this.action) {
+              Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .borderRadius(10)
+          .backgroundColor(item === this.action ? this.theme.colors.primaryContainer : '#00000000')
+          .onClick(() => {
+            this.action = item;
+            this.errorMsg = this.validate();
+            this.actionSheet = false;
+          })
+        }, (item: string) => item)
+      }
+      .width('100%')
+      .padding(4)
+    }
+    .width('100%')
+    .scrollBar(BarState.Off)
+    .constraintSize({ maxHeight: 220 })
+    .backgroundColor(this.theme.colors.surfaceContainer)
+    .borderRadius(12)
+    .margin({ bottom: 8 })
+  }
+
+  @Builder
+  targetPicker() {
+    Scroll() {
+      Column() {
+        ForEach(this.targetOptions(), (item: string) => {
+          Row({ space: 8 }) {
+            Text(item)
+              .fontSize(this.theme.scaled(14))
+              .fontColor(!this.useCustomExit && item === this.target ?
+              this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .layoutWeight(1)
+            if (isBuiltinRuleTarget(item)) {
+              Text('built-in')
+                .fontSize(this.theme.scaled(10))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(6)
+                .backgroundColor(this.theme.colors.surfaceContainerHigh)
+            }
+            if (!this.useCustomExit && item === this.target) {
+              Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .borderRadius(10)
+          .backgroundColor(!this.useCustomExit && item === this.target ?
+          this.theme.colors.primaryContainer : '#00000000')
+          .onClick(() => {
+            this.useCustomExit = false;
+            this.target = item;
+            this.errorMsg = this.validate();
+            this.targetSheet = false;
+          })
+        }, (item: string) => item)
+        Row({ space: 8 }) {
+          Text(Strings.t(K.customExit))
+            .fontSize(this.theme.scaled(14))
+            .fontColor(this.useCustomExit ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .layoutWeight(1)
+          if (this.useCustomExit) {
+            Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .borderRadius(10)
+        .backgroundColor(this.useCustomExit ? this.theme.colors.primaryContainer : '#00000000')
+        .onClick(() => {
+          this.useCustomExit = true;
+          this.targetSheet = false;
+        })
+      }
+      .width('100%')
+      .padding(4)
+    }
+    .width('100%')
+    .scrollBar(BarState.Off)
+    .constraintSize({ maxHeight: 220 })
+    .backgroundColor(this.theme.colors.surfaceContainer)
+    .borderRadius(12)
+    .margin({ bottom: 8 })
+  }
+
   build() {
-    Column({ space: 10 }) {
+    Column() {
+      SectionHeader({ title: Strings.t(K.basicInfo) })
       Card({ inset: 14 }) {
-        Column({ space: 4 }) {
-          Text(Strings.t(K.basicInfo))
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.primary)
-            .width('100%')
-            .margin({ bottom: 4 })
+        Column() {
           this.selectRow(Strings.t(K.proxyType), this.action, () => {
             this.actionSheet = !this.actionSheet;
             this.targetSheet = false;
           })
           if (this.actionSheet) {
-            Scroll() {
-              Column() {
-                ForEach(this.actionOptions(), (item: string) => {
-                  Row({ space: 8 }) {
-                    Text(item)
-                      .fontSize(this.theme.scaled(14))
-                      .fontColor(item === this.action ? this.theme.colors.primary : this.theme.colors.onSurface)
-                      .fontFamily('monospace')
-                      .layoutWeight(1)
-                    if (item === this.action) {
-                      Text('✓')
-                        .fontSize(this.theme.scaled(14))
-                        .fontColor(this.theme.colors.primary)
-                    }
-                  }
-                  .width('100%')
-                  .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                  .onClick(() => {
-                    this.action = item;
-                    this.errorMsg = this.validate();
-                    this.actionSheet = false;
-                  })
-                }, (item: string) => item)
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .scrollBar(BarState.Off)
-            .constraintSize({ maxHeight: 220 })
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
+            this.actionPicker()
           }
           Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-          this.fieldLabel(Strings.t(K.content))
-          TextInput({ text: this.content, placeholder: Strings.t(K.inputRuleContent) })
-            .height(42)
-            .fontSize(this.theme.scaled(14))
-            .fontColor(this.theme.colors.onSurface)
-            .placeholderColor(this.theme.colors.outline)
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
-            .onChange((value: string) => {
+          this.inputRow(Strings.t(K.content), this.content, Strings.t(K.inputRuleContent),
+            (value: string) => {
               this.content = value;
               if (this.attempted) {
                 this.errorMsg = this.validate();
@@ -257,82 +363,24 @@ export struct RuleEditor {
             })
           if (ruleHasParams(this.action)) {
             Text('Optional parameters: src, no-resolve')
-              .fontSize(this.theme.scaled(11))
+              .fontSize(this.theme.scaled(12))
               .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
               .width('100%')
+              .padding({ bottom: 8 })
           }
-          Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).margin({ top: 8 })
+          Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
           this.selectRow(Strings.t(K.splitStrategy), this.targetLabel(), () => {
             this.targetSheet = !this.targetSheet;
             this.actionSheet = false;
           })
           if (this.targetSheet) {
-            Scroll() {
-              Column() {
-                ForEach(this.targetOptions(), (item: string) => {
-                  Row({ space: 8 }) {
-                    Text(item)
-                      .fontSize(this.theme.scaled(14))
-                      .fontColor(!this.useCustomExit && item === this.target ? this.theme.colors.primary
-                        : this.theme.colors.onSurface)
-                      .fontFamily(this.theme.fontFamily)
-                      .layoutWeight(1)
-                    if (isBuiltinRuleTarget(item)) {
-                      Text('built-in')
-                        .fontSize(this.theme.scaled(10))
-                        .fontColor(this.theme.colors.onSurfaceVariant)
-                    }
-                    if (!this.useCustomExit && item === this.target) {
-                      Text('✓')
-                        .fontSize(this.theme.scaled(14))
-                        .fontColor(this.theme.colors.primary)
-                    }
-                  }
-                  .width('100%')
-                  .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                  .onClick(() => {
-                    this.useCustomExit = false;
-                    this.target = item;
-                    this.errorMsg = this.validate();
-                    this.targetSheet = false;
-                  })
-                }, (item: string) => item)
-                Row({ space: 8 }) {
-                  Text(Strings.t(K.customExit))
-                    .fontSize(this.theme.scaled(14))
-                    .fontColor(this.useCustomExit ? this.theme.colors.primary : this.theme.colors.onSurface)
-                    .layoutWeight(1)
-                  if (this.useCustomExit) {
-                    Text('✓')
-                      .fontSize(this.theme.scaled(14))
-                      .fontColor(this.theme.colors.primary)
-                  }
-                }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                .onClick(() => {
-                  this.useCustomExit = true;
-                  this.targetSheet = false;
-                })
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .scrollBar(BarState.Off)
-            .constraintSize({ maxHeight: 220 })
-            .backgroundColor(this.theme.colors.surfaceContainer)
-            .borderRadius(12)
+            this.targetPicker()
           }
           if (this.useCustomExit) {
-            this.fieldLabel(Strings.t(K.nameKey))
-            TextInput({ text: this.customExitName, placeholder: Strings.t(K.inputExitName) })
-              .height(42)
-              .fontSize(this.theme.scaled(14))
-              .fontColor(this.theme.colors.onSurface)
-              .placeholderColor(this.theme.colors.outline)
-              .backgroundColor(this.theme.colors.surfaceContainer)
-              .borderRadius(12)
-              .onChange((value: string) => {
+            Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
+            this.inputRow(Strings.t(K.nameKey), this.customExitName, Strings.t(K.inputExitName),
+              (value: string) => {
                 this.customExitName = value;
                 if (this.attempted) {
                   this.errorMsg = this.validate();
@@ -344,13 +392,9 @@ export struct RuleEditor {
       }
 
       if (ruleHasParams(this.action)) {
-        Card({ inset: 14 }) {
+        SectionHeader({ title: Strings.t(K.additionalParameters) })
+        Card({ inset: 12 }) {
           Column() {
-            Text(Strings.t(K.additionalParameters))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.primary)
-              .width('100%')
             SwitchRow({
               title: Strings.t(K.noResolveHostname),
               isOn: this.noResolve,
@@ -358,6 +402,7 @@ export struct RuleEditor {
                 this.noResolve = value;
               }
             })
+            Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
             SwitchRow({
               title: Strings.t(K.matchSourceIp),
               isOn: this.src,
@@ -371,10 +416,7 @@ export struct RuleEditor {
       }
 
       if (this.attempted && this.errorMsg !== '') {
-        Text(this.errorMsg)
-          .fontSize(this.theme.scaled(13))
-          .fontColor(this.theme.colors.error)
-          .width('100%')
+        this.errorBanner()
       }
 
       // ActionButton `stretch` is width('100%'); inside a multi-button Row it pushes
@@ -405,6 +447,7 @@ export struct RuleEditor {
         .justifyContent(FlexAlign.Center)
       }
       .width('100%')
+      .margin({ top: 16 })
     }
     .width('100%')
   }
@@ -599,13 +642,14 @@ export struct RuleFormPage {
         Column() {
           Row({ space: 8 }) {
             Text(this.editIndex >= 0 ? Strings.t(K.editRule) : Strings.t(K.addRule))
-              .fontSize(this.theme.scaled(18))
+              .fontSize(this.theme.scaled(20))
               .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
               .layoutWeight(1)
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 6 })
+          .padding({ left: 16, right: 16, top: 8, bottom: 4 })
 
           Scroll() {
             Column() {
@@ -634,78 +678,128 @@ export struct RuleFormPage {
         .layoutWeight(1)
       } else {
         Scroll() {
-          Column({ space: 10 }) {
+          Column() {
             Row({ space: 8 }) {
               Text(this.title !== '' ? this.title : Strings.t(K.addedRules))
-                .fontSize(this.theme.scaled(18))
+                .fontSize(this.theme.scaled(20))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
                 .layoutWeight(1)
               Text(Strings.t(K.quickActions))
                 .fontSize(this.theme.scaled(13))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.primary)
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(10)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .borderRadius(12)
                 .backgroundColor(this.theme.colors.surfaceContainerHigh)
                 .onClick(() => {
                   this.presetsOpen = true;
                 })
             }
             .width('100%')
+            .padding({ top: 4, bottom: 4 })
             .alignItems(VerticalAlign.Center)
 
             if (this.rules.length === 0) {
-              Text(Strings.t(K.nullTip, [Strings.t(K.addedRules)]))
-                .fontSize(this.theme.scaled(13))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .width('100%')
-                .padding({ top: 24, bottom: 24 })
-                .textAlign(TextAlign.Center)
-            }
+              EmptyState({
+                icon: $r('app.media.ic_edit'),
+                title: Strings.t(K.nullTip, [Strings.t(K.addedRules)])
+              })
+            } else {
+              Card({ inset: 0 }) {
+                Column() {
+                  ForEach(this.rules, (rule: RuleDef, index: number) => {
+                    Column() {
+                      Row({ space: 8 }) {
+                        Column({ space: 2 }) {
+                          Text(rule.action)
+                            .fontSize(this.theme.scaled(15))
+                            .fontFamily('monospace')
+                            .fontColor(this.theme.colors.onSurface)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          if (rule.realContent() !== '') {
+                            Text(rule.realContent())
+                              .fontSize(this.theme.scaled(13))
+                              .fontFamily('monospace')
+                              .fontColor(this.theme.colors.onSurfaceVariant)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          }
+                          if (this.invalidMessage(rule) !== '') {
+                            Text(this.invalidMessage(rule))
+                              .fontSize(this.theme.scaled(11))
+                              .fontFamily(this.theme.fontFamily)
+                              .fontColor(this.theme.colors.error)
+                              .maxLines(2)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          }
+                        }
+                        .alignItems(HorizontalAlign.Start)
+                        .layoutWeight(1)
+                        .onClick(() => {
+                          this.startEdit(index);
+                        })
 
-            ForEach(this.rules, (rule: RuleDef, index: number) => {
-              Card({ inset: 12 }) {
-                Row({ space: 8 }) {
-                  Column({ space: 3 }) {
-                    Text(rule.rawValue())
-                      .fontSize(this.theme.scaled(13))
-                      .fontFamily('monospace')
-                      .fontColor(this.isValidColor(rule))
+                        Text(rule.realTarget())
+                          .fontSize(this.theme.scaled(13))
+                          .fontFamily('monospace')
+                          .fontColor(this.isValidColor(rule))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .constraintSize({ maxWidth: '30%' })
+                          .textAlign(TextAlign.End)
+
+                        Row() {
+                          Glyph({
+                            icon: $r('app.media.ic_edit'),
+                            iconSize: 18,
+                            tint: this.theme.colors.primary
+                          })
+                        }
+                        .width(32)
+                        .height(32)
+                        .justifyContent(FlexAlign.Center)
+                        .borderRadius(16)
+                        .onClick(() => {
+                          this.startEdit(index);
+                        })
+
+                        Row() {
+                          Glyph({
+                            icon: $r('app.media.ic_delete'),
+                            iconSize: 18,
+                            tint: this.theme.colors.error
+                          })
+                        }
+                        .width(32)
+                        .height(32)
+                        .justifyContent(FlexAlign.Center)
+                        .borderRadius(16)
+                        .onClick(() => {
+                          this.deleteRule(index);
+                        })
+                      }
                       .width('100%')
-                    if (this.invalidMessage(rule) !== '') {
-                      Text('! ' + this.invalidMessage(rule))
-                        .fontSize(this.theme.scaled(11))
-                        .fontColor(this.theme.colors.error)
-                        .width('100%')
+                      .padding({ left: 16, right: 8, top: 10, bottom: 10 })
+                      .alignItems(VerticalAlign.Center)
+
+                      if (index < this.rules.length - 1) {
+                        Divider()
+                          .color(this.theme.colors.outlineVariant)
+                          .strokeWidth(0.5)
+                      }
                     }
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  .onClick(() => {
-                    this.startEdit(index);
-                  })
-                  Text(Strings.t(K.edit))
-                    .fontSize(this.theme.scaled(12))
-                    .fontColor(this.theme.colors.primary)
-                    .padding(6)
-                    .onClick(() => {
-                      this.startEdit(index);
-                    })
-                  Text(Strings.t(K.delete))
-                    .fontSize(this.theme.scaled(12))
-                    .fontColor(this.theme.colors.error)
-                    .padding(6)
-                    .onClick(() => {
-                      this.deleteRule(index);
-                    })
+                  }, (rule: RuleDef, index: number) => rule.id + ':' + index.toString() + ':' + rule.rawValue())
                 }
                 .width('100%')
-                .alignItems(VerticalAlign.Center)
               }
-            }, (rule: RuleDef, index: number) => rule.id + ':' + index.toString() + ':' + rule.rawValue())
+            }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 24 })
+          .padding({ left: 16, right: 16, top: 8, bottom: 24 })
         }
         .layoutWeight(1)
         .width('100%')
@@ -755,41 +849,50 @@ export struct RuleFormPage {
       BottomSheet({ visible: $presetsOpen, title: Strings.t(K.quickActions), maxHeightRatio: 0.8 }) {
         Column() {
           Scroll() {
-            Column() {
-              ForEach(RULE_PRESETS, (preset: RulePresetDef) => {
-                Row({ space: 10 }) {
-                  Column({ space: 3 }) {
-                    Text(Strings.t(preset.labelKey))
-                      .fontSize(this.theme.scaled(15))
-                      .fontColor(this.theme.colors.onSurface)
-                      .width('100%')
-                    ForEach(preset.rawRules, (raw: string) => {
-                      Text(raw)
-                        .fontSize(this.theme.scaled(11))
-                        .fontFamily('monospace')
-                        .fontColor(this.theme.colors.onSurfaceVariant)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .width('100%')
-                    }, (raw: string) => raw)
+            Card({ inset: 0 }) {
+              Column() {
+                ForEach(RULE_PRESETS, (preset: RulePresetDef, index: number) => {
+                  Column() {
+                    Row({ space: 10 }) {
+                      Column({ space: 3 }) {
+                        Text(Strings.t(preset.labelKey))
+                          .fontSize(this.theme.scaled(16))
+                          .fontColor(this.theme.colors.onSurface)
+                          .fontFamily(this.theme.fontFamily)
+                          .width('100%')
+                        ForEach(preset.rawRules, (raw: string) => {
+                          Text(raw)
+                            .fontSize(this.theme.scaled(12))
+                            .fontFamily('monospace')
+                            .fontColor(this.theme.colors.onSurfaceVariant)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            .width('100%')
+                        }, (raw: string) => raw)
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+                      if (this.presetSelected.indexOf(preset.key) >= 0) {
+                        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+                      }
+                    }
+                    .width('100%')
+                    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                    .alignItems(VerticalAlign.Center)
+                    .onClick(() => {
+                      this.togglePreset(preset.key);
+                    })
+
+                    if (index < RULE_PRESETS.length - 1) {
+                      Divider()
+                        .color(this.theme.colors.outlineVariant)
+                        .strokeWidth(0.5)
+                    }
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  if (this.presetSelected.indexOf(preset.key) >= 0) {
-                    Text('✓')
-                      .fontSize(this.theme.scaled(16))
-                      .fontColor(this.theme.colors.primary)
-                  }
-                }
-                .width('100%')
-                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                .alignItems(VerticalAlign.Center)
-                .onClick(() => {
-                  this.togglePreset(preset.key);
-                })
-              }, (preset: RulePresetDef) => preset.key)
+                }, (preset: RulePresetDef) => preset.key)
+              }
+              .width('100%')
             }
-            .width('100%')
           }
           .width('100%')
           .scrollBar(BarState.Off)
@@ -821,7 +924,7 @@ export struct RuleFormPage {
             .justifyContent(FlexAlign.Center)
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: 16 })
+          .padding({ top: 12, bottom: 8 })
         }
         .width('100%')
       }
