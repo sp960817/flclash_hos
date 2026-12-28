@@ -869,6 +869,16 @@ await sessionCheck('owner publishes only after successful init', async core => {
   ok(await ready);
   eq(publications, ['/home']);
 });
+await sessionCheck('whole and compose apply inherit the official three-minute timeout', async core => {
+  const calls = [];
+  core.rpc.call = async (method, params, timeout) => {
+    calls.push([method, Object.keys(params.source)[0], timeout]);
+    return {};
+  };
+  await core.applyConfig('/home/profile.yaml', {});
+  await core.applyCompose({ profileId: 9 }, {});
+  eq(calls, [['config.apply', 'whole', 180000], ['config.apply', 'compose', 180000]]);
+});
 await sessionCheck('apply hooks affect compose and leave preview unchanged', async core => {
   const { ready, rpc } = await connect(core);
   ok(await ready);
