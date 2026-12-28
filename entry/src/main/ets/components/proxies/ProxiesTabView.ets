@@ -107,6 +107,10 @@ export struct ProxiesTabView {
     return this.rev >= 0 ? this.ps.style.iconStyle : 'filled';
   }
 
+  private layout(): string {
+    return this.rev >= 0 ? this.ps.style.layout : 'standard';
+  }
+
   private headerLine(name: string): string {
     const now: string = this.groupNow(name);
     const type: string = this.groupType(name);
@@ -207,6 +211,7 @@ export struct ProxiesTabView {
                 selected: this.groupNow(this.activeName()) === node.name,
                 cardType: this.cardType(),
                 iconStyle: this.iconStyle(),
+                layout: this.layout(),
                 delay: this.delayOf(node.name),
                 hasDelay: this.hasDelay(node.name),
                 testing: this.isTesting(node.name),

@@ -104,6 +104,10 @@ export struct ProxiesListView {
     return this.rev >= 0 ? this.ps.style.iconStyle : 'filled';
   }
 
+  private layout(): string {
+    return this.rev >= 0 ? this.ps.style.layout : 'standard';
+  }
+
   build() {
     List({ space: 10 }) {
       ForEach(this.groupsList(), (g: ProxyGroup) => {
@@ -188,6 +192,7 @@ export struct ProxiesListView {
                       selected: this.groupNow(g.name) === node.name,
                       cardType: this.cardType(),
                       iconStyle: this.iconStyle(),
+                      layout: this.layout(),
                       delay: this.delayOf(node.name),
                       hasDelay: this.hasDelay(node.name),
                       testing: this.isTesting(node.name),

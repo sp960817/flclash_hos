@@ -16,12 +16,14 @@
  *     active group, search text.
  *
  * Every mutation bumps `revision` and calls host.requestRender() so views
- * subscribed through AppStore.subscribe() re-read the fields (pass `rev` down
- * to child components to make ArkUI re-render them).
+ * subscribed through AppStore.subscribe() mirror `revision` into their own
+ * @State and re-read the fields (see ProxiesView / ProxiesTabView /
+ * ProxiesListView / ProvidersPanel).
  */
 import { AppStore } from '../AppStore';
 import { FeatureHost, FeatureState } from './FeatureState';
 import { SettingsStore } from '../SettingsStore';
+import { K, Strings } from '../Strings';
 import { ProxyApi, rpcErrorMessage } from '../ProxyApi';
 import {
   DelayRunEvent,
@@ -137,6 +139,11 @@ export class ProxiesState extends FeatureState {
     this.testingGroups.clear();
     this.delayRunning = false;
     this.delayRunLabel = '';
+    if (this.host !== null) {
+      // Drop the delay.run watch definition too, otherwise ConcordCore would
+      // re-open it on the next handshake and re-run the whole batch.
+      this.host.core.unwatch('delayRun');
+    }
     this.render();
   }
 
@@ -460,14 +467,35 @@ export class ProxiesState extends FeatureState {
 
   // ---- selection (proxy.select) -------------------------------------------
 
+  /**
+   * Mirrors FlClash `selectGroupProxy` (views/proxies/card.dart):
+   *  - Selector groups: pick the tapped member;
+   *  - computed groups (URLTest / Fallback / Smart): tap pins the member as
+   *    the preferred one, tapping the pinned member clears the pin (`proxy: ''`);
+   *  - any other group kind: not selectable (notSelectedTip banner).
+   */
   async select(groupName: string, proxyName: string): Promise<void> {
     this.lastMessage = '';
     if (!this.connected) {
       this.render();
       return;
     }
+    const g: ProxyGroup | null = this.findGroup(groupName);
+    const t: string = g !== null ? g.type.toLowerCase() : '';
+    const isSelector: boolean = t === 'selector' || t === 'select';
+    const isComputed: boolean = t === 'urltest' || t === 'url-test' || t === 'fallback' || t === 'smart';
+    if (!isSelector && !isComputed) {
+      this.lastMessage = Strings.t(K.notSelectedTip);
+      this.render();
+      return;
+    }
+    let target: string = proxyName;
+    if (isComputed) {
+      const now: string = g !== null && g.now !== undefined ? g.now : '';
+      target = now === proxyName ? '' : proxyName;
+    }
     try {
-      await ProxyApi.get().select(groupName, proxyName);
+      await ProxyApi.get().select(groupName, target);
     } catch (err) {
       this.lastMessage = rpcErrorMessage(err, 'proxy.select failed');
     }

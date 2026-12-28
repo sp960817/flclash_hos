@@ -27,6 +27,7 @@ export struct ProxyNodeCard {
   @Prop selected: boolean = false;
   @Prop cardType: string = 'standard';
   @Prop iconStyle: string = 'filled';
+  @Prop layout: string = 'standard';
   /** Latency in ms: >0 ms, -1 timeout, -2 failure; valid only when hasDelay. */
   @Prop delay: number = 0;
   @Prop hasDelay: boolean = false;
@@ -49,7 +50,25 @@ export struct ProxyNodeCard {
   }
 
   private cardPadding(): number {
-    return this.cardType === 'compact' ? 8 : 12;
+    const base: number = this.cardType === 'compact' ? 8 : 12;
+    if (this.layout === 'tight') {
+      return base - 2;
+    }
+    if (this.layout === 'loose') {
+      return base + 2;
+    }
+    return base;
+  }
+
+  /** Vertical rhythm between cards: ProxiesLayout tight/standard/loose. */
+  private cardGap(): number {
+    if (this.layout === 'tight') {
+      return 4;
+    }
+    if (this.layout === 'loose') {
+      return 12;
+    }
+    return 8;
   }
 
   private nameSize(): number {
@@ -195,7 +214,7 @@ export struct ProxyNodeCard {
     }
     .width(this.cardWidth())
     .padding(this.cardPadding())
-    .margin({ bottom: 8 })
+    .margin({ bottom: this.cardGap() })
     .borderRadius(this.cardType === 'compact' ? 12 : 14)
     .backgroundColor(this.cardBg())
     .border({ width: this.selected ? 1.5 : 1, color: this.selected ? this.theme.colors.primary : this.theme.colors.outlineVariant })
