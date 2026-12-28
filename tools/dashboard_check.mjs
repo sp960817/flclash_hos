@@ -127,3 +127,38 @@ const cards = ['WidgetCards','WidgetCards2'].flatMap(file =>
 assert.equal(cards.length,M.DASHBOARD_WIDGETS.length);
 for (const card of cards) assert.match(card,/this\.rev\b/,card.split(' ')[0]);
 console.log('PASS static check of stable list identity and revision reads in all '+cards.length+' cards');
+
+// Load the profile card's actual non-UI methods without an ArkUI runtime.
+const profile = source('components/dashboard/WidgetCards').split('export struct ProfilesCard')[1];
+const methods = profile.slice(profile.indexOf('@State applyingId'),profile.indexOf('  build()')).replaceAll('@State ', '');
+const {Card,app,profiles} = await import(moduleUrl(`
+  import {isEngineRunning} from '${core}';
+  export const app = {core:{isConnected:()=>app.online},online:false,selectedProfileId:'a',
+    engineStatus:{state:'stopped'},lastApplyError:''};
+  export const profiles = {lastError:()=>app.lastApplyError};
+  const ProfilesState = {ensure:()=>profiles}, cardStore = ()=>app;
+  const K = {running:'running',loading:'loading'}, Strings = {t:key=>key};
+  export class Card { ${methods} }
+`));
+const card = new Card();
+profiles.applyProfile = async id => { app.selectedProfileId=id; return false; };
+await card.pick({id:'b'});
+assert.equal(card.selectionLabel(),'✓');
+assert.equal(card.failureText(),'');
+app.online=true;
+assert.equal(card.selectionLabel(),'✓');
+app.engineStatus.state='running';
+app.lastApplyError='bad script';
+const applying = card.pick({id:'c'});
+assert.equal(card.selectionLabel(),'loading');
+await applying;
+assert.equal(card.failureText(),'bad script');
+assert.equal(card.selectionLabel(),'✓');
+app.lastApplyError='';
+assert.equal(card.failureText(),'');
+app.lastApplyError='bad script';
+profiles.applyProfile = async () => { app.lastApplyError=''; return true; };
+await card.pick({id:'c'});
+assert.equal(card.failureText(),'');
+assert.equal(card.selectionLabel(),'running');
+console.log('PASS profile offline selection, stopped engine, pending, script failure and same-profile retry');
