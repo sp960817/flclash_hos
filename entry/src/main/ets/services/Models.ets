@@ -1,9 +1,64 @@
 /**
- * Typed models mirroring the JSON-RPC 2.0 DTOs of FlClash v0.9.7
- * (lib/core/api/dto.dart in concord-net/FlClash).
+ * App-level model facade.
+ *
+ * The protocol DTOs and their pure parsers live in ./models/CoreModels
+ * (WS0 — mirror of concord 75f4014 schema/api.json); this file re-exports
+ * them for existing imports (`from '../services/Models'`) and keeps the
+ * small formatting helpers + device-local settings shape.
  */
+import { Traffic } from './models/CoreModels';
 
-export type CoreState = 'disconnected' | 'connecting' | 'connected' | 'error';
+export {
+  ConnectionCounter,
+  ConnectionDelta,
+  ConnectionEnd,
+  ConnectionFailure,
+  ConnectionInfo,
+  ConnectionItem,
+  ConnectionSnapshot,
+  ConnectionStats,
+  ConnectionTiming,
+  CoreEvent,
+  CoreState,
+  CoreStats,
+  CreditLedger,
+  DelayRecord,
+  DelayResult,
+  DelayRunEvent,
+  DnsEntry,
+  DnsStats,
+  EngineStatus,
+  GeneralState,
+  GeoStats,
+  GroupInfo,
+  LogEntry,
+  LogItem,
+  MeshLogin,
+  MeshStatus,
+  MitmStats,
+  NodeInfo,
+  ProcessStats,
+  ProxyDelta,
+  ProxyGroup,
+  ProxyGroups,
+  ProxyNode,
+  ProxyState,
+  RouteStamp,
+  RuleEntry,
+  RuleItem,
+  RuleStats,
+  RpcError,
+  RuntimeStats,
+  ScriptStats,
+  ServiceFault,
+  TailscaleStats,
+  Traffic,
+  TunState,
+  TunStats,
+  WarningInfo,
+  WatchEventBatch,
+  WatchOpen
+} from './models/CoreModels';
 
 export interface ProfileItem {
   id: string;
@@ -16,74 +71,13 @@ export interface ProfileItem {
   updatedAt: number;
 }
 
-export interface ProxyNode {
-  name: string;
-  type: string;
-  delay?: number;
-  alive?: boolean;
-  selected?: boolean;
-}
-
-export interface ProxyGroup {
-  name: string;
-  type: string;
-  now?: string;
-  nodes: ProxyNode[];
-}
-
-export interface RuleItem {
-  index: number;
-  type: string;
-  payload: string;
-  proxy: string;
-}
-
-export interface ConnectionItem {
-  id: string;
-  host: string;
-  destinationIP?: string;
-  destinationPort: string;
-  network: string;
-  type: string;
-  rule: string;
-  rulePayload: string;
-  proxyName?: string;
-  chains?: string[];
-  upload: number;
-  download: number;
-  start: string;
-}
-
-export interface LogItem {
-  time: number;
-  /** 'debug' | 'info' | 'warning' | 'error' */
-  level: string;
-  message: string;
-}
-
+/** Legacy traffic row read by components/DashboardView.ets (up/down + ts). */
 export interface TrafficSample {
   up: number;
   down: number;
+  totalUp: number;
+  totalDown: number;
   ts: number;
-}
-
-export interface EngineState {
-  running: boolean;
-  mode?: string;
-}
-
-export interface CoreStats {
-  uptimeMs?: number;
-  memoryBytes?: number;
-  connections?: number;
-}
-
-export interface GeneralState {
-  tun?: boolean;
-  dns?: string;
-  port?: number;
-  mode?: string;
-  raw?: string;
 }
 
 /** App-level settings kept on device (Settings page). */
@@ -98,33 +92,14 @@ export interface AppSettings {
   ipv6Enabled: boolean;
 }
 
-export class RpcError extends Error {
-  code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = 'RpcError';
-    this.code = code;
-  }
-}
-
-export function parseTraffic(obj: Record<string, Object>): TrafficSample {
-  let upRaw = obj['up'];
-  if (upRaw === undefined) {
-    upRaw = obj['upload'];
-  }
-  let downRaw = obj['down'];
-  if (downRaw === undefined) {
-    downRaw = obj['download'];
-  }
-  let tsRaw = obj['ts'];
-  if (tsRaw === undefined) {
-    tsRaw = Date.now();
-  }
-  const up = Number(upRaw === undefined ? 0 : upRaw);
-  const down = Number(downRaw === undefined ? 0 : downRaw);
-  const ts = Number(tsRaw);
-  return { up: isFinite(up) ? up : 0, down: isFinite(down) ? down : 0, ts: ts };
+export function trafficSampleOf(traffic: Traffic, ts: number): TrafficSample {
+  return {
+    up: traffic.up,
+    down: traffic.down,
+    totalUp: traffic.totalUp,
+    totalDown: traffic.totalDown,
+    ts: ts
+  };
 }
 
 export function formatBytes(bytes: number): string {
@@ -153,3 +128,4 @@ export function formatTime(ts: number): string {
   const d = new Date(ts);
   return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
+
