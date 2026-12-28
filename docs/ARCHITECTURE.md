@@ -1,6 +1,9 @@
 # Architecture — FlClash for HarmonyOS NEXT
 
 > WS0 (core protocol rewrite + single-core session + feature hooks) updated sections 2–8.
+> INT1 merged WS0 + WS1 into main and unified the sub-page routing on `SubPageRegistry`
+> (§6.3). Shell/theme/i18n/UI kit (WS1) live in `components/Shell.ets`, `services/ThemeManager.ets`,
+> `services/Strings.ets` + `services/l10n/*`.
 > Everything here is compile-verified and protocol-checked against concord `75f4014`; no
 > device run yet (see §9).
 
@@ -211,19 +214,54 @@ Rules: features never edit `AppStore.ets`; `registerFeature` is idempotent per k
 local↔extension hand-over), so features re-fetch with `request()` when needed. `AppStore` also
 exposes `getFeature(key)`, `unregisterFeature(key)`.
 
-### 6.3 `pages/SubPages.ets` — append-only route manifest
+### 6.3 `pages/SubPages.ets` — append-only sub-page registration (single route system)
 
-`SUB_PAGES: SubPageRoute[]` (`{key, title, builder, parent?}`) plus `findSubPage(key)`. WS1's
-Index.ets renders the stack from it; each workstream delivers a component and the integration
-thread appends one entry at the END of `SUB_PAGES`. Never reorder or edit existing entries.
+Canonical registry: **`services/SubPageRegistry.ets`** (WS1) — `registerRoute(id, titleKey,
+builder, icon)` where `builder` is `WrappedBuilder<[SubPageArg]>`, `titleKey` a `K.*` from
+`services/Strings.ets`, `icon` a `Resource | null`. `components/Shell.ets` owns the sub-page
+stack and renders `SubPageRegistry.get().get(id)` (title via `Strings.t(titleKey)`, body via
+`builder.builder(SubPageArg)`, or a "coming soon" placeholder when `builder` is null).
+`components/SubPageBuilders.ets` registers the shell's built-in routes (`requests`, `resources`,
+`logs`, `usage`, `settings`, `theme`, `language`, `rules`) in `registerBuiltInPages()`.
+(WS0's former `SUB_PAGES`/`findSubPage` array was removed during INT1 — do not reintroduce it.)
+
+Startup order (Shell.aboutToAppear): `registerBuiltInPages()` → `registerAppSubPages()`
+(`pages/SubPages.ets`). Re-registering an id replaces the entry, so a workstream may also fill a
+built-in placeholder by registering the same id (e.g. `usage`, `resources`).
+
+**Recipe for a workstream — APPEND-ONLY, one block per WS at the END of
+`registerAppSubPages()`, never edit or reorder earlier blocks:**
+
+1. In your own component file export a global `@Builder` taking `SubPageArg`:
+
+   ```ts
+   @Builder
+   export function generalPageBuilder(_arg: SubPageArg) {
+     GeneralPage()
+   }
+   ```
+
+2. Import the builder in `pages/SubPages.ets` and append one line:
+
+   ```ts
+   SubPageRegistry.get().registerRoute('general', K.general,
+       wrapBuilder(generalPageBuilder), $r('app.media.ic_settings'));
+   ```
+
+   `'general'` is the route id pushed via `Shell.push(route)` / `ToolsPlaceholder` /
+   `MoreSheet` `onSelect`; `K.general` must exist in `services/Strings.ets` (the string table is
+   generated from FlClash v0.9.7 l10n by `tools/gen_l10n.py`).
+
+No other file changes are needed to expose a sub-page (no edits to `Shell.ets`,
+`Index.ets`, or `SubPageBuilders.ets`).
 
 ### 6.4 Ownership
 
 | File | Owner |
 | --- | --- |
-| `services/JsonRpc.ets`, `ConcordCore.ets`, `Models.ets`, `models/CoreModels.ets`, `AppStore.ets`, `CoreSession.ets`, `VpnManager.ets`, `state/FeatureState.ets`, `pages/SubPages.ets`, `vpnextension/VpnExtension.ets`, `entryability/EntryAbility.ets`, `entry/src/main/cpp/*` | WS0 (done; later WS do not edit — use §6.1–6.3) |
-| `services/SettingsStore.ets` | WS1 (not created by WS0) |
-| `pages/Index.ets`, `resources/**/string.json`, `components/Shell.ets` | WS1 |
+| `services/JsonRpc.ets`, `ConcordCore.ets`, `Models.ets`, `models/CoreModels.ets`, `AppStore.ets`, `CoreSession.ets`, `VpnManager.ets`, `state/FeatureState.ets`, `vpnextension/VpnExtension.ets`, `entryability/EntryAbility.ets`, `entry/src/main/cpp/*` | WS0 (done; later WS do not edit — use §6.1–6.3) |
+| `pages/SubPages.ets` | integration thread (append-only by each WS — §6.3) |
+| `services/SubPageRegistry.ets`, `SubPageBuilders.ets`, `Shell.ets`, `MoreSheet.ets`, `ToolsPlaceholder.ets`, `ThemePage.ets`, `LanguagePage.ets`, `components/common/*`, `services/ThemeManager.ets`, `SettingsStore.ets`, `Strings.ets`, `l10n/*`, `pages/Index.ets`, `resources/**/{string,color}.json`, `resources/base/media/*`, `AppScope/**`, `tools/gen_*.{py,swift}` | WS1 (done) |
 | `components/{Dashboard,Proxies,Profiles,Rules,Connections,Logs,Settings}View.ets` | WS6/WS4/WS3/WS5/WS2 rewrites |
 
 ## 7. NAPI bridge (`entry/src/main/cpp/napi_init.cpp`)
@@ -267,8 +305,10 @@ See §2 for the order. Details:
 
 ## 9. Verification boundary
 
-- `bash scripts/build-hap.sh` → **BUILD SUCCESSFUL**, `entry/build/default/outputs/default/entry-default-unsigned.hap`
-  (~34.7 MB) containing `libs/arm64-v8a/{libconcord.so, libconcordbridge.so, libc++_shared.so}`.
+- `bash scripts/build-hap.sh` → **BUILD SUCCESSFUL** (after WS0 + WS1 merged into main, INT1),
+  `entry/build/default/outputs/default/entry-default-unsigned.hap` (36,007,565 bytes ≈ 34.3 MiB;
+  sha256 `63120e56…d73b5`) containing `libs/arm64-v8a/{libconcord.so, libconcordbridge.so,
+  libc++_shared.so}`, `resources.index`, `ets/modules.abc`.
 - `node tools/protocol_check.mjs` → 43 checks over `services/models/CoreModels.ets` using concord's
   own wire samples (`crates/rpc/tests/rpc.rs`, `crates/ipc/tests/socket.rs`,
   `crates/proto/src/tests.rs`, `crates/controller/src/shapes.rs`): watch open `{sub, snapshot}`,

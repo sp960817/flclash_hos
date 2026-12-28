@@ -13,6 +13,7 @@ import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { SubPageArg, SubPageEntry, SubPageRegistry } from '../services/SubPageRegistry';
 import { registerBuiltInPages } from './SubPageBuilders';
+import { registerAppSubPages } from '../pages/SubPages';
 import { MoreSheet } from './MoreSheet';
 import { ToolsPlaceholder, ToolsPlaceholderParams } from './ToolsPlaceholder';
 import { DashboardView } from './DashboardView';
@@ -61,6 +62,7 @@ export struct Shell {
   aboutToAppear(): void {
     this.bootTheme();
     registerBuiltInPages();
+    registerAppSubPages();
     ShellBack.set(() => this.handleBack());
   }
 

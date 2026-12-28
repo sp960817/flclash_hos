@@ -1,10 +1,12 @@
 /**
  * Built-in sub-page routes for the shell + the registration entry point.
  *
- * Later workstreams add their routes the same way (import a component, write
- * a global @Builder wrapper, call SubPageRegistry.get().registerRoute(...)).
- * Integration may call registerBuiltInPages() and then append its own routes
- * (or just call these from pages/SubPages.ets).
+ * Shell.aboutToAppear() calls registerBuiltInPages() and then
+ * registerAppSubPages() (pages/SubPages.ets). Later workstreams add their own
+ * routes in pages/SubPages.ets — append a builder + one
+ * SubPageRegistry.get().registerRoute(id, titleKey, wrapBuilder(builder), icon)
+ * line there (see the recipe in that file / docs/ARCHITECTURE.md §6.3); do not
+ * edit this file.
  */
 import { SubPageArg, SubPageRegistry } from '../services/SubPageRegistry';
 import { Strings, K } from '../services/Strings';
