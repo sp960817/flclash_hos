@@ -1,5 +1,6 @@
 {
   "string": [
+    {"name": "permission_keep_alive", "value": "使用模糊定位辅助 VPN 在后台运行"},
     {"name": "app_name", "value": "FlClash"},
     {"name": "module_desc", "value": "FlClash 鸿蒙原生客户端"},
     {"name": "vpn_reason", "value": "用于建立 VPN 连接并接管设备流量"},

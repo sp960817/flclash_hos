@@ -1,3 +1,4 @@
+import { locationKeepAlive } from '../services/LocationKeepAlive';
 import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { AppStore } from '../services/AppStore';
@@ -16,9 +17,11 @@ export default class EntryAbility extends UIAbility {
     // Integration: WS2 OverrideState → WS3 RecipeHooks override provider.
     // Call after init() has bound filesDir so OverrideState loads overrides.json.
     installIntegrationHooks();
+    locationKeepAlive.bind(this.context);
   }
 
   onForeground(): void {
+    locationKeepAlive.setForeground(true);
     AppStorage.setOrCreate('appForeground', true);
     // Follow the extension's session file right away after returning to the app.
     AppStore.get().syncCoreOwner().catch(() => {
@@ -27,7 +30,12 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    locationKeepAlive.setForeground(false);
     AppStorage.setOrCreate('appForeground', false);
+  }
+
+  onDestroy(): void {
+    locationKeepAlive.destroy();
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {

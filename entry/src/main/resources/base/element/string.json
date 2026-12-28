@@ -1,5 +1,6 @@
 {
   "string": [
+    {"name": "permission_keep_alive", "value": "Use approximate location to help keep the VPN running in the background"},
     {"name": "app_name", "value": "FlClash"},
     {"name": "module_desc", "value": "FlClash native client for HarmonyOS"},
     {"name": "vpn_reason", "value": "Used to establish the VPN connection and route device traffic"},

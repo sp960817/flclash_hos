@@ -24,6 +24,7 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:window_background",
         "exported": true,
+        "backgroundModes": ["location"],
         "launchType": "singleton",
         "skills": [
           {
@@ -44,6 +45,11 @@
     ],
     "requestPermissions": [
       {"name": "ohos.permission.INTERNET"},
+      {
+        "name": "ohos.permission.APPROXIMATELY_LOCATION",
+        "reason": "$string:permission_keep_alive",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
       {"name": "ohos.permission.GET_NETWORK_INFO"},
       {"name": "ohos.permission.KEEP_BACKGROUND_RUNNING"},
       {

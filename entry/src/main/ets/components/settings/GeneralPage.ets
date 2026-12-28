@@ -26,6 +26,7 @@
 import { ThemeManager, ThemeRadius, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
+import { locationKeepAlive } from '../../services/LocationKeepAlive';
 import { SettingsState } from '../../services/state/SettingsState';
 import { OverrideState, OVERRIDE_DEFAULT_PROFILE } from '../../services/state/OverrideState';
 import { OverrideKeySpec, generalOverrideSpecs, DELAY_TEST_TIMEOUT_OPTIONS, corsPatchOf }
@@ -56,6 +57,9 @@ export struct GeneralPage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop profileId: string = '';
+  @StorageProp('locationKeepAlive') keepAlive: boolean = false;
+  @StorageProp('locationKeepAlivePending') keepPending: boolean = false;
+  @StorageProp('locationKeepAliveStatus') keepStatus: string = '';
   @State rev: number = 0;
   @State connected: boolean = false;
   @State mixedPort: number = 0;
@@ -423,6 +427,16 @@ export struct GeneralPage {
           isOn: this.state.autoRun,
           onToggle: (v: boolean) => {
             this.state.setAutoRun(v);
+          }
+        })
+        SettingsDivider()
+        SettingsToggleRow({
+          title: Strings.t('keepAliveTitle'),
+          subtitle: Strings.t(this.keepStatus || 'keepAliveHint'),
+          isOn: this.keepAlive || this.keepPending,
+          interactive: !this.keepPending,
+          onToggle: (v: boolean) => {
+            locationKeepAlive.toggle(v);
           }
         })
         SettingsDivider()
