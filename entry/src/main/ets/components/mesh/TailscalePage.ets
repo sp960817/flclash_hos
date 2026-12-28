@@ -39,6 +39,8 @@ export struct TailscalePage {
   @State revision: number = 0;
   @State enable: boolean = false;
   @State hostname: string = '';
+  @State identityDirty: boolean = false;
+  @State applyError: string = '';
   @State authKey: string = '';
   @State controlUrl: string = '';
   @State ephemeral: boolean = false;
@@ -83,9 +85,12 @@ export struct TailscalePage {
     const s: TailscaleSettings = mesh.settings;
     this.revision = mesh.revision;
     this.enable = s.enable;
-    this.hostname = s.hostname;
-    this.authKey = s.authKey;
-    this.controlUrl = s.controlUrl;
+    if (!this.identityDirty) {
+      this.hostname = s.hostname;
+      this.authKey = s.authKey;
+      this.controlUrl = s.controlUrl;
+    }
+    this.applyError = mesh.applyError;
     this.ephemeral = s.ephemeral;
     this.acceptRoutes = s.acceptRoutes;
     this.exitNodeAllowLanAccess = s.exitNodeAllowLanAccess;
@@ -108,6 +113,12 @@ export struct TailscalePage {
     }
     if (!mesh.coreConnected) {
       return Strings.t(K.tailnetIdle);
+    }
+    if (mesh.inboundBusy) {
+      return Strings.t(K.connecting);
+    }
+    if (mesh.watchError !== '' || mesh.applyError !== '') {
+      return Strings.t(K.tailnetFailed);
     }
     const st = mesh.status;
     if (st === null) {
@@ -135,6 +146,34 @@ export struct TailscalePage {
     const next: TailscaleSettings = this.mesh().settings.copy();
     edit(next);
     this.mesh().setSettings(next);
+  }
+
+  private identityValid(): boolean {
+    return isValidHostname(this.hostname) && isValidControlUrl(this.controlUrl);
+  }
+
+  @Builder
+  saveIdentityButton() {
+    if (this.identityDirty) {
+      Row() {
+        ActionButton({
+          label: Strings.t(K.save),
+          variant: 'tonal',
+          isEnabled: this.identityValid() && !this.inboundBusy,
+          onTap: () => {
+            this.identityDirty = false;
+            this.applyEdit((s: TailscaleSettings) => {
+              s.hostname = this.hostname.trim();
+              s.authKey = this.authKey.trim();
+              s.controlUrl = this.controlUrl.trim();
+            });
+            this.sync();
+          }
+        })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.End)
+    }
   }
 
   private hostnameHint(): string {
@@ -234,6 +273,15 @@ export struct TailscalePage {
           this.statusViewHeader()
           TailscaleStatusPanel()
         } else {
+          if (this.applyError !== '') {
+            ListRow({
+              title: this.applyError,
+              value: Strings.t(K.retry),
+              onTap: () => {
+                this.mesh().applySettings();
+              }
+            })
+          }
           if (this.actionError !== '') {
             Column() {
               Card({ fill: 'container', inset: 12 }) {
@@ -297,11 +345,11 @@ export struct TailscalePage {
                 placeholder: Strings.t(K.optional),
                 hint: this.hostnameHint(),
                 onTextChange: (value: string) => {
-                  this.applyEdit((s: TailscaleSettings) => {
-                    s.hostname = value.trim();
-                  });
+                  this.identityDirty = true;
+                  this.hostname = value;
                 }
               })
+              this.saveIdentityButton()
               Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
               SwitchRow({
                 title: Strings.t(K.ephemeralDevice),
@@ -399,9 +447,8 @@ export struct TailscalePage {
                 hint: Strings.t(K.optional),
                 masked: true,
                 onTextChange: (value: string) => {
-                  this.applyEdit((s: TailscaleSettings) => {
-                    s.authKey = value.trim();
-                  });
+                  this.identityDirty = true;
+                  this.authKey = value;
                 }
               })
               Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
@@ -411,11 +458,11 @@ export struct TailscalePage {
                 placeholder: Strings.t(K.tailnetOfficial),
                 hint: this.controlUrlHint(),
                 onTextChange: (value: string) => {
-                  this.applyEdit((s: TailscaleSettings) => {
-                    s.controlUrl = value.trim();
-                  });
+                  this.identityDirty = true;
+                  this.controlUrl = value;
                 }
               })
+              this.saveIdentityButton()
             }
             .width('100%')
           }

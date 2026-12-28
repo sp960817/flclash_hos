@@ -13,6 +13,7 @@
  * "core disconnected" state instead of stale data.
  */
 import { AppStore } from '../AppStore';
+import { Strings, K } from '../Strings';
 import { ConcordCore } from '../ConcordCore';
 import { FeatureHost, FeatureState } from './FeatureState';
 import { MeshStatus } from '../models/CoreModels';
@@ -34,6 +35,14 @@ export class MeshState extends FeatureState {
   private host: FeatureHost | null = null;
   private loginTimer: number = -1;
 
+  private generation: number = 0;
+  private opening: Promise<boolean> | null = null;
+  private readId: number = 0;
+  private eventId: number = 0;
+  private editId: number = 0;
+  private applyQueue: Promise<boolean> = Promise.resolve(true);
+  applyError: string = '';
+
   /** Persisted Tailscale form values. */
   settings: TailscaleSettings = new TailscaleSettings();
   /** Latest mesh.watch snapshot/event or mesh.status reply. */
@@ -42,14 +51,14 @@ export class MeshState extends FeatureState {
   coreConnected: boolean = false;
   /** Last mesh.watch / mesh.status read error ('' when ok). */
   watchError: string = '';
-  /** Last action error (login/logout/exit node/inbound apply/refresh). */
+  /** Last action error (login/logout/exit node). */
   lastError: string = '';
   /** mesh.login was sent and the login link has not arrived yet. */
   loginPending: boolean = false;
   /** A mesh.setExitNode call is in flight; label shown as "Switching to …". */
   exitPendingLabel: string = '';
   exiting: boolean = false;
-  /** tailscaleInbound config.apply is in flight. */
+  /** Active recipe config.apply is in flight. */
   inboundBusy: boolean = false;
   /** Peer address whose mesh.ping is in flight. */
   pingBusyAddr: string = '';
@@ -80,12 +89,17 @@ export class MeshState extends FeatureState {
     this.host = host;
     this.settings = TailscaleSettings.load();
     host.core.onMesh((status: MeshStatus) => {
-      this.onStatus(status);
+      if (this.isLive() && (status.network === MeshApi.NETWORK || status.network === '')) {
+        this.eventId++;
+        this.onStatus(status);
+      }
     });
   }
 
   onCoreConnected(): void {
+    this.settings = TailscaleSettings.load();
     this.coreConnected = true;
+    this.applyError = '';
     this.watchError = '';
     this.lastError = '';
     this.refresh();
@@ -93,15 +107,32 @@ export class MeshState extends FeatureState {
 
   onCoreDisconnected(): void {
     this.coreConnected = false;
-    this.status = null;
-    this.loginPending = false;
+    this.editId++;
     this.inboundBusy = false;
-    this.pingBusyAddr = '';
+    this.resetNetwork();
     this.render();
   }
 
-  dispose(): void {
+  private resetNetwork(): void {
+    this.generation++;
+    this.readId++;
+    this.opening = null;
+    this.status = null;
+    AppStore.get().meshStatus = null;
+    this.watchError = '';
+    this.loginPending = false;
     this.clearLoginTimer();
+    this.exiting = false;
+    this.exitPendingLabel = '';
+    this.pingBusyAddr = '';
+    this.pingResults.clear();
+    this.pingErrors.clear();
+    ConcordCore.get().unwatch('mesh');
+  }
+
+  dispose(): void {
+    this.host = null;
+    this.onCoreDisconnected();
   }
 
   // ---- derived views ------------------------------------------------------
@@ -136,107 +167,170 @@ export class MeshState extends FeatureState {
   // ---- watch / refresh ----------------------------------------------------
 
   private onStatus(status: MeshStatus): void {
+    const fetching = this.status !== null && this.status.login.state === 'fetching';
     this.status = status;
-    if (status.state !== 'needsLogin') {
+    AppStore.get().meshStatus = status;
+    if (status.state !== 'needsLogin' || status.login.state === 'ready' || status.login.state === 'failed') {
       this.loginPending = false;
       this.clearLoginTimer();
-    } else if (status.login.state !== 'fetching') {
-      this.loginPending = false;
-      this.clearLoginTimer();
+    }
+    if (!fetching && status.state === 'needsLogin' && status.login.state === 'fetching' && !this.loginPending) {
+      this.loginPending = true;
+      this.armLoginTimer();
     }
     this.watchError = '';
     this.render();
   }
 
-  /** Re-opens mesh.watch (when enabled) and reads mesh.status. */
+  private async openWatch(core: ConcordCore): Promise<boolean> {
+    if (this.opening === null) {
+      this.opening = core.watchMesh(MeshApi.NETWORK);
+    }
+    const pending = this.opening;
+    try {
+      return await pending;
+    } finally {
+      if (this.opening === pending) {
+        this.opening = null;
+      }
+    }
+  }
+
   async refresh(): Promise<void> {
     const core: ConcordCore = ConcordCore.get();
-    if (!core.isConnected() || this.host === null) {
-      this.status = null;
+    if (!this.isLive() || !core.isConnected() || this.host === null || this.inboundBusy) {
       this.render();
       return;
     }
+    const read = ++this.readId;
+    const event = this.eventId;
+    let watching = false;
     try {
-      if (this.settings.enable) {
-        await core.watchMesh(MeshApi.NETWORK);
-      }
-      const st: MeshStatus | null = await MeshApi.status();
-      if (st !== null) {
-        this.status = st;
-        if (st.state !== 'needsLogin') {
-          this.loginPending = false;
-          this.clearLoginTimer();
-        }
-      }
-      this.watchError = '';
+      watching = await this.openWatch(core);
     } catch (err) {
-      this.watchError = MeshApi.errorMessage(err as Object);
+      // A one-shot read can still supply useful status.
+    }
+    if (read !== this.readId) {
+      return;
+    }
+    if (this.eventId === event) {
+      try {
+        const st = await MeshApi.status();
+        if (read !== this.readId || event !== this.eventId) {
+          return;
+        }
+        if (st !== null && st.state !== '' && (st.network === MeshApi.NETWORK || st.network === '')) {
+          this.onStatus(st);
+        } else {
+          this.watchError = Strings.t(K.tailnetWatchFailed);
+        }
+      } catch (err) {
+        if (read !== this.readId || event !== this.eventId) {
+          return;
+        }
+        this.watchError = Strings.t(K.tailnetWatchFailed);
+      }
+    }
+    if (!watching) {
+      this.watchError = Strings.t(K.tailnetWatchFailed);
     }
     this.render();
   }
 
   // ---- settings -----------------------------------------------------------
 
-  /**
-   * Persists `next`; when the inbound table changed and the core is connected,
-   * re-applies the selected profile with the new tailscaleInbound. Enable /
-   * identity changes only re-open the watch here — the `mesh.tailscale` block
-   * itself belongs to the profile compose (toCoreParams()) a profile apply sends.
-   */
   async setSettings(next: TailscaleSettings): Promise<boolean> {
-    const prev: TailscaleSettings = this.settings;
-    const inboundChanged: boolean = !prev.sameInbound(next);
-    const enableChanged: boolean = prev.enable !== next.enable;
+    const prev = this.settings;
+    const identity = prev.enable !== next.enable || prev.hostname !== next.hostname ||
+      prev.authKey !== next.authKey || prev.controlUrl !== next.controlUrl || prev.ephemeral !== next.ephemeral;
+    const routing = prev.acceptRoutes !== next.acceptRoutes || prev.exitNode !== next.exitNode ||
+      prev.exitNodeAllowLanAccess !== next.exitNodeAllowLanAccess;
+    const ports = !prev.sameInbound(next);
+    if (!identity && !routing && !ports) {
+      if (this.applyError !== '') {
+        return this.applySettings();
+      }
+      if (this.inboundBusy) {
+        return this.applyQueue;
+      }
+      return true;
+    }
+    // IntegrationHooks reads the device patch synchronously from SettingsStore.
     this.settings = next.copy();
     this.settings.save();
     this.lastError = '';
-    if (enableChanged) {
-      this.status = null;
-      if (!this.settings.enable) {
-        this.loginPending = false;
-        this.clearLoginTimer();
-        if (this.coreConnected) {
-          ConcordCore.get().unwatch('mesh');
-        }
-      }
+    if (identity) {
+      this.resetNetwork();
     }
-    if (inboundChanged && this.coreConnected) {
-      this.inboundBusy = true;
+    if (!this.coreConnected || (!next.enable && !prev.enable && !ports && !this.inboundBusy)) {
       this.render();
-      try {
-        await MeshApi.applyTailscaleInbound(this.settings.inboundTcp, this.settings.inboundUdp);
-      } catch (err) {
-        this.lastError = MeshApi.errorMessage(err as Object);
+      return true;
+    }
+    return this.applySettings();
+  }
+
+  /** Serialize config.apply and skip superseded edits waiting in the queue. */
+  applySettings(): Promise<boolean> {
+    if (!this.coreConnected) {
+      return Promise.resolve(false);
+    }
+    const edit = ++this.editId;
+    this.readId++;
+    this.inboundBusy = true;
+    this.applyError = '';
+    this.applyQueue = this.applyQueue.then(() => this.applyLatest(edit));
+    this.render();
+    return this.applyQueue;
+  }
+
+  private async applyLatest(edit: number): Promise<boolean> {
+    if (edit !== this.editId) {
+      return false;
+    }
+    let failure = '';
+    try {
+      const ok = await MeshApi.applyTailscaleInbound(this.settings.inboundTcp, this.settings.inboundUdp);
+      if (!ok) {
+        failure = Strings.t(K.tailnetProxyNoProfile);
       }
-      this.inboundBusy = false;
+    } catch (err) {
+      // A compose error may echo the full patch, including credentials.
+      failure = Strings.t(K.failedItem, [Strings.t(K.applyNow), Strings.t(K.tailnetFailed)]);
     }
-    if (enableChanged || inboundChanged) {
-      await this.refresh();
-    } else {
-      this.render();
+    if (edit !== this.editId) {
+      return false;
     }
-    return this.lastError === '';
+    this.inboundBusy = false;
+    this.applyError = failure;
+    this.render();
+    this.refresh();
+    return failure === '';
   }
 
   // ---- actions ------------------------------------------------------------
 
   /** mesh.login {network} — the link arrives in status.login {state:"ready", url}. */
   async signIn(): Promise<void> {
-    if (!this.coreConnected || this.loginPending) {
+    if (!this.isLive() || this.inboundBusy || this.loginPending) {
       return;
     }
     const st: MeshStatus | null = this.status;
     if (st === null || st.state !== 'needsLogin') {
       return;
     }
+    this.readId++;
     this.loginPending = true;
     this.lastError = '';
     this.armLoginTimer();
     this.render();
+    const generation = this.generation;
     try {
       await MeshApi.login();
     } catch (err) {
-      this.lastError = MeshApi.errorMessage(err as Object);
+      if (generation !== this.generation || !this.loginPending) {
+        return;
+      }
+      this.lastError = Strings.t(K.failedItem, [Strings.t(K.signIn), Strings.t(K.tailnetFailed)]);
       this.loginPending = false;
       this.clearLoginTimer();
     }
@@ -245,16 +339,23 @@ export class MeshState extends FeatureState {
 
   /** mesh.logout {network}. */
   async signOut(): Promise<void> {
-    if (!this.coreConnected) {
+    if (!this.isLive() || this.inboundBusy) {
       return;
     }
     this.lastError = '';
     this.render();
+    const generation = this.generation;
     try {
       await MeshApi.logout();
+      if (generation !== this.generation) {
+        return;
+      }
       await this.refresh();
     } catch (err) {
-      this.lastError = MeshApi.errorMessage(err as Object);
+      if (generation !== this.generation) {
+        return;
+      }
+      this.lastError = Strings.t(K.failedItem, [Strings.t(K.signOut), Strings.t(K.tailnetFailed)]);
       this.render();
     }
   }
@@ -264,20 +365,30 @@ export class MeshState extends FeatureState {
    * '' for no exit node. Remembers the choice in settings.exitNode on success.
    */
   async selectExitNode(addr: string, label: string): Promise<void> {
-    if (!this.coreConnected || this.exiting) {
+    if (!this.isLive() || this.inboundBusy || this.exiting) {
       return;
     }
     this.exiting = true;
     this.exitPendingLabel = addr === '' ? '' : label;
     this.lastError = '';
     this.render();
+    const generation = this.generation;
     try {
       await MeshApi.setExitNode(addr);
+      if (generation !== this.generation) {
+        return;
+      }
       this.settings.exitNode = addr;
       this.settings.save();
       await this.refresh();
+      if (generation !== this.generation) {
+        return;
+      }
     } catch (err) {
-      this.lastError = MeshApi.errorMessage(err as Object);
+      if (generation !== this.generation) {
+        return;
+      }
+      this.lastError = Strings.t(K.failedItem, [Strings.t(K.exitNode), Strings.t(K.tailnetFailed)]);
     }
     this.exiting = false;
     this.exitPendingLabel = '';
@@ -286,19 +397,26 @@ export class MeshState extends FeatureState {
 
   /** mesh.ping {network, addr, timeoutMs} for one peer address. */
   async pingPeer(addr: string): Promise<void> {
-    if (!this.coreConnected || addr === '' || this.pingBusyAddr !== '') {
+    if (!this.isLive() || addr === '' || this.pingBusyAddr !== '') {
       return;
     }
     this.pingBusyAddr = addr;
     this.pingErrors.delete(addr);
     this.render();
+    const generation = this.generation;
     try {
       const result: MeshPingResult | null = await MeshApi.ping(addr, 5000);
+      if (generation !== this.generation) {
+        return;
+      }
       if (result !== null) {
         this.pingResults.set(addr, result);
       }
     } catch (err) {
-      this.pingErrors.set(addr, MeshApi.errorMessage(err as Object));
+      if (generation !== this.generation) {
+        return;
+      }
+      this.pingErrors.set(addr, Strings.t(K.failedItem, [Strings.t(K.ping), Strings.t(K.tailnetFailed)]));
     }
     this.pingBusyAddr = '';
     this.render();
@@ -315,6 +433,7 @@ export class MeshState extends FeatureState {
       this.loginTimer = -1;
       if (this.loginPending) {
         this.loginPending = false;
+        this.lastError = Strings.t(K.timeout);
         this.render();
       }
     }, LOGIN_LINK_TIMEOUT_MS);
