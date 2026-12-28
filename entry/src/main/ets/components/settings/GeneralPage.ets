@@ -23,7 +23,7 @@
  * FlClash and have no concord config.patch field → local prefs (SettingsStore
  * `settings.*`), consumed by WS5/WS6 when they build log/connection/usage UIs.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeRadius, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { SettingsState } from '../../services/state/SettingsState';
@@ -257,22 +257,32 @@ export struct GeneralPage {
     return 'https://www.gstatic.com/generate_204';
   }
 
+  private inputSaveEnabled(): boolean {
+    return this.inputTarget === 'testurl' || this.connected;
+  }
+
+  /**
+   * Alert fields take the gray capsule fill of AppDialog's other button
+   * (surfaceContainer): distinct from the floating panel in both modes
+   * (surface in light, surfaceContainerHigh in dark).
+   */
+  private inputFill(): string {
+    return this.theme.colors.surfaceContainer;
+  }
+
   private confirmInput(): void {
+    if (!this.inputSaveEnabled()) {
+      return;
+    }
     if (this.inputTarget === 'secret') {
       this.secretDraft = this.inputValue;
-      if (this.connected) {
-        this.applySecret();
-      }
+      this.applySecret();
     } else if (this.inputTarget === 'user') {
       this.userDraft = this.inputValue;
-      if (this.connected) {
-        this.applyAccount();
-      }
+      this.applyAccount();
     } else if (this.inputTarget === 'pass') {
       this.passDraft = this.inputValue;
-      if (this.connected) {
-        this.applyPassword();
-      }
+      this.applyPassword();
     } else if (this.inputTarget === 'testurl') {
       const spec: OverrideKeySpec | null = this.findGeneralSpec('general.test-url');
       if (spec !== null) {
@@ -856,22 +866,34 @@ export struct GeneralPage {
       AppDialog({
         show: $inputDialog,
         title: this.inputTitle(),
-        confirmText: Strings.t(K.save),
+        confirmText: this.inputSaveEnabled() ? Strings.t(K.save) : '',
         cancelText: Strings.t(K.cancel),
         onConfirm: () => {
           this.confirmInput();
         }
       }) {
-        TextInput({ text: this.inputValue, placeholder: this.inputPlaceholder() })
-          .fontSize(this.theme.scaled(17))
-          .fontColor(this.theme.colors.onSurface)
-          .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .borderRadius(16)
-          .width('100%')
-          .onChange((v: string) => {
-            this.inputValue = v;
-          })
+        Column({ space: 8 }) {
+          TextInput({ text: this.inputValue, placeholder: this.inputPlaceholder() })
+            .fontSize(this.theme.scaled(17))
+            .fontColor(this.theme.colors.onSurface)
+            .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
+            .backgroundColor(this.inputFill())
+            .borderRadius(ThemeRadius.MD)
+            .width('100%')
+            .enabled(this.inputSaveEnabled())
+            .onChange((v: string) => {
+              this.inputValue = v;
+            })
+          if (!this.inputSaveEnabled()) {
+            Text(Strings.t(K.coreDisconnected))
+              .fontSize(this.theme.scaled(13))
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+              .lineHeight(this.theme.scaled(18))
+              .width('100%')
+          }
+        }
+        .width('100%')
       }
     }
     .width('100%')

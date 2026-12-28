@@ -10,7 +10,7 @@
  *  - concord `config.patch` has no globalUa field (checked: ConfigPatchParams
  *    21 fields), so nothing goes out via config.patch here.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeRadius, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { OverrideState } from '../../services/state/OverrideState';
 import { DEFAULT_GLOBAL_UA } from '../../services/models/ConfigModels';
@@ -36,6 +36,11 @@ export struct UserAgentsPage {
 
   private list(): string[] {
     return this.store.userAgents();
+  }
+
+  /** Same gray capsule fill as AppDialog's other button, distinct from the panel in both modes. */
+  private inputFill(): string {
+    return this.theme.colors.surfaceContainer;
   }
 
   private openAdd(): void {
@@ -242,8 +247,8 @@ export struct UserAgentsPage {
           .fontSize(this.theme.scaled(17))
           .fontColor(this.theme.colors.onSurface)
           .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .borderRadius(16)
+          .backgroundColor(this.inputFill())
+          .borderRadius(ThemeRadius.MD)
           .width('100%')
           .onChange((v: string) => {
             this.draft = v;

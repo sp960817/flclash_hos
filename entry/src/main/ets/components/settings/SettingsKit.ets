@@ -5,11 +5,11 @@
  * a footnote below the group, whole-row toggles, trailing value + picker rows
  * for option pickers, and bare end-aligned inputs for form rows.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeRadius, ThemeSnapshot, ThemeSpace, ThemeType } from '../../services/ThemeManager';
 import { Glyph } from '../common/Glyph';
 
-export const SETTINGS_CARD_RADIUS: number = 26;
-export const SETTINGS_ROW_INSET: number = 16;
+export const SETTINGS_CARD_RADIUS: number = ThemeRadius.CARD;
+export const SETTINGS_ROW_INSET: number = ThemeSpace.PAGE;
 const ROW_MIN_HEIGHT: number = 52;
 
 /** '#RRGGBB' with alpha folded in as '#AARRGGBB'; returns the input unchanged otherwise. */
@@ -64,11 +64,11 @@ export struct SettingsSection {
     Column() {
       if (this.title !== '') {
         Text(this.title)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.HEADLINE))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .width('100%')
           .padding({ left: SETTINGS_ROW_INSET, right: SETTINGS_ROW_INSET, bottom: 6 })
       }
@@ -83,10 +83,10 @@ export struct SettingsSection {
 
       if (this.footer !== '') {
         Text(this.footer)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(17))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .width('100%')
           .padding({ left: SETTINGS_ROW_INSET, right: SETTINGS_ROW_INSET, top: 6 })
       }
@@ -97,7 +97,7 @@ export struct SettingsSection {
   }
 }
 
-/** Toggle row: tap the label or the switch; the whole row stays the target. */
+/** Toggle row: tap the label, the padding or the switch; the whole row toggles. */
 @Component
 export struct SettingsToggleRow {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
@@ -107,38 +107,44 @@ export struct SettingsToggleRow {
   @Prop interactive: boolean = true;
   onToggle: (value: boolean) => void = () => {
   };
+  private lastEmitted: boolean = false;
+  private lastEmitAt: number = 0;
 
-  private flip(): void {
-    if (this.interactive) {
-      this.onToggle(!this.isOn);
+  private emit(value: boolean): void {
+    if (!this.interactive) {
+      return;
     }
+    const now: number = Date.now();
+    if (value === this.lastEmitted && now - this.lastEmitAt < 50) {
+      return;
+    }
+    this.lastEmitted = value;
+    this.lastEmitAt = now;
+    this.onToggle(value);
   }
 
   build() {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle !== '') {
           Text(this.subtitle)
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(20))
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
             .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      .onClick(() => {
-        this.flip();
-      })
 
       Toggle({ type: ToggleType.Switch, isOn: this.isOn })
         .selectedColor(this.theme.colors.primary)
@@ -147,7 +153,7 @@ export struct SettingsToggleRow {
         .opacity(this.interactive ? 1 : 0.45)
         .onChange((value: boolean) => {
           if (value !== this.isOn) {
-            this.onToggle(value);
+            this.emit(value);
           }
         })
     }
@@ -155,6 +161,9 @@ export struct SettingsToggleRow {
     .constraintSize({ minHeight: ROW_MIN_HEIGHT })
     .padding({ left: SETTINGS_ROW_INSET, right: SETTINGS_ROW_INSET, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.emit(!this.isOn);
+    })
   }
 }
 
@@ -173,18 +182,18 @@ export struct SettingsLinkRow {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle !== '') {
           Text(this.subtitle)
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(20))
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -227,18 +236,18 @@ export struct SettingsOptionRow {
     Row({ space: 8 }) {
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle !== '') {
           Text(this.subtitle)
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(20))
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -247,10 +256,10 @@ export struct SettingsOptionRow {
       .layoutWeight(1)
 
       Text(this.value)
-        .fontSize(this.theme.scaled(17))
+        .fontSize(this.theme.scaled(ThemeType.BODY))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
-        .lineHeight(this.theme.scaled(22))
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '45%' })
@@ -282,16 +291,16 @@ export struct SettingsInfoRow {
   build() {
     Row({ space: 12 }) {
       Text(this.title)
-        .fontSize(this.theme.scaled(17))
+        .fontSize(this.theme.scaled(ThemeType.BODY))
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
-        .lineHeight(this.theme.scaled(22))
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .layoutWeight(1)
       Text(this.value)
-        .fontSize(this.theme.scaled(17))
+        .fontSize(this.theme.scaled(ThemeType.BODY))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
-        .lineHeight(this.theme.scaled(22))
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .textAlign(TextAlign.End)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -322,17 +331,17 @@ export struct SettingsInputRow {
     Column({ space: 4 }) {
       Row({ space: 12 }) {
         Text(this.label)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: '48%' })
 
         TextInput({ text: this.text, placeholder: this.placeholder })
           .type(this.numeric ? InputType.Number : (this.masked ? InputType.Password : InputType.Normal))
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
           .fontFamily(this.theme.fontFamily)
@@ -353,10 +362,10 @@ export struct SettingsInputRow {
 
       if (this.hint !== '') {
         Text(this.hint)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(ThemeType.FOOTNOTE))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(17))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .width('100%')
       }
     }
@@ -388,11 +397,11 @@ export struct SettingsActionRow {
     Row({ space: 10 }) {
       Glyph({ icon: this.icon, iconSize: 22, tint: this.tint() })
       Text(this.title)
-        .fontSize(this.theme.scaled(17))
+        .fontSize(this.theme.scaled(ThemeType.BODY))
         .fontWeight(this.accent ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.tint())
         .fontFamily(this.theme.fontFamily)
-        .lineHeight(this.theme.scaled(22))
+        .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -431,18 +440,18 @@ export struct SettingsCheckRow {
 
       Column({ space: 2 }) {
         Text(this.title)
-          .fontSize(this.theme.scaled(17))
+          .fontSize(this.theme.scaled(ThemeType.BODY))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(22))
+          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle !== '') {
           Text(this.subtitle)
-            .fontSize(this.theme.scaled(15))
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(20))
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
             .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }

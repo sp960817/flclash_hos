@@ -65,7 +65,7 @@ export struct PortPage {
   private async applyMixed(): Promise<void> {
     const n: number = Number(this.mixedDraft);
     if (!isFinite(n) || n <= 0 || n > 65535 || Math.floor(n) !== n) {
-      this.statusText = Strings.t(K.portTip);
+      this.statusText = Strings.t(K.portTip, [Strings.t(K.mixedPort)]);
       return;
     }
     const p: Record<string, Object> = {};
@@ -102,7 +102,7 @@ export struct PortPage {
               label: Strings.t(K.mixedPort),
               text: this.mixedDraft,
               placeholder: '7890',
-              hint: Strings.t(K.portTip),
+              hint: Strings.t(K.portTip, [Strings.t(K.mixedPort)]),
               numeric: true,
               onTextChange: (v: string) => {
                 this.mixedDraft = v;
@@ -135,7 +135,7 @@ export struct PortPage {
         }
 
         SettingsSection({
-          title: Strings.t(K.portValue),
+          title: Strings.t(K.port),
           footer: 'config.general · read-only (not in ConfigPatchParams)'
         }) {
           Column() {
