@@ -6,6 +6,7 @@
  *  - text editing in a monospace multiline TextArea
  *  - line-number gutter (approximate vertical sync: the TextArea grows with its
  *    content inside the page Scroll, so gutter rows stay aligned)
+ *  - caret-aware Clash YAML and JavaScript completion strip
  *  - undo / redo via a text snapshot history (cap 100), dirty tracking
  *  - find panel: find next / previous (case-insensitive, selection of the
  *    current match via TextAreaController.setTextSelection), replace current,
@@ -22,11 +23,13 @@
  *    an inline panel; "Save anyway" is offered, and an offline core skips
  *    validation with a hint and still saves.
  * Simplified vs FlClash: no in-place highlight while typing, no tree-sitter
- * parsing, no completion popups, no per-keystroke highlight of ALL matches,
+ * parsing, no per-keystroke highlight of ALL matches,
  * no auto-indent/auto-close brackets, no relaxed-YAML rewrite (only the core
  * validator + the local lint above); the current match is shown via selection
  * + "n / m" in the find bar.
  */
+import { FrameCallback } from '@kit.ArkUI';
+import { completionEdit, editorCompletions, EditorSuggestion, MAX_COMPLETION_LENGTH } from '../../services/EditorCompletion';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { K, Strings } from '../../services/Strings';
@@ -57,6 +60,20 @@ import { Card } from '../common/Card';
 import { AppDialog } from '../common/Dialog';
 
 const MAX_HISTORY: number = 100;
+
+// Move the caret only after the controlled TextArea has received its new text.
+class CompletionFrame extends FrameCallback {
+  private move: () => void;
+
+  constructor(move: () => void) {
+    super();
+    this.move = move;
+  }
+
+  onIdle(timeLeftInNano: number): void {
+    this.move();
+  }
+}
 
 @Component
 export struct EditorPage {
@@ -91,6 +108,12 @@ export struct EditorPage {
   @State issueOk: boolean = false;
   @State issueCanForce: boolean = false;
 
+  @State suggestions: EditorSuggestion[] = [];
+  private completionTimer: number = -1;
+  private editorFocused: boolean = false;
+  private selectionCollapsed: boolean = true;
+  private revision: number = 0;
+
   private onSaveCb: ((text: string) => void) | null = null;
   private onCancelCb: (() => void) | null = null;
   private controller: TextAreaController = new TextAreaController();
@@ -114,6 +137,61 @@ export struct EditorPage {
     this.historyIndex = 0;
     this.onSaveCb = req.onSave;
     this.onCancelCb = req.onCancel;
+  }
+
+  aboutToDisappear(): void {
+    this.editorFocused = false;
+    this.dismissSuggestions();
+  }
+
+  private dismissSuggestions(): void {
+    if (this.completionTimer >= 0) {
+      clearTimeout(this.completionTimer);
+      this.completionTimer = -1;
+    }
+    if (this.suggestions.length > 0) {
+      this.suggestions = [];
+    }
+  }
+
+  private canComplete(): boolean {
+    return this.editorFocused && this.selectionCollapsed && !this.readOnly && !this.highlightMode &&
+      !this.findOpen && !this.showDiscard && !this.issueOpen && !this.validating &&
+      (this.language === 'yaml' || this.language === 'javascript') && this.text.length <= MAX_COMPLETION_LENGTH;
+  }
+
+  private queueSuggestions(): void {
+    this.dismissSuggestions();
+    if (!this.canComplete()) {
+      return;
+    }
+    // onChange and selection events may arrive in either order. Read the
+    // controller after both have settled, including caret-only movement.
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = -1;
+      if (this.canComplete()) {
+        const pos = this.controller.getCaretOffset().index;
+        this.suggestions = editorCompletions(this.text, this.language, pos, pos);
+      }
+    }, 110);
+  }
+
+  private acceptSuggestion(item: EditorSuggestion): void {
+    if (!this.canComplete() || this.controller.getCaretOffset().index !== item.end ||
+      !this.suggestions.some((current: EditorSuggestion) => current.label === item.label &&
+        current.start === item.start && current.end === item.end && current.insert === item.insert)) {
+      this.dismissSuggestions();
+      return;
+    }
+    const edit = completionEdit(this.text, item);
+    this.applyEdit(edit.text);
+    const revision = this.revision;
+    this.getUIContext().postFrameCallback(new CompletionFrame(() => {
+      if (this.canComplete() && this.revision === revision) {
+        this.controller.caretPosition(edit.caret);
+        this.dismissSuggestions();
+      }
+    }));
   }
 
   // ---- history --------------------------------------------------------------
@@ -148,6 +226,8 @@ export struct EditorPage {
     if (!this.canUndo()) {
       return;
     }
+    this.dismissSuggestions();
+    this.revision++;
     this.historyIndex = this.historyIndex - 1;
     this.text = this.history[this.historyIndex];
     this.recomputeMatches();
@@ -157,6 +237,8 @@ export struct EditorPage {
     if (!this.canRedo()) {
       return;
     }
+    this.dismissSuggestions();
+    this.revision++;
     this.historyIndex = this.historyIndex + 1;
     this.text = this.history[this.historyIndex];
     this.recomputeMatches();
@@ -166,12 +248,17 @@ export struct EditorPage {
     if (value === this.text) {
       return;
     }
+    this.dismissSuggestions();
+    this.revision++;
     this.text = value;
     this.pushHistory(value);
     this.recomputeMatches();
+    this.queueSuggestions();
   }
 
   private applyEdit(newText: string): void {
+    this.dismissSuggestions();
+    this.revision++;
     this.text = newText;
     this.pushHistory(newText);
     this.recomputeMatches();
@@ -588,9 +675,11 @@ export struct EditorPage {
                 this.redo();
               })
               this.toolButton(Strings.t(K.search), true, this.findOpen, () => {
+                this.dismissSuggestions();
                 this.findOpen = !this.findOpen;
               })
               this.toolButton('Aa', true, this.highlightMode, () => {
+                this.dismissSuggestions();
                 this.highlightMode = !this.highlightMode;
               })
               if (this.language === 'yaml' || this.language === 'json') {
@@ -782,6 +871,18 @@ export struct EditorPage {
                 .layoutWeight(1)
                 .height(this.editorHeight())
                 .enabled(!this.readOnly)
+                .onFocus(() => {
+                  this.editorFocused = true;
+                  this.queueSuggestions();
+                })
+                .onBlur(() => {
+                  this.editorFocused = false;
+                  this.dismissSuggestions();
+                })
+                .onTextSelectionChange((start: number, end: number) => {
+                  this.selectionCollapsed = start === end;
+                  this.queueSuggestions();
+                })
                 .onChange((value: string) => {
                   this.handleChange(value);
                 })
@@ -795,6 +896,51 @@ export struct EditorPage {
         .scrollBar(BarState.Auto)
         .align(Alignment.Top)
         .padding({ left: 12, right: 12 })
+
+        if (this.suggestions.length > 0 && !this.readOnly && !this.highlightMode && !this.findOpen &&
+          !this.validating && !this.issueOpen && !this.showDiscard) {
+          Row({ space: 6 }) {
+            Scroll() {
+              Row({ space: 6 }) {
+                ForEach(this.suggestions, (item: EditorSuggestion) => {
+                  Row({ space: 8 }) {
+                    Text(item.label)
+                      .fontFamily('monospace')
+                      .fontSize(this.theme.scaled(14))
+                      .fontColor(this.theme.colors.primary)
+                    if (item.detail !== '') {
+                      Text(item.detail)
+                        .fontSize(this.theme.scaled(12))
+                        .fontColor(this.theme.colors.onSurfaceVariant)
+                        .maxLines(1)
+                        .constraintSize({ maxWidth: 150 })
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                  }
+                  .backgroundColor(this.theme.colors.surfaceContainerHigh)
+                  .borderRadius(10)
+                  .padding({ left: 10, right: 10, top: 9, bottom: 9 })
+                  .focusable(false)
+                  .onClick(() => {
+                    this.acceptSuggestion(item);
+                  })
+                }, (item: EditorSuggestion) => JSON.stringify(item))
+              }
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .layoutWeight(1)
+            Text('✕')
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .padding(10)
+              .focusable(false)
+              .onClick(() => {
+                this.dismissSuggestions();
+              })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 8, top: 4 })
+        }
 
         // status bar
         Row({ space: 8 }) {
