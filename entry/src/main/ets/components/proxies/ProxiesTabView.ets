@@ -1,7 +1,9 @@
 /**
- * Proxies tab view (FlClash v0.9.7 `views/proxies/tab.dart`): a horizontal
- * strip of group tabs, the active group's header (type, current pick, group
- * delay test) and a wrapping grid of ProxyNodeCard.
+ * Proxies tab view (FlClash v0.9.7 `views/proxies/tab.dart` + `group_tabs.dart`):
+ * a horizontal strip of pill group chips over the active group's wrapping grid
+ * of proxy cards. The official tab view has no separate group-header row: the
+ * selected chip carries the group name and the app bar owns the delay test;
+ * pulling the grid down still runs the active group's delay test.
  *
  * Subscribes to AppStore itself and mirrors `ProxiesState.revision` into
  * `@State rev`. Every getter below reads `rev` first, so both the parent's
@@ -16,7 +18,6 @@ import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
 import { EmptyState } from '../common/EmptyState';
 import { ProxyNodeCard } from './ProxyCard';
-import { GroupIcon } from './GroupIcon';
 
 @Component
 export struct ProxiesTabView {
@@ -69,22 +70,6 @@ export struct ProxiesTabView {
     return g !== null && g.now !== undefined ? g.now : '';
   }
 
-  private groupType(name: string): string {
-    if (this.rev < 0) {
-      return '';
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    return g !== null ? g.type : '';
-  }
-
-  private groupIcon(name: string): string {
-    if (this.rev < 0) {
-      return '';
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    return g !== null && g.icon !== undefined ? g.icon : '';
-  }
-
   private currentNodes(): ProxyNode[] {
     if (this.rev < 0) {
       return [];
@@ -109,10 +94,6 @@ export struct ProxiesTabView {
     return this.rev >= 0 ? this.ps.isTesting(name, group) : false;
   }
 
-  private isGroupTesting(name: string): boolean {
-    return this.rev >= 0 ? this.ps.isGroupTesting(name) : false;
-  }
-
   private cardType(): string {
     return this.rev >= 0 ? this.ps.style.cardType : 'standard';
   }
@@ -125,10 +106,12 @@ export struct ProxiesTabView {
     return this.rev >= 0 ? this.ps.style.layout : 'standard';
   }
 
-  private headerLine(name: string): string {
-    const now: string = this.groupNow(name);
-    const type: string = this.groupType(name);
-    return now !== '' ? type + ' · ' + now : type;
+  private chipBg(name: string): string {
+    if (name === this.activeName()) {
+      return this.theme.colors.primary;
+    }
+    // Raised card surface role in both modes (matches Card.ets / ProxyCard).
+    return this.theme.colors.surface;
   }
 
   @Builder
@@ -136,93 +119,41 @@ export struct ProxiesTabView {
     Scroll() {
       Row({ space: 8 }) {
         ForEach(this.groupsList(), (g: ProxyGroup) => {
-          Text(g.name)
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(g.name === this.activeName() ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(g.name === this.activeName() ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .maxLines(1)
-            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-            .borderRadius(16)
-            .backgroundColor(g.name === this.activeName() ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-            .onClick(() => {
-              this.ps.setActiveGroup(g.name);
-            })
+          Row() {
+            Text(g.name)
+              .fontSize(this.theme.scaled(15))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(g.name === this.activeName()
+                ? this.theme.colors.onPrimary
+                : this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .height(40)
+          .constraintSize({ minWidth: 64 })
+          .padding({ left: 16, right: 16 })
+          .borderRadius(20)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .backgroundColor(this.chipBg(g.name))
+          .onClick(() => {
+            this.ps.setActiveGroup(g.name);
+          })
         }, (g: ProxyGroup) => g.name)
       }
-      .padding({ left: 16, right: 16, top: 4, bottom: 6 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 8 })
     }
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
-  }
-
-  @Builder
-  groupHeader(name: string) {
-    Row({ space: 8 }) {
-      if (this.iconStyle() !== 'hidden') {
-        GroupIcon({
-          src: this.groupIcon(name),
-          groupName: name,
-          iconStyle: this.iconStyle(),
-          boxSize: 36
-        })
-      }
-      Column({ space: 2 }) {
-        Text(name)
-          .fontSize(this.theme.scaled(16))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.headerLine(name))
-          .fontSize(this.theme.scaled(12))
-          .fontColor(this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      Row({ space: 4 }) {
-        if (this.isGroupTesting(name)) {
-          LoadingProgress()
-            .width(16)
-            .height(16)
-            .color(this.theme.colors.primary)
-        } else {
-          Image($r('app.media.ic_reset'))
-            .width(16)
-            .height(16)
-            .fillColor(this.theme.colors.primary)
-            .objectFit(ImageFit.Contain)
-        }
-        Text(Strings.t(K.delayTest))
-          .fontSize(this.theme.scaled(12))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-      }
-      .padding({ left: 10, right: 12, top: 7, bottom: 7 })
-      .borderRadius(16)
-      .backgroundColor(this.theme.colors.primaryContainer)
-      .onClick(() => {
-        this.ps.testGroup(name);
-      })
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 4 })
-    .alignItems(VerticalAlign.Center)
+    .align(Alignment.Start)
   }
 
   build() {
     Column() {
       this.tabStrip()
       if (this.hasActive()) {
-        this.groupHeader(this.activeName())
         Refresh({ refreshing: $$this.refreshing }) {
           Scroll() {
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Start }) {
@@ -231,6 +162,7 @@ export struct ProxiesTabView {
                   .width('100%')
                   .textAlign(TextAlign.Center)
                   .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
                   .padding(16)
               }
               ForEach(this.currentNodes(), (node: ProxyNode) => {

@@ -1,13 +1,24 @@
 /**
  * Proxy node card (FlClash v0.9.7 `views/proxies/card.dart`).
  *
- * Shows the node icon tile (iconStyle filled/plain/hidden), its name, the
- * outbound type badge, the selected marker (group.now) and the latency badge
- * (colour thresholds from FlClash lib/ui/delay_color.dart: <0 error, <600
- * success, else warning; a spinner while that node is being tested).
+ * Official layout: name (subheadline, up to 2 lines — 1 line for the compact
+ * card type) with the selection badge on the right, then 8dp lower the node
+ * type (footnote, onSurfaceVariant) and the latency control. The loose card
+ * type stacks the type and latency left-aligned below the name instead of one
+ * row.
  *
- * Gestures: tap = proxy.select, tap on the latency badge = delay.test for the
- * node, long press = proxy.definition sheet.
+ *   selection badge  pinned → pin badge (tonal until the node is in use)
+ *                    in use → primary check badge
+ *   latency          testing spinner · colored delay text (delay_color.dart:
+ *                    <0 error, <600 success, else warning) · tappable retest
+ *                    glyph when no result is known yet
+ *
+ * Columns follow ProxiesLayout (loose/standard/tight) via
+ * `proxyCardGridWidth`; ProxyCardType only changes the card's content height.
+ * There is no node icon tile in FlClash: icons are group icons only.
+ *
+ * Gestures: tap = proxy.select, tap on the latency = delay.test for the node,
+ * long press = proxy.definition sheet.
  *
  * Latency inputs are plain @Prop values computed by the parent view from
  * ProxiesState (delay ms / hasDelay / testing) so ArkUI re-renders the card
@@ -15,7 +26,21 @@
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
-import { delayKind, nodeTypeInitials } from '../../services/models/ProxyModels';
+import { delayKind } from '../../services/models/ProxyModels';
+
+/**
+ * Grid width of one card at a given ProxiesLayout, matching the official
+ * column count on a phone: tight 3, standard 2, loose 1.
+ */
+export function proxyCardGridWidth(layout: string): string {
+  if (layout === 'loose') {
+    return '100%';
+  }
+  if (layout === 'tight') {
+    return '32%';
+  }
+  return '49%';
+}
 
 @Component
 export struct ProxyNodeCard {
@@ -27,6 +52,7 @@ export struct ProxyNodeCard {
   @Prop pinned: boolean = false;
   @Prop selected: boolean = false;
   @Prop cardType: string = 'standard';
+  /** Kept for callers; official proxy cards draw no per-node icon tile. */
   @Prop iconStyle: string = 'filled';
   @Prop layout: string = 'standard';
   /** Latency in ms: >0 ms, -1 timeout, -2 failure; valid only when hasDelay. */
@@ -40,45 +66,17 @@ export struct ProxyNodeCard {
   onDefinition: (name: string) => void = () => {
   };
 
-  private cardWidth(): string {
-    if (this.cardType === 'loose') {
-      return '100%';
-    }
-    if (this.cardType === 'compact') {
-      return '32%';
-    }
-    return '48.5%';
+  private isCompact(): boolean {
+    return this.cardType === 'compact';
   }
 
-  private cardPadding(): number {
-    const base: number = this.cardType === 'compact' ? 8 : 12;
-    if (this.layout === 'tight') {
-      return base - 2;
-    }
-    if (this.layout === 'loose') {
-      return base + 2;
-    }
-    return base;
-  }
-
-  /** Vertical rhythm between cards: ProxiesLayout tight/standard/loose. */
-  private cardGap(): number {
-    if (this.layout === 'tight') {
-      return 4;
-    }
-    if (this.layout === 'loose') {
-      return 12;
-    }
-    return 8;
-  }
-
-  private nameSize(): number {
-    return this.theme.scaled(this.cardType === 'compact' ? 13 : 15);
+  private isLoose(): boolean {
+    return this.cardType === 'loose';
   }
 
   private delayText(): string {
     if (!this.hasDelay) {
-      return '--';
+      return '';
     }
     if (this.delay === -1) {
       return Strings.t(K.timeout);
@@ -90,9 +88,6 @@ export struct ProxyNodeCard {
   }
 
   private delayColor(): string {
-    if (this.testing) {
-      return this.theme.colors.onSurfaceVariant;
-    }
     const kind: string = delayKind(this.hasDelay ? this.delay : undefined);
     if (kind === 'good') {
       return this.theme.colors.success;
@@ -107,120 +102,136 @@ export struct ProxyNodeCard {
   }
 
   private cardBg(): string {
-    return this.selected ? this.theme.colors.primaryContainer : this.theme.colors.surface;
-  }
-
-  private cardFg(): string {
-    return this.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface;
-  }
-
-  private tileSize(): number {
-    return this.cardType === 'compact' ? 26 : 32;
-  }
-
-  @Builder
-  iconTile() {
-    Stack() {
-      Text(nodeTypeInitials(this.nodeType))
-        .fontSize(this.theme.scaled(this.cardType === 'compact' ? 10 : 11))
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.iconStyle === 'filled' ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .maxLines(1)
+    if (this.selected) {
+      return this.theme.colors.primaryContainer;
     }
-    .width(this.tileSize())
-    .height(this.tileSize())
-    .borderRadius(this.cardType === 'compact' ? 8 : 10)
-    .backgroundColor(this.iconStyle === 'filled' ? this.theme.colors.primaryContainer : '#00000000')
-    .border({ width: this.iconStyle === 'plain' ? 1 : 0, color: this.theme.colors.outlineVariant })
+    // ThemeManager's raised card level (light and dark), same as Card.ets.
+    return this.theme.colors.surface;
+  }
+
+  private cardBorder(): string {
+    return this.selected ? this.theme.colors.primaryContainer : this.theme.colors.outlineVariant;
   }
 
   @Builder
-  delayBadge() {
-    Row({ space: 4 }) {
+  selectionBadge(pin: boolean) {
+    Stack() {
+      if (pin) {
+        Image($r('app.media.ic_pin'))
+          .width(12)
+          .height(12)
+          .fillColor(this.selected ? this.theme.colors.onPrimary : this.theme.colors.onPrimaryContainer)
+          .objectFit(ImageFit.Contain)
+      } else {
+        Image($r('app.media.ic_check'))
+          .width(13)
+          .height(13)
+          .fillColor(this.theme.colors.onPrimary)
+          .objectFit(ImageFit.Contain)
+      }
+    }
+    .width(20)
+    .height(20)
+    .borderRadius(10)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(pin
+      ? (this.selected ? this.theme.colors.primary : this.theme.colors.primaryContainer)
+      : this.theme.colors.primary)
+    .margin({ top: 1 })
+  }
+
+  @Builder
+  delaySlot() {
+    Row() {
       if (this.testing) {
         LoadingProgress()
-          .width(14)
-          .height(14)
+          .width(13)
+          .height(13)
           .color(this.theme.colors.primary)
-      } else {
+      } else if (this.hasDelay) {
         Text(this.delayText())
-          .fontSize(this.theme.scaled(this.cardType === 'compact' ? 10 : 12))
+          .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.delayColor())
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      } else {
+        Image($r('app.media.ic_bolt'))
+          .width(15)
+          .height(15)
+          .fillColor(this.theme.colors.onSurfaceVariant)
+          .opacity(0.6)
+          .objectFit(ImageFit.Contain)
       }
     }
-    .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-    .borderRadius(8)
-    .backgroundColor(this.theme.colors.surfaceContainerHigh)
+    .height(18)
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.onTest(this.name);
     })
   }
 
   build() {
-    Column({ space: 6 }) {
-      Row({ space: 8 }) {
-        if (this.iconStyle !== 'hidden') {
-          this.iconTile()
-        }
-        Column({ space: 2 }) {
-          Text(this.name)
-            .fontSize(this.nameSize())
-            .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.cardFg())
-            .fontFamily(this.theme.fontFamily)
-            .maxLines(this.cardType === 'compact' ? 1 : 2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Row({ space: 4 }) {
-            Text(this.nodeType)
-              .fontSize(this.theme.scaled(10))
-              .fontColor(this.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-              .borderRadius(5)
-              .backgroundColor(this.selected ? '#33000000' : this.theme.colors.surfaceContainerHigh)
-            if (this.pinned) {
-              Text('📌').fontSize(this.theme.scaled(12))
-            } else if (this.selected) {
-              Image($r('app.media.ic_check'))
-                .width(14)
-                .height(14)
-                .fillColor(this.theme.colors.primary)
-                .objectFit(ImageFit.Contain)
-            }
-          }
-          .alignItems(VerticalAlign.Center)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        if (this.cardType !== 'loose') {
-          this.delayBadge()
+    Column({ space: 8 }) {
+      Row({ space: 4 }) {
+        Text(this.name)
+          .fontSize(this.theme.scaled(15))
+          .fontWeight(FontWeight.Normal)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(this.isCompact() ? 1 : 2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.pinned) {
+          this.selectionBadge(true)
+        } else if (this.selected) {
+          this.selectionBadge(false)
         }
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
+      .alignItems(VerticalAlign.Top)
 
-      if (this.cardType === 'loose') {
-        Row() {
-          Blank()
-          this.delayBadge()
+      if (this.isLoose()) {
+        Column({ space: 6 }) {
+          Text(this.nodeType)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          this.delaySlot()
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      } else {
+        Row({ space: 8 }) {
+          Text(this.nodeType)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          this.delaySlot()
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
     }
-    .width(this.cardWidth())
-    .padding(this.cardPadding())
-    .margin({ bottom: this.cardGap() })
-    .borderRadius(this.cardType === 'compact' ? 12 : 14)
+    .width(proxyCardGridWidth(this.layout))
+    .padding({
+      left: 12,
+      right: 12,
+      top: this.isCompact() ? 9 : 11,
+      bottom: this.isCompact() ? 9 : 11
+    })
+    .margin({ bottom: 8 })
+    .borderRadius(16)
     .backgroundColor(this.cardBg())
-    .border({ width: this.selected ? 1.5 : 1, color: this.selected ? this.theme.colors.primary : this.theme.colors.outlineVariant })
+    .border({ width: 1, color: this.cardBorder() })
     .onClick(() => {
       this.onSelect(this.name);
     })

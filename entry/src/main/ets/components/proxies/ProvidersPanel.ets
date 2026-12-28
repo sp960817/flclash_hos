@@ -32,6 +32,14 @@ function pad2(n: number): string {
   return n < 10 ? '0' + n.toString() : n.toString();
 }
 
+/** #RRGGBB → #AARRGGBB with the supplied alpha byte; returns input on other shapes. */
+function alphaHex(hex: string, alpha: string): string {
+  if (hex.length === 7 && hex.charAt(0) === '#') {
+    return '#' + alpha + hex.substring(1);
+  }
+  return hex;
+}
+
 function formatUpdatedAt(ms: number): string {
   if (ms <= 0) {
     return '';
@@ -80,10 +88,10 @@ export struct ProviderNodeRow {
   }
 
   build() {
-    Row({ space: 8 }) {
+    Row({ space: 10 }) {
       Text(nodeTypeInitials(this.nodeType))
         .fontSize(this.theme.scaled(10))
-        .fontWeight(FontWeight.Bold)
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onPrimaryContainer)
         .fontFamily(this.theme.fontFamily)
         .textAlign(TextAlign.Center)
@@ -93,13 +101,13 @@ export struct ProviderNodeRow {
         .backgroundColor(this.theme.colors.primaryContainer)
       Column({ space: 1 }) {
         Text(this.name)
-          .fontSize(this.theme.scaled(13))
+          .fontSize(this.theme.scaled(14))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.nodeType)
-          .fontSize(this.theme.scaled(10))
+          .fontSize(this.theme.scaled(11))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
@@ -107,29 +115,36 @@ export struct ProviderNodeRow {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Row({ space: 4 }) {
+      Row() {
         if (this.testing) {
           LoadingProgress()
-            .width(14)
-            .height(14)
+            .width(13)
+            .height(13)
             .color(this.theme.colors.primary)
-        } else {
+        } else if (this.hasDelay) {
           Text(this.delayText())
             .fontSize(this.theme.scaled(12))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.delayColor())
             .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+        } else {
+          Image($r('app.media.ic_bolt'))
+            .width(15)
+            .height(15)
+            .fillColor(this.theme.colors.onSurfaceVariant)
+            .opacity(0.6)
+            .objectFit(ImageFit.Contain)
         }
       }
-      .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-      .borderRadius(8)
-      .backgroundColor(this.theme.colors.surfaceContainerHigh)
+      .height(20)
+      .alignItems(VerticalAlign.Center)
       .onClick(() => {
         this.ps.testNode(this.name);
       })
     }
     .width('100%')
-    .padding({ top: 6, bottom: 6 })
+    .padding({ top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 }
@@ -341,6 +356,20 @@ export struct ProvidersPanel {
     return isProxyProvider(p) ? Strings.t(K.proxies) : Strings.t(K.rules);
   }
 
+  private hasTraffic(p: ProviderInfo): boolean {
+    return p.hasSubscriptionInfo && p.total > 0;
+  }
+
+  private trafficText(p: ProviderInfo): string {
+    return formatBytesShort(p.upload + p.download) + ' / ' + formatBytesShort(p.total);
+  }
+
+  private trafficPercent(p: ProviderInfo): string {
+    const used: number = p.upload + p.download;
+    const ratio: number = used > 0 && p.total > 0 ? Math.min(1, used / p.total) : 0;
+    return (ratio * 100).toFixed(1) + '%';
+  }
+
   private detailNow(): ProviderInfo {
     return this.detail as ProviderInfo;
   }
@@ -386,23 +415,32 @@ export struct ProvidersPanel {
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
-          if (this.loading) {
-            LoadingProgress()
-              .width(18)
-              .height(18)
-              .color(this.theme.colors.primary)
+          Row() {
+            if (this.loading) {
+              LoadingProgress()
+                .width(16)
+                .height(16)
+                .color(this.theme.colors.primary)
+            } else {
+              Image($r('app.media.ic_reset'))
+                .width(17)
+                .height(17)
+                .fillColor(this.theme.colors.primary)
+                .objectFit(ImageFit.Contain)
+            }
           }
-          Text(Strings.t(K.update))
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.primary)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-            .onClick(() => {
-              if (!this.loading && this.busy === '') {
-                this.refresh(true);
-              }
-            })
+          .width(36)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(18)
+          .backgroundColor(this.theme.colors.primaryContainer)
+          .accessibilityText(Strings.t(K.update))
+          .onClick(() => {
+            if (!this.loading && this.busy === '') {
+              this.refresh(true);
+            }
+          })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -417,20 +455,66 @@ export struct ProvidersPanel {
         }
         ForEach(this.providers, (p: ProviderInfo) => {
           Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text(p.name)
-                .fontSize(this.theme.scaled(15))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.typeLabel(p) + ' · ' + this.countText(p))
-                .fontSize(this.theme.scaled(12))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .fontFamily(this.theme.fontFamily)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Column({ space: 4 }) {
+              Row({ space: 6 }) {
+                Text(p.name)
+                  .fontSize(this.theme.scaled(15))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.theme.colors.onSurface)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Row() {
+                  Text(p.count.toString())
+                    .fontSize(this.theme.scaled(11))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.primary)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                }
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(8)
+                .backgroundColor(alphaHex(this.theme.colors.primary, '26'))
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              if (this.hasTraffic(p)) {
+                Column({ space: 5 }) {
+                  Text(this.trafficText(p))
+                    .fontSize(this.theme.scaled(12))
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Stack({ alignContent: Alignment.Start }) {
+                    Row()
+                      .width('100%')
+                      .height(4)
+                      .borderRadius(2)
+                      .backgroundColor(alphaHex(this.theme.colors.primary, '26'))
+                    Row()
+                      .width(this.trafficPercent(p))
+                      .height(4)
+                      .borderRadius(2)
+                      .backgroundColor(this.theme.colors.primary)
+                  }
+                  .width('100%')
+                  .height(4)
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              } else {
+                Text(this.countText(p))
+                  .fontSize(this.theme.scaled(12))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
@@ -440,6 +524,7 @@ export struct ProvidersPanel {
                 .fontSize(this.theme.scaled(11))
                 .fontColor(this.theme.colors.onSurfaceVariant)
                 .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
             }
             Image($r('app.media.ic_chevron_right'))
               .width(18)
@@ -448,8 +533,8 @@ export struct ProvidersPanel {
               .objectFit(ImageFit.Contain)
           }
           .width('100%')
-          .padding(12)
-          .borderRadius(14)
+          .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+          .borderRadius(16)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .alignItems(VerticalAlign.Center)
           .onClick(() => {
@@ -463,17 +548,24 @@ export struct ProvidersPanel {
 
   @Builder
   detailView() {
-    Column({ space: 8 }) {
-      Row({ space: 6 }) {
-        Image($r('app.media.ic_arrow_back'))
-          .width(22)
-          .height(22)
-          .fillColor(this.theme.colors.onSurface)
-          .objectFit(ImageFit.Contain)
-          .padding(6)
-          .onClick(() => {
-            this.closeDetail();
-          })
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Row() {
+          Image($r('app.media.ic_arrow_back'))
+            .width(20)
+            .height(20)
+            .fillColor(this.theme.colors.onSurface)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(36)
+        .height(36)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(18)
+        .backgroundColor(this.theme.colors.surfaceContainer)
+        .onClick(() => {
+          this.closeDetail();
+        })
         Text(this.detailName)
           .fontSize(this.theme.scaled(17))
           .fontWeight(FontWeight.Medium)
@@ -519,10 +611,13 @@ export struct ProvidersPanel {
         .padding({ top: 8, bottom: 8 })
       } else if (this.detail !== null) {
         // ---- info card ----
-        Column({ space: 4 }) {
+        Column({ space: 6 }) {
           Row() {
-            Text(this.typeLabel(this.detailNow()) + ' · ' + this.detailNow().vehicleType)
-              .fontSize(this.theme.scaled(13))
+            Text(this.typeLabel(this.detailNow()) + (this.detailNow().vehicleType !== ''
+              ? ' · ' + this.detailNow().vehicleType
+              : ''))
+              .fontSize(this.theme.scaled(14))
+              .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
               .layoutWeight(1)
@@ -532,16 +627,32 @@ export struct ProvidersPanel {
               .fontFamily(this.theme.fontFamily)
           }
           .width('100%')
+          .alignItems(VerticalAlign.Center)
 
-          if (this.detailNow().hasSubscriptionInfo) {
-            Text(
-              formatBytesShort(this.detailNow().upload + this.detailNow().download) + ' / ' +
-                formatBytesShort(this.detailNow().total)
-            )
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
+          if (this.hasTraffic(this.detailNow())) {
+            Column({ space: 6 }) {
+              Text(this.trafficText(this.detailNow()))
+                .fontSize(this.theme.scaled(12))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .width('100%')
+              Stack({ alignContent: Alignment.Start }) {
+                Row()
+                  .width('100%')
+                  .height(4)
+                  .borderRadius(2)
+                  .backgroundColor(alphaHex(this.theme.colors.primary, '26'))
+                Row()
+                  .width(this.trafficPercent(this.detailNow()))
+                  .height(4)
+                  .borderRadius(2)
+                  .backgroundColor(this.theme.colors.primary)
+              }
               .width('100%')
+              .height(4)
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
           }
           if (this.detailNow().updatedAt > 0) {
             Text(Strings.t(K.update) + ': ' + formatUpdatedAt(this.detailNow().updatedAt))
@@ -577,8 +688,8 @@ export struct ProvidersPanel {
           }
         }
         .width('100%')
-        .padding(12)
-        .borderRadius(14)
+        .padding(14)
+        .borderRadius(16)
         .backgroundColor(this.theme.colors.surfaceContainer)
         .alignItems(HorizontalAlign.Start)
 

@@ -1,8 +1,10 @@
 /**
  * Proxies list view (FlClash v0.9.7 `views/proxies/list.dart`): every visible
- * group as a card whose header row folds / unfolds its node grid
- * (ProxiesState.unfold). The header carries the group type, the current pick
- * and a per-group delay test (delay.test over resolved nodes).
+ * group as a rounded raised block whose header row folds / unfolds its node
+ * grid (ProxiesState.unfold). The header carries the group icon, the group
+ * name with the current pick under it, and — once expanded — a compact tonal
+ * delay-test button beside the rotating chevron. Collapsed groups show their
+ * type label in that slot instead. Tapping the header toggles the block.
  *
  * Subscribes to AppStore and mirrors `ProxiesState.revision` into `@State rev`;
  * the getters read `rev` so the list, the unfold state, the group spinners and
@@ -53,18 +55,6 @@ export struct ProxiesListView {
       return this.ps.groups;
     }
     return this.ps.groups.filter((group: ProxyGroup) => this.ps.displayNodes(group).length > 0);
-  }
-
-  private headerLine(name: string): string {
-    if (this.rev < 0) {
-      return '';
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    if (g === null) {
-      return '';
-    }
-    const now: string = g.now !== undefined && g.now !== '' ? g.now : '--';
-    return g.type + ' · ' + now;
   }
 
   private pinned(group: string, node: string): boolean {
@@ -119,88 +109,131 @@ export struct ProxiesListView {
     return this.rev >= 0 ? this.ps.style.layout : 'standard';
   }
 
+  private toggleGroup(name: string): void {
+    if (this.ps.searchText.trim() === '') {
+      this.ps.toggleUnfold(name);
+    }
+  }
+
+  /** Raised card surface (ThemeManager's raisedSurfaceLevel role) in both modes. */
+  private groupBg(): string {
+    return this.theme.colors.surface;
+  }
+
+  @Builder
+  groupDelayButton(name: string) {
+    Row() {
+      if (this.isGroupTesting(name)) {
+        LoadingProgress()
+          .width(16)
+          .height(16)
+          .color(this.theme.colors.primary)
+      } else {
+        Image($r('app.media.ic_bolt'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.primary)
+          .objectFit(ImageFit.Contain)
+      }
+    }
+    .width(34)
+    .height(34)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(17)
+    .backgroundColor(this.theme.colors.primaryContainer)
+    .accessibilityText(Strings.t(K.delayTest))
+    .onClick(() => {
+      this.ps.testGroup(name);
+    })
+  }
+
+  @Builder
+  groupChevron(name: string) {
+    Row() {
+      Image($r('app.media.ic_chevron_right'))
+        .width(18)
+        .height(18)
+        .fillColor(this.theme.colors.onSurfaceVariant)
+        .objectFit(ImageFit.Contain)
+        .rotate({ angle: this.isUnfolded(name) ? 90 : 0 })
+    }
+    .width(34)
+    .height(34)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(17)
+    .accessibilityText(this.isUnfolded(name) ? Strings.t(K.showLess) : Strings.t(K.showMore))
+  }
+
   build() {
-    List({ space: 10 }) {
+    List({ space: 8 }) {
       if (this.groupsList().length === 0) {
         ListItem() {
           Text(Strings.t(K.noData))
             .width('100%')
             .textAlign(TextAlign.Center)
             .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
             .padding(16)
         }
       }
       ForEach(this.groupsList(), (g: ProxyGroup) => {
         ListItem() {
           Column() {
-            // ---- header row: chevron · name/type/now · group delay test ----
-            Row({ space: 8 }) {
-              Image($r('app.media.ic_chevron_right'))
-                .width(18)
-                .height(18)
-                .fillColor(this.theme.colors.onSurfaceVariant)
-                .objectFit(ImageFit.Contain)
-                .rotate({ angle: this.isUnfolded(g.name) ? 90 : 0 })
+            // ---- header row: icon · name/pick · type or actions · chevron ----
+            Row({ space: 10 }) {
               if (this.iconStyle() !== 'hidden') {
                 GroupIcon({
                   src: g.icon !== undefined ? g.icon : '',
                   groupName: g.name,
                   iconStyle: this.iconStyle(),
-                  boxSize: 34
+                  boxSize: 40
                 })
               }
               Column({ space: 2 }) {
                 Text(g.name)
-                  .fontSize(this.theme.scaled(15))
+                  .fontSize(this.theme.scaled(16))
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.theme.colors.onSurface)
                   .fontFamily(this.theme.fontFamily)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.headerLine(g.name))
-                  .fontSize(this.theme.scaled(12))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .fontFamily(this.theme.fontFamily)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.groupNow(g.name) !== '') {
+                  Text(this.groupNow(g.name))
+                    .fontSize(this.theme.scaled(12))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
 
               Row({ space: 4 }) {
-                if (this.isGroupTesting(g.name)) {
-                  LoadingProgress()
-                    .width(16)
-                    .height(16)
-                    .color(this.theme.colors.primary)
-                } else {
-                  Image($r('app.media.ic_reset'))
-                    .width(16)
-                    .height(16)
-                    .fillColor(this.theme.colors.primary)
-                    .objectFit(ImageFit.Contain)
+                if (this.isUnfolded(g.name)) {
+                  this.groupDelayButton(g.name)
+                } else if (g.type !== '') {
+                  Text(g.type)
+                    .fontSize(this.theme.scaled(12))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.theme.colors.onSurfaceVariant)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .padding({ right: 2 })
                 }
-                Text(Strings.t(K.delayTest))
-                  .fontSize(this.theme.scaled(12))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.theme.colors.primary)
-                  .fontFamily(this.theme.fontFamily)
-                  .maxLines(1)
+                this.groupChevron(g.name)
               }
-              .padding({ left: 10, right: 12, top: 7, bottom: 7 })
-              .borderRadius(16)
-              .backgroundColor(this.theme.colors.primaryContainer)
-              .onClick(() => {
-                this.ps.testGroup(g.name);
-              })
+              .alignItems(VerticalAlign.Center)
             }
             .width('100%')
-            .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+            .padding({ left: 10, right: 10, top: 12, bottom: 12 })
             .alignItems(VerticalAlign.Center)
+            .borderRadius(22)
             .onClick(() => {
-              if (this.ps.searchText.trim() === '') {
-                this.ps.toggleUnfold(g.name);
-              }
+              this.toggleGroup(g.name);
             })
 
             // ---- unfolded node grid ----
@@ -211,7 +244,7 @@ export struct ProxiesListView {
                   .fontColor(this.theme.colors.onSurfaceVariant)
                   .fontFamily(this.theme.fontFamily)
                   .width('100%')
-                  .padding({ left: 12, right: 12, bottom: 12 })
+                  .padding({ left: 10, right: 10, bottom: 12 })
               } else {
                 Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Start }) {
                   ForEach(this.nodesOf(g.name), (node: ProxyNode) => {
@@ -240,21 +273,20 @@ export struct ProxiesListView {
                   }, (node: ProxyNode) => JSON.stringify([node.name, node.type]))
                 }
                 .width('100%')
-                .padding({ left: 12, right: 12, bottom: 4 })
+                .padding({ left: 10, right: 10, top: 2, bottom: 2 })
               }
             }
           }
           .width('100%')
-          .backgroundColor(this.theme.colors.surface)
-          .borderRadius(18)
-          .border({ width: 1, color: this.theme.colors.outlineVariant })
+          .backgroundColor(this.groupBg())
+          .borderRadius(26)
           .clip(true)
         }
       }, (g: ProxyGroup) => g.name)
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16, top: 4, bottom: 16 })
+    .padding({ left: 14, right: 14, top: 6, bottom: 16 })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }

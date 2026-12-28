@@ -1,7 +1,7 @@
 /**
  * Proxies tab — WS4 parity rewrite of FlClash v0.9.7 `views/proxies/*`.
  *
- *   header: title · search toggle · providers · style menu · delay test all
+ *   header: title · search toggle · delay test (tab mode only) · providers · style menu
  *   search: node / group name filter (shared by both views)
  *   body:   tab view (group tabs + node grid) or list view (unfoldable groups)
  *           per ProxiesStyleProps.type; empty states for no core / no config
@@ -111,73 +111,88 @@ export struct ProxiesView {
   headerIcon(icon: Resource, onTap: () => void) {
     Row() {
       Image(icon)
-        .width(22)
-        .height(22)
+        .width(20)
+        .height(20)
         .fillColor(this.theme.colors.onSurfaceVariant)
         .objectFit(ImageFit.Contain)
     }
     .width(40)
     .height(40)
     .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .borderRadius(20)
+    .backgroundColor(this.theme.colors.surfaceContainer)
     .onClick(() => {
       onTap();
     })
   }
 
+  /** Delay test action: compact tonal icon button (spinner while a batch runs). */
+  @Builder
+  delayButton() {
+    Row() {
+      if (this.delayRunning) {
+        LoadingProgress()
+          .width(18)
+          .height(18)
+          .color(this.theme.colors.primary)
+      } else {
+        Image($r('app.media.ic_bolt'))
+          .width(18)
+          .height(18)
+          .fillColor(this.theme.colors.primary)
+          .objectFit(ImageFit.Contain)
+      }
+    }
+    .width(40)
+    .height(40)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(20)
+    .backgroundColor(this.theme.colors.primaryContainer)
+    .accessibilityText(Strings.t(K.delayTest))
+    .onClick(() => {
+      if (this.delayRunning) {
+        return;
+      }
+      if (this.style.type === 'tab') {
+        this.ps.testGroup(this.ps.activeGroup);
+      } else {
+        this.ps.testAll();
+      }
+    })
+  }
+
   @Builder
   header() {
-    Row({ space: 2 }) {
+    Row({ space: 8 }) {
       Text(Strings.t(K.proxies))
         .fontSize(this.theme.scaled(26))
         .fontWeight(FontWeight.Bold)
         .fontColor(this.theme.colors.onBackground)
         .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
 
       this.headerIcon($r('app.media.ic_search'), () => {
         this.toggleSearch();
       })
+      // Official mobile app bar shows no delay action in list mode: each group
+      // header owns its delay test there. In tab mode this tests the active
+      // group (pull-to-refresh does the same).
+      if (this.style.type === 'tab') {
+        this.delayButton()
+      }
       this.headerIcon($r('app.media.ic_resources'), () => {
         this.providersVisible = true;
       })
       this.headerIcon($r('app.media.ic_more'), () => {
         this.styleSheetVisible = true;
       })
-
-      Row({ space: 4 }) {
-        if (this.delayRunning) {
-          LoadingProgress()
-            .width(16)
-            .height(16)
-            .color(this.theme.colors.primary)
-        } else {
-          Image($r('app.media.ic_reset'))
-            .width(16)
-            .height(16)
-            .fillColor(this.theme.colors.primary)
-            .objectFit(ImageFit.Contain)
-        }
-        Text(Strings.t(K.delayTest))
-          .fontSize(this.theme.scaled(12))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
-          .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
-      }
-      .padding({ left: 8, right: 10, top: 7, bottom: 7 })
-      .borderRadius(16)
-      .backgroundColor(this.theme.colors.primaryContainer)
-      .onClick(() => {
-        if (this.style.type === 'tab') {
-          this.ps.testGroup(this.ps.activeGroup);
-        } else {
-          this.ps.testAll();
-        }
-      })
     }
     .width('100%')
-    .padding({ left: 18, right: 10, top: 12, bottom: 6 })
+    .padding({ left: 18, right: 12, top: 10, bottom: 6 })
     .alignItems(VerticalAlign.Center)
   }
 
