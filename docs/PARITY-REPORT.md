@@ -8,6 +8,10 @@ targets), so everything below is static + compile-level evidence only; nothing w
 Status legend: **IMPLEMENTED** = feature exists and the code was read; **SIMPLIFIED** = exists but narrower than
 FlClash (note says what); **MISSING** = absent or not reachable; **WRONG** = present but calls the core wrongly.
 
+
+> **Round 2 re-audit (main @ `869d628`, fixes fix/a–fix/d merged): see the section at the end — totals there are
+> IMPLEMENTED 102 · SIMPLIFIED 8 · MISSING 0 · WRONG 0 · N/A 5.** The Round 1 per-row table below is kept unchanged as the audit trail.
+
 ## (a) Totals
 
 | Verdict | Rows |
@@ -261,3 +265,101 @@ distance is 2 real functional defects (D-1 custom-profile save/edit, D-2 first-r
 profile export, ruleSet.compile UI, default override bucket).
 Shortest path to call it "parity": fix D-1 (M) and D-2 (S), add the `icon_sets` page (M–L), then clear ranks 4–10 of §b (each S–M),
 then do one real-device pass (all protocol-level behaviour is still unverified at runtime).
+
+---
+
+# Round 2 re-audit — main @ `869d628`
+
+Auditor: REV (thread #20) · Date: 2026-12-28 · main @ `869d628` (merges `b37e928` fix/a, `0bae71a` fix/b, `9d15031` fix/c, `869d628` fix/d).
+Method: read the diffs of `ea688d0..869d628`, re-read the touched code, clean rebuild + all check scripts. Still no device (static/compile only).
+
+## Round 2 totals (115 rows; 110 non-N/A)
+
+| Verdict | Round 1 | Round 2 |
+| --- | --- | --- |
+| IMPLEMENTED | 93 | **102** |
+| SIMPLIFIED | 13 | **8** |
+| MISSING | 3 | **0** |
+| WRONG | 1 | **0** |
+| N/A | 5 | 5 |
+
+Remaining SIMPLIFIED rows (8): P8 (pressure wrapper only), D4 (exit-flag globe art), F13 + T10 (editor highlight preview, no completion), S9 (on-demand local stub), S11 (per-app app picker manual entry), S22 (launcher shortcuts), T4 (icon-set icons not rendered).
+
+## Round 2 per-row verdict changes (touched rows)
+
+| # | Feature | R1 → R2 | Evidence on `869d628` | Note |
+| --- | --- | --- | --- | --- |
+| P8 | Release memory / pressure / crash | SIMPLIFIED → SIMPLIFIED | `AppStore.ets:804` `sendPressure` wrapper; `DeveloperPage.ets:114/124` | wrapper only; no public HarmonyOS memory-pressure callback, so no caller |
+| P21 | profile.clearEffect | WRONG → **IMPLEMENTED** | `ConcordCore.ets:1147` `clearProfileEffect(profileId: number)` → `{profileId}` int64 per schema | still API-only (no UI), as before |
+| C5 | Connection filters / conditions / facets / sort | SIMPLIFIED → **IMPLEMENTED** | `RequestsModels.ets:203-231` `ConnCondition`/`ConnFilterPreset`, `filterConnRecords` (AND across fields / OR within a field, negated ops); `RequestsState.ets:283` add/remove/clear conditions, `:312-345` presets file `requests_filters.json`; `RequestsView.ets` (+383 lines) condition sheet | ws5 check grew 39 → 56 checks incl. conditions/presets |
+| D4 | Current outbound + exit flag globe | SIMPLIFIED → SIMPLIFIED | unchanged (`StatusCard` + `flagEmoji`) | still no globe art |
+| F5 | Custom profile builder | SIMPLIFIED → **IMPLEMENTED** | `editor/register.ets:35` passes `arg.param`; `CustomProfilePage.ets:125-160` loads the profile's YAML into the draft, `:748-771` edit → `ProfilesState.writeProfileContent:645` (same path, rename, re-apply if selected), new → `createCustomProfile:668` (exactly one profile); `ProfilesView.ets:228` ADD_CUSTOM no longer creates a stub | D-1 fixed. Residual: read-back uses the minimal YAML subset parser `EditorApi.parseProfileYaml:399` (builder-generated YAML round-trips by code reading; hand-edited anchors/flow maps may parse partially — untested) |
+| F10 | Profile resources page | SIMPLIFIED → **IMPLEMENTED** | `ProfileResourcesPage.ets` icon-sets row → `icon_sets` (registered), script row → `scripts` (registered) | hub rows all live now |
+| F13 | YAML / script editor | SIMPLIFIED → SIMPLIFIED | `EditorSyntax.ets` (946 lines) `tokenize`, `looksLikeClashConfig`, `lintYamlText`, `jsonErrorMessage`; `EditorPage.ets:84` `highlightMode`, `:365` `runConfigValidate` (config.validate on `filesDir/editor_validate.yaml`), Validate button; `tools/editor_syntax_check.mjs` 62/62 | improved: read-only highlighted preview toggle + validate; **still no in-place highlight while typing, no completion, no tree-sitter** |
+| F15 | Share / export profile | MISSING → **IMPLEMENTED** | `ProfilesView.ets:158-187` export option → `saveTextFile` (DocumentViewPicker.save), clipboard-path fallback | |
+| F16 | Rule-set inspect / dump / compile | SIMPLIFIED → **IMPLEMENTED** | `ProfileResourcesPage.ets:191` `doProviderCompile` → `ruleSetCompile(name)` + compile button in the provider row | |
+| S13 | Theme page | SIMPLIFIED → **IMPLEMENTED** | `ThemePage.ets:223-252` liquidGlass, sidebarBlur (shown disabled — desktop-only in FlClash), filledPrefixIcons; `Glyph.ets:27` applies `filledPrefixIcons` to list-row icons | |
+| S18 | Disclaimer (first-run accept) | MISSING → **IMPLEMENTED** | `Shell.ets:108-109` `refreshConsent()`, `:387-400` gate renders `DisclaimerPage({requireConsent:true, onExit: terminateSelf, onAccepted})` and never mounts the shell until accepted; `DisclaimerPage.ets:86-91` `confirmAgree` → `DisclaimerStore.accept()` + `onAccepted()`; normal route is read-only (`tools/register.ets:60`) | D-2 fixed |
+| T4 | Icon sets | MISSING → SIMPLIFIED | `IconSetsPage.ets` (375 lines) + route `icon_sets` (`profiles/register.ets:65`); add from URL / paste / file, list, rename, sync, delete; stored in `profiles_meta.json` (device-only — core has no icon-set concept) | page works, but icon sets are **not consumed** for group/node icon display: `GroupInfo.icon` is parsed (`CoreModels.ets:538`) and never rendered (see remaining gap 1) |
+| T6 | Scripts | SIMPLIFIED → **IMPLEMENTED** | `ScriptsPage.ets` (443 lines) + route `scripts`; `ProfilesState.ets:914+` script library (URL/local/scratch, edit via EditorSession, sync, reorder, delete); `ProfileMeta.scriptId`, `resolvedScriptPath` → `RecipeOptions.scriptPath` (`ProfilesState.ets:336`) | |
+| T10 | Editor page | SIMPLIFIED → SIMPLIFIED | same as F13 | |
+
+Also fixed (no row of their own): **D-3** `clearProfileEffect` int64; **D-4 / gap 10** default override bucket merged first, then the profile bucket (`IntegrationHooks.ets:109` `overridePatchEntries`); **gap 11** age-encrypted profiles: `ProfilesState.ensureDecrypted:686` (`config.decrypt`), called before apply (`:366`), import (`:406/:492`), auto-update (`:739`), validate/preview (`ProfileResourcesPage.ets:114`, `ProfilePreviewPage.ets:66`), key field in `ProfileEditPage.ets:134`; **gap 13** default-network monitor `AppStore.startNetworkMonitor:669` (`@ohos.net.connection` events, debounced) → `sendNetworkUpdate:777` `network.update {dnsServers?, interfaceChanged}`; **gap 14** `watchRoute()` / `watchEvents(true,true)` subscribed (`AppStore.ets:647/652`); **gap 15** see P8; **D-5** `WarningInfo.subject: WarningSubject|null` + `parseWarningSubject`; **D-6** `RulesView.ets` / `ToolsPlaceholder.ets` / `SettingsView.ets` deleted, `SubPageBuilders.ets` drops `settings`/`rules`, `ToolsView` row is `['general']`; **D-7** `UsagePage.ets:29` `shortWeekdays(locale)`; **D-8** route titles `DNS` / `NTP` / `Hosts` (`settings/register.ets:129-132`).
+
+## Remaining gaps (Round 2, ranked)
+
+| Rank | Gap | Where / fix | Est. |
+| --- | --- | --- | --- |
+| 1 | Icon sets stored but never used: proxy group/node icons from icon sets are not displayed (`GroupInfo.icon` parsed `CoreModels.ets:538`, not rendered; `ProfilesState.iconSets` unused by `ProxiesTabView`/`ProxiesListView`/`ProxyCard`) | resolve `g.icon`/node names against `ProfilesState.iconSets`, download + cache icon image, render in `components/proxies/*` | M |
+| 2 | Editor (F13/T10): highlight is a read-only preview toggle, no completion, no tree-sitter, no in-place highlighting | bed in `EditorSyntax.tokenize` into an editable highlighted view (RichEditor/StyledString cannot edit); completion popup from Clash schema | M–L |
+| 3 | Per-app VPN app picker: manual bundle names only (S11) | needs `ohos.permission.ENTERPRISE_GET_INSTALLED_BUNDLE_LIST` ACL in the signing profile; otherwise keep manual entry and document | S |
+| 4 | `core.setPressure` wrapper exists but nothing calls it (P8) | trigger from a foreground memory statistic (e.g. `@ohos.hidebug` RSS threshold in the UI core) or a Developer button | S |
+| 5 | Exit-flag globe art / status backdrop (D4) | optional Canvas globe or keep emoji flag | S–M |
+| 6 | S9 On-demand: local-only toggle (platform has no on-demand VPN trigger) | document as platform limitation | — |
+| 7 | S22 launcher shortcuts absent | platform extra; optional `shortcuts_config` | S |
+| 8 | Residual: route `proxies_providers` registered but nothing pushes it (D-9, Low); `CustomProfilePage` read-back via minimal YAML subset parser (untested against hand-written YAML); duplicate `/global-ua` replace can appear from default + profile buckets (same value — harmless) | — | S |
+| 9 | **No device run yet** — every protocol-level claim (handshake, `$/event`/`$/credit`, `config.apply compose`, `tun.start` fd, ScanKit, picker, WebDAV, per-app VPN, `network.update` events) is still compile-only | one smoke pass on a signed build | — |
+
+## Defects
+
+| ID | R1 sev | Status on `869d628` |
+| --- | --- | --- |
+| D-1 | High | **Fixed** — `editor/register.ets:35`, `CustomProfilePage.ets:125-160/748-771`, `ProfilesState.ets:633-679`, `ProfilesView.ets:228` |
+| D-2 | High | **Fixed** — `Shell.ets:108-109/387-400`, `DisclaimerPage.ets:86-91` |
+| D-3 | Low | **Fixed** — `ConcordCore.ets:1147` |
+| D-4 | Med | **Fixed** — `IntegrationHooks.ets:109-145` |
+| D-5 | Low | **Fixed** — `CoreModels.ets:1603-1620` |
+| D-6 | Low | **Fixed** — files deleted, `SubPageBuilders.ets` / `ToolsView.ets` updated |
+| D-7 | Low | **Fixed** — `UsagePage.ets:29` |
+| D-8 | Low | **Fixed** — `settings/register.ets:129-132` |
+| D-9 | Low | **Open** — `proxies_providers` route still registered (`components/proxies/register.ets`) with no UI push (providers sheet is the entry point); harmless dead route |
+
+New defects found in Round 2: **none**. Observations (not defects): `Shell` consent check runs after `ThemeManager.init` in `bootTheme()`, so if the host context is not ready the shell can render for the ≤250 ms retry window before the gate appears (cosmetic); `overridePatchEntries` can emit `/global-ua` twice with the same value (harmless, last wins).
+
+## Round 2 verification (REV, 2026-12-28)
+
+```
+$ hvigorw clean --no-daemon ; bash scripts/build-hap.sh
+  > hvigor Finished :entry:default@CompileArkTS... after 8 s 369 ms
+  > hvigor BUILD SUCCESSFUL in 9 s 869 ms
+  > 33 tasks in total: 32 executed, 1 up-to-date
+  >> HAP: entry/build/default/outputs/default/entry-default-unsigned.hap  (42,554,641 bytes / 40.6 MiB)
+  EXIT=0   (warnings only: ArkTS WARN BackupApi.ets "may throw"; no signingConfig)
+
+$ node tools/protocol_check.mjs        -> protocol_check: 43 checks passed, 0 failed
+$ node tools/proxy_check.mjs           -> proxy_check: 16 checks passed
+$ node tools/ws5_requests_check.mjs    -> ws5 requests_check: 56/56 passed, 0 failed   (was 39)
+$ node tools/editor_syntax_check.mjs   -> editor_syntax_check: 62/62 passed, OK       (new script)
+```
+
+Wiring (static): `registerWs3Pages()` now also registers `icon_sets` and `scripts`; `ProfileResourcesPage` opens both; the three legacy components are gone and no route/file references them as registered routes; RPC builders unchanged except `profile.clearEffect` now numeric (schema-verified).
+
+## Round 2 verdict
+
+All **110 non-N/A rows are now IMPLEMENTED (102) or SIMPLIFIED (8); zero MISSING, zero WRONG**. The Round 1 high/medium
+defects and all the cheap gaps are closed in code, the tree builds clean from a clean compile, and all four check scripts pass.
+What remains is (1) one real feature gap — icon-set icons are not applied to the proxy list (T4 display) — (2) the editor still
+lacks in-place highlighting/completion, (3) the platform-bound simplifications (per-app app list, on-demand, shortcuts,
+setPressure trigger, exit globe art), and (4) the fact that **nothing has been run on a device**: parity is complete at the
+code/compile level, not yet runtime-verified. Shortest path: one signed device smoke pass (VPN start → handshake → recipe apply →
+streams → proxies/requests/logs), then icon display + editor completion.
