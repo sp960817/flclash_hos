@@ -36,10 +36,12 @@ export struct StatusCard {
   @State errorText: string = '';
 
   private running(): boolean {
-    if (this.preview) {
-      return true;
-    }
-    return cardStore(this.rev).vpnActive || isEngineRunning(cardStore(this.rev).engineStatus);
+    return this.preview || isEngineRunning(cardStore(this.rev).engineStatus);
+  }
+
+  // The extension can be active while apply is still downloading the MMDB.
+  private canStop(): boolean {
+    return this.running() || cardStore(this.rev).vpnActive;
   }
 
   private toggle(): void {
@@ -48,10 +50,7 @@ export struct StatusCard {
     }
     this.busy = true;
     this.errorText = '';
-    // Same condition as the icon/label (running()): an engine still reported
-    // running by the extension's events must be stoppable, not restartable.
-    const stop: boolean = cardStore(this.rev).vpnActive || isEngineRunning(cardStore(this.rev).engineStatus);
-    const work: Promise<void> = stop ? VpnManager.stop() : VpnManager.start();
+    const work: Promise<void> = this.canStop() ? VpnManager.stop() : VpnManager.start();
     work.then(() => {
       this.busy = false;
       cardStore(this.rev).notify();
@@ -105,10 +104,10 @@ export struct StatusCard {
   }
 
   private statusLabel(): string {
-    if (this.preview) {
+    if (this.running()) {
       return Strings.t(K.running);
     }
-    return this.running() ? Strings.t(K.running) : Strings.t(K.notRunning);
+    return Strings.t(this.canStop() ? K.connecting : K.notRunning);
   }
 
   private modeLabel(): string {
@@ -138,7 +137,10 @@ export struct StatusCard {
   }
 
   private chipColor(): string {
-    return this.running() ? this.theme.colors.success : this.theme.colors.onSurfaceVariant;
+    if (this.running()) {
+      return this.theme.colors.success;
+    }
+    return this.canStop() ? this.theme.colors.warning : this.theme.colors.onSurfaceVariant;
   }
 
   private chipBg(): string {
@@ -257,15 +259,15 @@ export struct StatusCard {
               .height(26)
               .color(this.cardStyle === 'bloom' ? this.theme.colors.primary : this.theme.colors.onPrimary)
           } else {
-            Text(this.running() ? '■' : '▶')
-              .fontSize(this.running() ? 24 : 26)
+            Text(this.canStop() ? '■' : '▶')
+              .fontSize(this.canStop() ? 24 : 26)
               .fontColor(this.cardStyle === 'bloom' ? this.theme.colors.onPrimary : this.theme.colors.onPrimary)
           }
         }
         .width(this.cardStyle === 'bloom' ? 64 : 56)
         .height(this.cardStyle === 'bloom' ? 64 : 56)
         .borderRadius(this.cardStyle === 'bloom' ? 32 : 28)
-        .backgroundColor(this.running() ? this.theme.colors.error : this.theme.colors.primary)
+        .backgroundColor(this.canStop() ? this.theme.colors.error : this.theme.colors.primary)
         .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
         .onClick(() => {
           this.toggle();

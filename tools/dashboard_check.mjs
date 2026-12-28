@@ -193,3 +193,38 @@ assert.equal(card.failureText(),'');
 assert.equal(card.selectionLabel('b'),'running');
 console.log('PASS offline, A → B failure retains A, shows B error, external clear and retry',
   online.includes('async applyProfile(') ? '(real ProfilesState methods)' : '(mock apply)');
+
+const status = source('components/dashboard/WidgetCards').split('export struct StatusCard')[1];
+const statusMethods = status.slice(status.indexOf('  private running()'), status.indexOf('  build()'));
+const {Status,vpn} = await import(moduleUrl(`
+  import {isEngineRunning} from '${core}';
+  export const vpn = {vpnActive:true,engineStatus:{state:'initialized'},notify(){},actions:[]};
+  const VpnManager = {async start(){vpn.actions.push('start')},async stop(){vpn.actions.push('stop')}};
+  const cardStore = ()=>vpn, DashboardState = {peek:()=>({statusCardExitAddress:true})};
+  const K = {running:'running',connecting:'connecting',notRunning:'idle'}, Strings = {t:key=>key};
+  export class Status {
+    theme={colors:{warning:'amber',success:'green',onSurfaceVariant:'grey',surfaceContainerHigh:'neutral'}};
+    ${statusMethods}
+  }
+`));
+const statusCard = new Status();
+assert.equal(statusCard.statusLabel(),'connecting');
+assert.equal(statusCard.chipColor(),'amber');
+assert.equal(statusCard.chipBg(),'neutral');
+assert.equal(statusCard.hasExitAddress(),false);
+assert.match(status,/Text\(this\.canStop\(\) \? '■' : '▶'\)/);
+statusCard.toggle();
+await flush();
+assert.deepEqual(vpn.actions,['stop']);
+vpn.engineStatus.state='running';
+assert.equal(statusCard.statusLabel(),'running');
+assert.equal(statusCard.chipColor(),'green');
+assert.equal(statusCard.hasExitAddress(),true);
+vpn.vpnActive=false;
+assert.equal(statusCard.canStop(),true);
+vpn.engineStatus.state='stopped';
+assert.equal(statusCard.statusLabel(),'idle');
+assert.equal(statusCard.chipColor(),'grey');
+statusCard.toggle();
+assert.deepEqual(vpn.actions,['stop','start']);
+console.log('PASS active VPN + initialized engine shows connecting, supports stop, then running and idle');
