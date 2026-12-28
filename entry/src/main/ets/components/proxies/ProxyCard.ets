@@ -39,7 +39,7 @@ export function proxyCardGridWidth(layout: string): string {
   if (layout === 'tight') {
     return '32%';
   }
-  return '48.5%';
+  return '49%';
 }
 
 @Component
@@ -105,18 +105,23 @@ export struct ProxyNodeCard {
     if (this.selected) {
       return this.theme.colors.primaryContainer;
     }
-    // One surface level above the page in either brightness.
-    return this.theme.isDark ? this.theme.colors.surfaceContainer : this.theme.colors.surface;
+    // ThemeManager's raised card level (light and dark), same as Card.ets.
+    return this.theme.colors.surface;
+  }
+
+  private cardBorder(): string {
+    return this.selected ? this.theme.colors.primaryContainer : this.theme.colors.outlineVariant;
   }
 
   @Builder
   selectionBadge(pin: boolean) {
     Stack() {
       if (pin) {
-        Text('📌')
-          .fontSize(this.theme.scaled(10))
-          .fontColor(this.selected ? this.theme.colors.onPrimary : this.theme.colors.onPrimaryContainer)
-          .maxLines(1)
+        Image($r('app.media.ic_pin'))
+          .width(12)
+          .height(12)
+          .fillColor(this.selected ? this.theme.colors.onPrimary : this.theme.colors.onPrimaryContainer)
+          .objectFit(ImageFit.Contain)
       } else {
         Image($r('app.media.ic_check'))
           .width(13)
@@ -153,11 +158,11 @@ export struct ProxyNodeCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       } else {
-        Image($r('app.media.ic_reset'))
-          .width(13)
-          .height(13)
+        Image($r('app.media.ic_bolt'))
+          .width(15)
+          .height(15)
           .fillColor(this.theme.colors.onSurfaceVariant)
-          .opacity(0.55)
+          .opacity(0.6)
           .objectFit(ImageFit.Contain)
       }
     }
@@ -226,6 +231,7 @@ export struct ProxyNodeCard {
     .margin({ bottom: 8 })
     .borderRadius(16)
     .backgroundColor(this.cardBg())
+    .border({ width: 1, color: this.cardBorder() })
     .onClick(() => {
       this.onSelect(this.name);
     })

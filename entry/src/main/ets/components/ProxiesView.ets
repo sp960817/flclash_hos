@@ -1,7 +1,7 @@
 /**
  * Proxies tab — WS4 parity rewrite of FlClash v0.9.7 `views/proxies/*`.
  *
- *   header: title · search toggle · providers · style menu · delay test all
+ *   header: title · search toggle · delay test (tab mode only) · providers · style menu
  *   search: node / group name filter (shared by both views)
  *   body:   tab view (group tabs + node grid) or list view (unfoldable groups)
  *           per ProxiesStyleProps.type; empty states for no core / no config
@@ -137,7 +137,7 @@ export struct ProxiesView {
           .height(18)
           .color(this.theme.colors.primary)
       } else {
-        Image($r('app.media.ic_reset'))
+        Image($r('app.media.ic_bolt'))
           .width(18)
           .height(18)
           .fillColor(this.theme.colors.primary)
@@ -178,7 +178,12 @@ export struct ProxiesView {
       this.headerIcon($r('app.media.ic_search'), () => {
         this.toggleSearch();
       })
-      this.delayButton()
+      // Official mobile app bar shows no delay action in list mode: each group
+      // header owns its delay test there. In tab mode this tests the active
+      // group (pull-to-refresh does the same).
+      if (this.style.type === 'tab') {
+        this.delayButton()
+      }
       this.headerIcon($r('app.media.ic_resources'), () => {
         this.providersVisible = true;
       })

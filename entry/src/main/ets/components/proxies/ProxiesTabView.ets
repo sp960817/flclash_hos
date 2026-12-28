@@ -110,7 +110,8 @@ export struct ProxiesTabView {
     if (name === this.activeName()) {
       return this.theme.colors.primary;
     }
-    return this.theme.isDark ? this.theme.colors.surfaceContainer : this.theme.colors.surface;
+    // Raised card surface role in both modes (matches Card.ets / ProxyCard).
+    return this.theme.colors.surface;
   }
 
   @Builder

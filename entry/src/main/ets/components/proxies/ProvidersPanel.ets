@@ -129,11 +129,11 @@ export struct ProviderNodeRow {
             .fontFamily(this.theme.fontFamily)
             .maxLines(1)
         } else {
-          Image($r('app.media.ic_reset'))
-            .width(13)
-            .height(13)
+          Image($r('app.media.ic_bolt'))
+            .width(15)
+            .height(15)
             .fillColor(this.theme.colors.onSurfaceVariant)
-            .opacity(0.55)
+            .opacity(0.6)
             .objectFit(ImageFit.Contain)
         }
       }

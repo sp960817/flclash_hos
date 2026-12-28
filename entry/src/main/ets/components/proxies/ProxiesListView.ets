@@ -115,9 +115,9 @@ export struct ProxiesListView {
     }
   }
 
-  /** Group block sits one level under the node cards in either brightness. */
+  /** Raised card surface (ThemeManager's raisedSurfaceLevel role) in both modes. */
   private groupBg(): string {
-    return this.theme.isDark ? this.theme.colors.surface : this.theme.colors.surfaceContainer;
+    return this.theme.colors.surface;
   }
 
   @Builder
@@ -129,9 +129,9 @@ export struct ProxiesListView {
           .height(16)
           .color(this.theme.colors.primary)
       } else {
-        Image($r('app.media.ic_reset'))
-          .width(17)
-          .height(17)
+        Image($r('app.media.ic_bolt'))
+          .width(18)
+          .height(18)
           .fillColor(this.theme.colors.primary)
           .objectFit(ImageFit.Contain)
       }
@@ -164,9 +164,6 @@ export struct ProxiesListView {
     .alignItems(VerticalAlign.Center)
     .borderRadius(17)
     .accessibilityText(this.isUnfolded(name) ? Strings.t(K.showLess) : Strings.t(K.showMore))
-    .onClick(() => {
-      this.toggleGroup(name);
-    })
   }
 
   build() {
@@ -214,9 +211,6 @@ export struct ProxiesListView {
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              .onClick(() => {
-                this.toggleGroup(g.name);
-              })
 
               Row({ space: 4 }) {
                 if (this.isUnfolded(g.name)) {
@@ -237,6 +231,10 @@ export struct ProxiesListView {
             .width('100%')
             .padding({ left: 10, right: 10, top: 12, bottom: 12 })
             .alignItems(VerticalAlign.Center)
+            .borderRadius(22)
+            .onClick(() => {
+              this.toggleGroup(g.name);
+            })
 
             // ---- unfolded node grid ----
             if (this.isUnfolded(g.name)) {
@@ -281,7 +279,7 @@ export struct ProxiesListView {
           }
           .width('100%')
           .backgroundColor(this.groupBg())
-          .borderRadius(22)
+          .borderRadius(26)
           .clip(true)
         }
       }, (g: ProxyGroup) => g.name)
