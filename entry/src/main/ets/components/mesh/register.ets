@@ -29,6 +29,6 @@ export function tailscaleStatusPageBuilder(_arg: SubPageArg) {
 export function registerWs8Pages(): void {
   MeshState.ensure();
   const reg: SubPageRegistry = SubPageRegistry.get();
-  reg.registerRoute('tailscale', K.tailnetSettings, wrapBuilder(tailscalePageBuilder), $r('app.media.ic_resources'));
-  reg.registerRoute('tailscale_status', K.status, wrapBuilder(tailscaleStatusPageBuilder), $r('app.media.ic_logs'));
+  reg.registerRoute('tailscale', K.tailnetSettings, wrapBuilder(tailscalePageBuilder), $r('app.media.ic_tools_tailscale'));
+  reg.registerRoute('tailscale_status', K.tailscale, wrapBuilder(tailscaleStatusPageBuilder), $r('app.media.ic_tools_tailscale'));
 }

@@ -301,6 +301,87 @@ export struct TailscalePage {
     })
   }
 
+  private statusColor(): string {
+    if (this.applyError !== '' || this.watchError !== '' ||
+      this.phaseLabel === Strings.t(K.tailnetFailed)) {
+      return this.theme.colors.error;
+    }
+    if (this.phaseLabel === Strings.t(K.needsSignIn) || this.phaseLabel === Strings.t(K.needsApproval)) {
+      return this.theme.colors.warning;
+    }
+    return this.theme.colors.onSurfaceVariant;
+  }
+
+  @Builder
+  computerGlyph(color: string, fill: string) {
+    Column({ space: 2 }) {
+      Row()
+        .width(22)
+        .height(15)
+        .borderRadius(4)
+        .backgroundColor(fill)
+        .border({ width: 2, color: color })
+      Row()
+        .width(9)
+        .height(2)
+        .borderRadius(1)
+        .backgroundColor(color)
+    }
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  enableRow() {
+    Row({ space: 12 }) {
+      this.computerGlyph(this.enable ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface,
+        this.enable ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+      Text(Strings.t(K.enableTailscale))
+        .fontSize(this.theme.scaled(16))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.enable })
+        .selectedColor(this.theme.colors.primary)
+        .switchPointColor(this.theme.colors.onPrimary)
+        .onChange((value: boolean) => {
+          if (value !== this.enable) {
+            this.applyEdit((s: TailscaleSettings) => {
+              s.enable = value;
+            });
+          }
+        })
+    }
+    .width('100%')
+    .padding({ left: 4, right: 4, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  statusRow() {
+    Row({ space: 12 }) {
+      Text(Strings.t(K.status))
+        .fontSize(this.theme.scaled(16))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+      Text(this.phaseLabel)
+        .fontSize(this.theme.scaled(14))
+        .fontColor(this.statusColor())
+        .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: '55%' })
+      Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 20, tint: this.theme.colors.outline })
+    }
+    .width('100%')
+    .padding({ left: 4, right: 4, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.showStatus = true;
+      this.mesh().refresh();
+    })
+  }
+
   @Builder
   dialerSection() {
     SectionHeader({
@@ -311,9 +392,10 @@ export struct TailscalePage {
     Card() {
       Column() {
         ListRow({
-          title: this.dialer === '' ? Strings.t(K.direct) : this.dialer,
+          title: Strings.t(K.tailnetProxy),
+          value: this.choosing ? Strings.t(K.cancel) : (this.dialer === '' ? Strings.t(K.direct) : this.dialer),
           disabled: this.profileId === '' || this.inboundBusy,
-          value: this.choosing ? Strings.t(K.cancel) : '',
+          showChevron: !this.choosing,
           onTap: () => {
             this.choosing = !this.choosing;
             if (this.choosing) {
@@ -376,7 +458,7 @@ export struct TailscalePage {
         this.showStatus = false;
       })
 
-      Text(Strings.t(K.status))
+      Text(Strings.t(K.tailscale))
         .fontSize(this.theme.scaled(17))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.theme.colors.onSurface)
@@ -429,33 +511,21 @@ export struct TailscalePage {
             .padding({ bottom: 8 })
           }
 
-          SectionHeader({
-            title: Strings.t(K.tailscale),
-            caption: this.tunEnabled ? '' : Strings.t(K.meshTunOffNote)
-          })
           Card() {
             Column() {
-              SwitchRow({
-                title: Strings.t(K.enableTailscale),
-                isOn: this.enable,
-                onToggle: (value: boolean) => {
-                  this.applyEdit((s: TailscaleSettings) => {
-                    s.enable = value;
-                  });
-                }
-              })
+              this.enableRow()
               Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-              ListRow({
-                title: Strings.t(K.status),
-                value: this.phaseLabel,
-                showChevron: true,
-                onTap: () => {
-                  this.showStatus = true;
-                  this.mesh().refresh();
-                }
-              })
+              this.statusRow()
             }
             .width('100%')
+          }
+          if (!this.tunEnabled) {
+            Text(Strings.t(K.meshTunOffNote))
+              .fontSize(this.theme.scaled(12))
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 6 })
           }
 
           this.dialerSection()
@@ -565,6 +635,17 @@ export struct TailscalePage {
           Card() {
             Column() {
               FormRow({
+                label: Strings.t(K.controlServer),
+                text: this.controlUrl,
+                placeholder: Strings.t(K.tailnetOfficial),
+                hint: this.controlUrlHint(),
+                onTextChange: (value: string) => {
+                  this.identityDirty = true;
+                  this.controlUrl = value;
+                }
+              })
+              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
+              FormRow({
                 label: Strings.t(K.authKey),
                 text: this.authKey,
                 placeholder: Strings.t(K.tailnetBrowser),
@@ -573,17 +654,6 @@ export struct TailscalePage {
                 onTextChange: (value: string) => {
                   this.identityDirty = true;
                   this.authKey = value;
-                }
-              })
-              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-              FormRow({
-                label: Strings.t(K.controlServer),
-                text: this.controlUrl,
-                placeholder: Strings.t(K.tailnetOfficial),
-                hint: this.controlUrlHint(),
-                onTextChange: (value: string) => {
-                  this.identityDirty = true;
-                  this.controlUrl = value;
                 }
               })
               this.saveIdentityButton()

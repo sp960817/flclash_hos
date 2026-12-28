@@ -22,6 +22,7 @@ import {
   meshPeerName,
   sortPeers
 } from '../../services/models/MeshModels';
+import { trafficText } from '../../services/models/DashboardModels';
 import { Card } from '../common/Card';
 import { SectionHeader } from '../common/SectionHeader';
 import { ListRow } from '../common/ListRow';
@@ -58,6 +59,8 @@ export struct TailscaleStatusPanel {
   @State selectedPeerId: string = '';
   @State pingLabel: string = '';
   @State pingError: string = '';
+  @State totalRx: number = 0;
+  @State totalTx: number = 0;
 
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
@@ -97,6 +100,15 @@ export struct TailscaleStatusPanel {
     this.exitNodeId = st !== null ? st.exitNode : '';
     this.own = mesh.ownPeer();
     this.peers = sortPeers(this.own, mesh.peers());
+    let rx: number = 0;
+    let tx: number = 0;
+    for (let i = 0; i < this.peers.length; i++) {
+      const peer: MeshPeerInfo = this.peers[i];
+      rx += peer.rx;
+      tx += peer.tx;
+    }
+    this.totalRx = rx;
+    this.totalTx = tx;
     this.loginPending = mesh.loginPending;
     this.exiting = mesh.exiting;
     this.exitPendingLabel = mesh.exitPendingLabel;
@@ -311,30 +323,155 @@ export struct TailscaleStatusPanel {
 
   // ---- builders -----------------------------------------------------------
 
+  private trailCount(phase: string): number {
+    if (phase === 'connected') {
+      return 5;
+    }
+    if (phase === 'needsApproval') {
+      return 4;
+    }
+    if (phase === 'needsLogin') {
+      return 3;
+    }
+    if (phase === 'connecting' || phase === 'failed') {
+      return 2;
+    }
+    return 0;
+  }
+
+  private dotColor(phase: string, index: number): string {
+    if (index < this.trailCount(phase)) {
+      return this.theme.colors.primary;
+    }
+    return this.theme.colors.outlineVariant;
+  }
+
+  private badgeTint(phase: string): string {
+    if (phase === 'connected') {
+      return this.theme.colors.success;
+    }
+    if (phase === 'failed') {
+      return this.theme.colors.error;
+    }
+    if (phase === 'needsLogin' || phase === 'needsApproval') {
+      return this.theme.colors.warning;
+    }
+    return this.theme.colors.onSurfaceVariant;
+  }
+
+  private badgeGlyph(phase: string): Resource {
+    if (phase === 'needsLogin' || phase === 'needsApproval') {
+      return $r('app.media.ic_tools_access');
+    }
+    if (phase === 'failed') {
+      return $r('app.media.ic_close');
+    }
+    if (phase === 'connected') {
+      return $r('app.media.ic_check');
+    }
+    return $r('app.media.ic_tools_tailscale');
+  }
+
+  private ownPrimaryAddr(): string {
+    const own: MeshPeerInfo | null = this.own;
+    if (own === null || own.addrs.length === 0) {
+      return '';
+    }
+    return own.addrs[0];
+  }
+
   @Builder
-  promptBlock(title: string, description: string) {
-    Column({ space: 8 }) {
-      Column({ space: 6 }) {
-        Glyph({ icon: $r('app.media.ic_resources'), iconSize: 34, tint: this.theme.colors.primary })
-        Text(title)
-          .fontSize(this.theme.scaled(18))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .textAlign(TextAlign.Center)
-        if (description !== '') {
-          Text(description)
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .textAlign(TextAlign.Center)
+  computerTile(active: boolean) {
+    Column({ space: 4 }) {
+      Row()
+        .width(52)
+        .height(33)
+        .borderRadius(8)
+        .backgroundColor(active ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+        .border({ width: 3, color: active ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant })
+      Row()
+        .width(22)
+        .height(3)
+        .borderRadius(2)
+        .backgroundColor(active ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
+    }
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  smallComputer(tint: string) {
+    Column({ space: 2 }) {
+      Row()
+        .width(20)
+        .height(13)
+        .borderRadius(4)
+        .border({ width: 2, color: tint })
+      Row()
+        .width(9)
+        .height(2)
+        .borderRadius(1)
+        .backgroundColor(tint)
+    }
+    .width(24)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /** FlClash TailnetScene: two computers, the trail dots, and the phase badge. */
+  @Builder
+  tailnetScene(phase: string) {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Row({ space: 8 }) {
+        this.computerTile(phase !== 'off')
+        Row({ space: 4 }) {
+          Circle().width(7).height(7).fill(this.dotColor(phase, 0))
+          Circle().width(7).height(7).fill(this.dotColor(phase, 1))
+          Circle().width(7).height(7).fill(this.dotColor(phase, 2))
+          Circle().width(7).height(7).fill(this.dotColor(phase, 3))
+          Circle().width(7).height(7).fill(this.dotColor(phase, 4))
+        }
+        .alignItems(VerticalAlign.Center)
+        .margin({ bottom: 7 })
+        this.computerTile(phase !== 'off')
+      }
+      .padding({ right: 8, bottom: 8 })
+      .alignItems(VerticalAlign.Bottom)
+
+      if (phase !== 'idle') {
+        Stack({ alignContent: Alignment.Center }) {
+          Circle().width(34).height(34).fill(this.theme.colors.surface)
+          if (phase === 'connected') {
+            Circle().width(18).height(18).fill(this.theme.colors.success)
+          } else {
+            Glyph({ icon: this.badgeGlyph(phase), iconSize: 22, tint: this.badgeTint(phase) })
+          }
         }
       }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 18, bottom: 10 })
-      .alignItems(HorizontalAlign.Center)
+    }
+    .width(200)
+    .height(82)
+  }
+
+  @Builder
+  promptBlock(phase: string, title: string, description: string) {
+    Column({ space: 10 }) {
+      this.tailnetScene(phase)
+      Text(title)
+        .fontSize(this.theme.scaled(18))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .textAlign(TextAlign.Center)
+      if (description !== '') {
+        Text(description)
+          .fontSize(this.theme.scaled(13))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .textAlign(TextAlign.Center)
+      }
     }
     .width('100%')
+    .padding({ left: 16, right: 16, top: 24, bottom: 16 })
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
@@ -365,6 +502,7 @@ export struct TailscaleStatusPanel {
   loginBlock() {
     Column({ space: 10 }) {
       this.promptBlock(
+        this.loginState === 'failed' ? 'failed' : 'needsLogin',
         this.loginState === 'failed' ? Strings.t(K.tailnetLoginFailed) : Strings.t(K.needsSignIn),
         this.loginState === 'failed'
           ? (this.loginError !== '' ? this.loginError : Strings.t(K.tailnetSignInDesc))
@@ -372,7 +510,9 @@ export struct TailscaleStatusPanel {
             ? Strings.t(K.tailnetSignInPending)
             : Strings.t(K.tailnetSignInDesc))
       )
-      if (!this.loginPending) {
+      if (this.loginPending) {
+        LoadingProgress().width(28).height(28)
+      } else {
         Row() {
           ActionButton({
             label: this.loginState === 'failed' || this.actionError !== '' ? Strings.t(K.retry) :
@@ -421,28 +561,97 @@ export struct TailscaleStatusPanel {
   }
 
   @Builder
-  heroCard() {
-    Card({ fill: 'container', inset: 14 }) {
-      Column({ space: 4 }) {
-        Text(Strings.t(K.tailnetConnectedTitle))
-          .fontSize(this.theme.scaled(16))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-        if (this.statusName !== '') {
-          Text(this.statusName)
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.primary)
-            .fontFamily(this.theme.fontFamily)
-        }
-        Text(meshOnlineCountText(this.peers.length, this.onlinePeers().length))
+  heroChip(label: string, emphasized: boolean) {
+    Text(label)
+      .fontSize(this.theme.scaled(12))
+      .fontWeight(emphasized ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(emphasized ? this.theme.colors.onSurface : this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+      .borderRadius(12)
+      .backgroundColor(this.theme.colors.surfaceContainer)
+  }
+
+  @Builder
+  figureTile(label: string, value: string, dot: string) {
+    Column({ space: 4 }) {
+      Row({ space: 5 }) {
+        Circle().width(7).height(7).fill(dot)
+        Text(label)
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
       }
+      .alignItems(VerticalAlign.Center)
+      Text(value)
+        .fontSize(this.theme.scaled(17))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1)
+    .padding(10)
+    .borderRadius(14)
+    .backgroundColor(this.theme.colors.surfaceContainer)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  heroCard() {
+    Card({ inset: 16 }) {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Column({ space: 2 }) {
+            Text(Strings.t(K.tailnetConnectedTitle))
+              .fontSize(this.theme.scaled(20))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+            if (this.statusName !== '') {
+              Text(this.statusName)
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          this.tailnetScene('connected')
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 8 }) {
+          if (this.ownPrimaryAddr() !== '') {
+            this.heroChip(Strings.t(K.thisDeviceAddress, [this.ownPrimaryAddr()]), true)
+          }
+          this.heroChip(meshOnlineCountText(this.peers.length, this.onlinePeers().length), false)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 10 }) {
+          this.figureTile(Strings.t(K.tailnetReceive),
+            this.peers.length === 0 ? '—' : trafficText(this.totalRx), this.theme.colors.primary)
+          this.figureTile(Strings.t(K.tailnetSend),
+            this.peers.length === 0 ? '—' : trafficText(this.totalTx), this.theme.colors.success)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
     }
+  }
+
+  private canPickExit(): boolean {
+    return this.exiting ? false : (this.exitCandidates().length > 0 || this.exitNodeId !== '');
   }
 
   @Builder
@@ -453,11 +662,11 @@ export struct TailscaleStatusPanel {
         ListRow({
           title: Strings.t(K.exitNode),
           subtitle: this.exiting ? this.exitLabel() : '',
-          value: this.exiting ? '' : this.exitLabel(),
-          showChevron: !this.exiting,
+          value: this.exiting ? '' : (this.canPickExit() ? this.exitLabel() : Strings.t(K.tailnetNoCandidates)),
+          showChevron: this.canPickExit(),
           icon: $r('app.media.ic_reset'),
           onTap: () => {
-            if (!this.exiting) {
+            if (this.canPickExit()) {
               this.showExitPicker = !this.showExitPicker;
             }
           }
@@ -542,7 +751,7 @@ export struct TailscaleStatusPanel {
   peerRow(peer: MeshPeerInfo) {
     Column() {
       Row({ space: 10 }) {
-        Glyph({ icon: $r('app.media.ic_tab_proxies'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+        this.smallComputer(this.theme.colors.onSurfaceVariant)
         Column({ space: 2 }) {
           Text(this.nameOf(peer))
             .fontSize(this.theme.scaled(15))
@@ -565,11 +774,11 @@ export struct TailscaleStatusPanel {
         if (this.badgeOf(peer) !== '') {
           Text(this.badgeOf(peer))
             .fontSize(this.theme.scaled(11))
-            .fontColor(this.isExitPeer(peer) ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
+            .fontColor(this.isExitPeer(peer) ? this.theme.colors.success : this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
             .borderRadius(10)
-            .backgroundColor(this.isExitPeer(peer) ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+            .backgroundColor(this.theme.colors.surfaceContainer)
         }
         Glyph({
           icon: $r('app.media.ic_chevron_right'),
@@ -619,16 +828,16 @@ export struct TailscaleStatusPanel {
         this.infoRow(Strings.t(K.keyExpiry), formatMeshTime(peer.keyExpiry))
       }
       if (peer.online && peer.addrs.length > 0) {
-        Row({ space: 10 }) {
+        Row({ space: 12 }) {
           Column({ space: 2 }) {
             Text(Strings.t(K.ping))
-              .fontSize(this.theme.scaled(15))
+              .fontSize(this.theme.scaled(16))
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
             if (this.pingLabel !== '') {
               Text(this.pingLabel)
                 .fontSize(this.theme.scaled(12))
-                .fontColor(this.theme.colors.primary)
+                .fontColor(this.theme.colors.onSurfaceVariant)
                 .fontFamily(this.theme.fontFamily)
             }
             if (this.pingError !== '') {
@@ -644,22 +853,19 @@ export struct TailscaleStatusPanel {
           .layoutWeight(1)
 
           if (this.pingBusyAddr === peer.addrs[0]) {
-            Text('…')
-              .fontSize(this.theme.scaled(16))
-              .fontColor(this.theme.colors.primary)
+            LoadingProgress().width(20).height(20)
           } else {
-            ActionButton({
-              label: Strings.t(K.ping),
-              variant: 'tonal',
-              onTap: () => {
-                this.pingSelected();
-              }
-            })
+            Glyph({ icon: $r('app.media.ic_tools_tailscale'), iconSize: 22, tint: this.theme.colors.primary })
           }
         }
         .width('100%')
-        .padding({ top: 8, bottom: 4 })
+        .padding({ left: 4, right: 4, top: 12, bottom: 12 })
         .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          if (this.pingBusyAddr !== peer.addrs[0]) {
+            this.pingSelected();
+          }
+        })
       }
     }
     .width('100%')
@@ -776,11 +982,11 @@ export struct TailscaleStatusPanel {
       }
 
       if (!this.coreConnected) {
-        this.promptBlock(Strings.t(K.tailnetWaiting), Strings.t(K.tailnetStartHint))
+        this.promptBlock('idle', Strings.t(K.tailnetWaiting), Strings.t(K.tailnetStartHint))
       } else if (this.applying) {
-        this.promptBlock(Strings.t(K.connecting), Strings.t(K.tailscale))
+        this.promptBlock('connecting', Strings.t(K.connecting), Strings.t(K.tailscale))
       } else if (this.applyError !== '') {
-        this.promptBlock(this.applyError, Strings.t(K.tailscale))
+        this.promptBlock('failed', this.applyError, Strings.t(K.tailscale))
         ActionButton({
           label: Strings.t(K.retry),
           variant: 'tonal',
@@ -789,7 +995,7 @@ export struct TailscaleStatusPanel {
           }
         })
       } else if (!this.meshEnabled) {
-        this.promptBlock(Strings.t(K.tailnetOff), Strings.t(K.tailnetEnableHint))
+        this.promptBlock('off', Strings.t(K.tailnetOff), Strings.t(K.tailnetEnableHint))
         Row() {
           ActionButton({
             label: Strings.t(K.enableTailscale),
@@ -803,7 +1009,7 @@ export struct TailscaleStatusPanel {
         .justifyContent(FlexAlign.Center)
         .padding({ bottom: 8 })
       } else if (this.watchError !== '' && this.state === '') {
-        this.promptBlock(Strings.t(K.tailnetWatchFailed), Strings.t(K.tailnetRetryHint))
+        this.promptBlock('failed', Strings.t(K.tailnetWatchFailed), Strings.t(K.tailnetRetryHint))
         Row() {
           ActionButton({
             label: Strings.t(K.retry),
@@ -817,7 +1023,7 @@ export struct TailscaleStatusPanel {
         .justifyContent(FlexAlign.Center)
         .padding({ bottom: 8 })
       } else if (this.state === '' || this.state === 'stopped') {
-        this.promptBlock(Strings.t(K.disconnected), Strings.t(K.tailnetRetryHint))
+        this.promptBlock('idle', Strings.t(K.disconnected), Strings.t(K.tailnetRetryHint))
         Row() {
           ActionButton({
             label: Strings.t(K.retry),
@@ -834,16 +1040,18 @@ export struct TailscaleStatusPanel {
         this.loginBlock()
       } else if (this.state === 'needsApproval') {
         this.promptBlock(
+          'needsApproval',
           Strings.t(K.tailnetApprovalTitle),
           (this.statusName !== '' ? this.statusName + '\n' : '') + Strings.t(K.tailnetApprovalDesc)
         )
       } else if (this.state === 'failed') {
         this.promptBlock(
+          'failed',
           Strings.t(K.tailnetFailedTitle),
           this.statusError !== '' ? this.statusError : Strings.t(K.tailnetFailureHint)
         )
       } else if (this.state === 'starting') {
-        this.promptBlock(Strings.t(K.tailnetConnectingTitle), Strings.t(K.tailnetConnectingDesc))
+        this.promptBlock('connecting', Strings.t(K.tailnetConnectingTitle), Strings.t(K.tailnetConnectingDesc))
       } else {
         this.heroCard()
         this.exitSection()
