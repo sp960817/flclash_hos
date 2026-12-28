@@ -37,13 +37,14 @@ import {
   parseIpInfo,
   ServiceCheck,
   WIDGET_CURRENT_OUTBOUND,
+  WIDGET_INTRANET_IP,
   WIDGET_MITM_STATUS,
   WIDGET_SERVICE_STATUS,
   WIDGET_TAILNET_STATUS,
   WIDGET_USAGE_TODAY
 } from '../models/DashboardModels';
 import { FeatureHost, FeatureState } from './FeatureState';
-import { OUTBOUND_IP_TIMEOUT_MS, ProbeApi, probeApi, PROBE_ROUTED, SERVICES_TIMEOUT_MS } from '../ProbeApi';
+import { OUTBOUND_IP_TIMEOUT_MS, ProbeApi, probeApi, PROBE_DIRECT, PROBE_ROUTED, SERVICES_TIMEOUT_MS } from '../ProbeApi';
 
 const TICK_MS: number = 2000;
 const STATS_EVERY_TICKS: number = 1;
@@ -52,6 +53,12 @@ const NET_EVERY_TICKS: number = 10;
 const MESH_EVERY_TICKS: number = 15;
 const MITM_EVERY_TICKS: number = 30;
 const MAX_TREND_POINTS: number = 40;
+
+// ArkUI tracks the revision argument at each render site. The stores themselves
+// are plain singletons, so reading their fields alone does not update a card.
+export function cardStore(_revision: number): AppStore {
+  return AppStore.get();
+}
 
 class DashboardPrefs {
   slots: string[] = DEFAULT_DASHBOARD_SLOTS.slice();
@@ -82,7 +89,7 @@ export class DashboardState extends FeatureState {
     return created;
   }
 
-  static peek(): DashboardState | null {
+  static peek(_revision: number = 0): DashboardState | null {
     return DashboardState.instance;
   }
 
@@ -137,6 +144,8 @@ export class DashboardState extends FeatureState {
   private busyNet: boolean = false;
   private outboundRoute: string = '';
   private lastRouteKey: string = '';
+  private session: number = 0;
+  private outboundRequest: number = 0;
 
   attach(host: FeatureHost): void {
     this.host = host;
@@ -156,12 +165,15 @@ export class DashboardState extends FeatureState {
 
   onCoreConnected(): void {
     this.ensureLoaded();
-    this.outboundRoute = '';
-    this.outboundReused = false;
+    this.lastRouteKey = this.routeKey();
     this.sampleStats();
     this.refreshLocalIp();
-    this.refreshOutbound(true);
-    this.refreshMitm();
+    if (this.statusCardExitAddress && this.running()) {
+      this.refreshOutbound(true);
+    }
+    if (this.visible(WIDGET_MITM_STATUS)) {
+      this.refreshMitm();
+    }
     if (this.visible(WIDGET_SERVICE_STATUS)) {
       this.refreshServices();
     }
@@ -170,10 +182,40 @@ export class DashboardState extends FeatureState {
     }
   }
 
-  onCoreDisconnected(): void {
+  private invalidateOutbound(): void {
+    this.outboundRequest++;
+    this.busyOutbound = false;
     this.outboundLoading = false;
-    this.servicesLoading = false;
+    this.outboundInfo = null;
     this.outboundError = '';
+    this.outboundRoute = '';
+    this.outboundChains = [];
+    this.outboundDelay = 0;
+    this.outboundReused = false;
+    this.outboundAt = 0;
+  }
+
+  onCoreDisconnected(): void {
+    this.session++;
+    this.invalidateOutbound();
+    this.busyServices = false;
+    this.servicesLoading = false;
+    this.services = [];
+    this.servicesAt = 0;
+    this.servicesError = '';
+    this.busyStats = false;
+    this.stats = null;
+    this.statsAt = 0;
+    this.memoryTrendPoints = [];
+    this.busyMesh = false;
+    this.mesh = null;
+    this.meshError = '';
+    this.busyMitm = false;
+    this.mitmCert = null;
+    this.mitmModules = [];
+    this.mitmLoaded = false;
+    this.mitmError = '';
+    this.render();
   }
 
   dispose(): void {
@@ -182,6 +224,7 @@ export class DashboardState extends FeatureState {
       this.timerId = -1;
     }
     this.host = null;
+    this.onCoreDisconnected();
   }
 
   // ---- persistence ----------------------------------------------------------
@@ -213,7 +256,7 @@ export class DashboardState extends FeatureState {
       const text: string = fs.readTextSync(path);
       const parsed = JSON.parse(text) as DashboardPrefs;
       if (parsed !== null && parsed !== undefined) {
-        this.slots = normalizeSlots(parsed.slots !== undefined ? parsed.slots : []);
+        this.slots = Array.isArray(parsed.slots) ? normalizeSlots(parsed.slots) : DEFAULT_DASHBOARD_SLOTS.slice();
         const style: string = parsed.statusCardStyle === 'classic' ? 'classic' : 'bloom';
         this.statusCardStyle = style;
         this.statusCardExitAddress = parsed.statusCardExitAddress !== false;
@@ -304,6 +347,9 @@ export class DashboardState extends FeatureState {
       return;
     }
     const previous: string = this.slots[index];
+    if (previous === WIDGET_CURRENT_OUTBOUND && existing < 0) {
+      return;
+    }
     this.slots[index] = id;
     if (existing >= 0) {
       this.slots[existing] = previous;
@@ -338,6 +384,8 @@ export class DashboardState extends FeatureState {
       this.refreshMesh();
     } else if (id === WIDGET_MITM_STATUS) {
       this.refreshMitm();
+    } else if (id === WIDGET_INTRANET_IP) {
+      this.refreshLocalIp();
     } else if (id === WIDGET_USAGE_TODAY) {
       UsageBridge.kick();
     }
@@ -361,7 +409,9 @@ export class DashboardState extends FeatureState {
     }
     this.statusCardExitAddress = value;
     this.persist();
-    if (value) {
+    if (!value) {
+      this.invalidateOutbound();
+    } else if (this.running()) {
       this.refreshOutbound(true);
     }
     this.render();
@@ -392,7 +442,15 @@ export class DashboardState extends FeatureState {
   }
 
   private running(): boolean {
-    return isEngineRunning(AppStore.get().engineStatus);
+    return AppStore.get().vpnActive || isEngineRunning(AppStore.get().engineStatus);
+  }
+
+  private routeKey(): string {
+    const route: RouteStamp | null = AppStore.get().route;
+    if (!this.running()) {
+      return '';
+    }
+    return route === null ? 'running' : route.epoch.toString() + ':' + route.version.toString() + ':' + route.running.toString();
   }
 
   /** Exit-address probe (probe.outboundIp through the rules outbound). */
@@ -400,12 +458,17 @@ export class DashboardState extends FeatureState {
     if (this.busyOutbound || !this.coreConnected()) {
       return;
     }
+    const request: number = ++this.outboundRequest;
     this.busyOutbound = true;
+    this.outboundError = '';
     this.outboundLoading = true;
     this.render();
     try {
-      const reuse: string = force ? '' : this.outboundRoute;
+      const reuse: string = force || this.outboundInfo === null ? '' : this.outboundRoute;
       const result: OutboundIpResult | null = await this.api.outboundIp(PROBE_ROUTED, OUTBOUND_IP_TIMEOUT_MS, reuse);
+      if (request !== this.outboundRequest) {
+        return;
+      }
       if (result === null) {
         this.outboundError = 'failed';
         this.outboundInfo = null;
@@ -432,6 +495,9 @@ export class DashboardState extends FeatureState {
         }
       }
     } catch (err) {
+      if (request !== this.outboundRequest) {
+        return;
+      }
       const kind: string = ProbeApi.kindOf(err);
       this.outboundError = kind === 'unsupported' ? 'unsupported' : 'failed';
       this.outboundInfo = null;
@@ -446,40 +512,65 @@ export class DashboardState extends FeatureState {
     if (this.busyServices || !this.coreConnected()) {
       return;
     }
+    const session: number = this.session;
+    const route: string = this.lastRouteKey;
     this.busyServices = true;
     this.servicesLoading = true;
     this.servicesError = '';
     this.render();
     try {
-      const items: ServiceCheck[] = await this.api.services(PROBE_ROUTED, [], SERVICES_TIMEOUT_MS);
-      this.services = items;
-      this.servicesAt = Date.now();
+      const proxy: string = this.running() ? PROBE_ROUTED : PROBE_DIRECT;
+      const items: ServiceCheck[] = await this.api.services(proxy, [], SERVICES_TIMEOUT_MS);
+      if (session !== this.session) {
+        return;
+      }
+      if (route === this.lastRouteKey) {
+        this.services = items;
+        this.servicesAt = Date.now();
+      }
     } catch (err) {
-      this.servicesError = ProbeApi.kindOf(err);
+      if (session !== this.session) {
+        return;
+      }
+      if (route === this.lastRouteKey) {
+        this.servicesError = ProbeApi.kindOf(err);
+      }
     }
     this.busyServices = false;
     this.servicesLoading = false;
-    this.render();
+    // Coalesce route changes during a batch into one follow-up probe.
+    if (route !== this.lastRouteKey && this.visible(WIDGET_SERVICE_STATUS)) {
+      this.refreshServices();
+    } else {
+      this.render();
+    }
   }
 
   private async sampleStats(): Promise<void> {
     if (this.busyStats || !this.coreConnected()) {
       return;
     }
+    const session: number = this.session;
     this.busyStats = true;
     try {
       const stats: CoreStats = await this.api.stats('summary');
+      if (session !== this.session) {
+        return;
+      }
+      this.stats = stats;
+      this.statsAt = Date.now();
       if (stats.rss > 0 || stats.memoryBytes !== undefined) {
-        this.stats = stats;
-        this.statsAt = Date.now();
         const bytes: number = stats.memoryBytes !== undefined ? stats.memoryBytes : stats.rss;
         this.memoryTrendPoints.push(bytes);
         if (this.memoryTrendPoints.length > MAX_TREND_POINTS) {
           this.memoryTrendPoints.splice(0, this.memoryTrendPoints.length - MAX_TREND_POINTS);
         }
-        this.render();
       }
+      this.render();
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       // stats stay as they were
     }
     this.busyStats = false;
@@ -489,15 +580,25 @@ export class DashboardState extends FeatureState {
     if (this.busyMitm || !this.coreConnected()) {
       return;
     }
+    const session: number = this.session;
     this.busyMitm = true;
     try {
       const cert: MitmCertificateInfo | null = await this.api.mitmCertificate();
+      if (session !== this.session) {
+        return;
+      }
       const modules: MitmModuleSummary[] = await this.api.mitmModules();
+      if (session !== this.session) {
+        return;
+      }
       this.mitmCert = cert;
       this.mitmModules = modules;
       this.mitmLoaded = true;
       this.mitmError = '';
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       const kind: string = ProbeApi.kindOf(err);
       this.mitmError = kind;
       if (kind === 'unsupported') {
@@ -515,15 +616,22 @@ export class DashboardState extends FeatureState {
     if (this.busyMesh || !this.coreConnected()) {
       return;
     }
+    const session: number = this.session;
     this.busyMesh = true;
     try {
       const raw: Object | null = await this.api.meshStatus();
+      if (session !== this.session) {
+        return;
+      }
       const status: MeshStatus | null = parseMeshStatus(raw);
       if (status !== null) {
         this.mesh = status;
         this.meshError = '';
       }
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       const kind: string = ProbeApi.kindOf(err);
       this.meshError = kind;
     }
@@ -564,12 +672,8 @@ export class DashboardState extends FeatureState {
     if (store.coreState !== 'connected') {
       return;
     }
-    try {
-      await store.core.patchConfig(new Params().set('mode', mode).build());
-      await store.refreshAll();
-    } catch (err) {
-      // keep the old mode; next config.general refresh shows the truth
-    }
+    await store.core.patchConfig(new Params().set('mode', mode).build());
+    await store.refreshAll();
     this.render();
   }
 
@@ -603,16 +707,22 @@ export class DashboardState extends FeatureState {
     if (!this.coreConnected()) {
       return;
     }
-    // route stamp changed (proxy switched / engine restarted): the exit address moved
-    const route: RouteStamp | null = AppStore.get().route;
-    if (route !== null && this.running()) {
-      const key: string = route.epoch.toString() + ':' + route.version.toString() + ':' + (route.running ? '1' : '0');
-      if (key !== this.lastRouteKey) {
-        const first: boolean = this.lastRouteKey === '';
-        this.lastRouteKey = key;
-        if (!first && this.statusCardExitAddress) {
-          this.refreshOutbound(false);
-        }
+    // A route change supersedes even an in-flight lookup. Never display an
+    // address from the previous route while waiting for the new result.
+    const key: string = this.routeKey();
+    if (key !== this.lastRouteKey) {
+      this.lastRouteKey = key;
+      this.services = [];
+      this.servicesAt = 0;
+      this.servicesError = '';
+      if (this.visible(WIDGET_SERVICE_STATUS)) {
+        this.refreshServices();
+      }
+      this.invalidateOutbound();
+      if (key !== '' && this.statusCardExitAddress) {
+        this.refreshOutbound(true);
+      } else {
+        this.render();
       }
     }
     if (this.ticks % STATS_EVERY_TICKS === 0) {
@@ -622,7 +732,7 @@ export class DashboardState extends FeatureState {
       this.refreshLocalIp();
     }
     if (this.ticks % OUTBOUND_EVERY_TICKS === 0 && this.statusCardExitAddress
-      && this.visible(WIDGET_CURRENT_OUTBOUND) && this.outboundInfo === null && !this.busyOutbound) {
+      && this.running() && this.visible(WIDGET_CURRENT_OUTBOUND) && this.outboundInfo === null && !this.busyOutbound) {
       // keep retrying a failed lookup (e.g. engine not running yet)
       this.refreshOutbound(true);
     }

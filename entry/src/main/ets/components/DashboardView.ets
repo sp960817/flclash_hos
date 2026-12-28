@@ -50,7 +50,6 @@ import {
 import {
   DashboardEditPage,
   MemorySettingsSheet,
-  SlotSheet,
   StatusSettingsSheet
 } from './dashboard/DashboardEditPage';
 import { IpQualityPage } from './dashboard/IpQualityPage';
@@ -77,15 +76,8 @@ export struct DashboardView {
   @State editVisible: boolean = false;
   @State statusSheet: boolean = false;
   @State memorySheet: boolean = false;
-  @State slotSheet: boolean = false;
-  @State slotIndex: number = 0;
   @State ipSheet: boolean = false;
   @State ipAddr: string = '';
-  /**
-   * Slot to replace by a long-press / replace affordance. The dashboard list is
-   * single-column on a phone; every card carries an edit handle when edit mode
-   * is off (hidden) — replacement is offered from the edit page's card row.
-   */
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
   private syncTimer: number = -1;
@@ -167,7 +159,7 @@ export struct DashboardView {
   }
 
   @Builder
-  widgetCard(id: string, index: number) {
+  widgetCard(id: string) {
     if (id === WIDGET_CURRENT_OUTBOUND) {
       StatusCard({
         rev: this.rev,
@@ -222,18 +214,6 @@ export struct DashboardView {
   }
 
   @Builder
-  slotSheetContent() {
-    SlotSheet({
-      slotIndex: this.slotIndex,
-      rev: this.rev,
-      onPicked: () => {
-        this.slotSheet = false;
-        this.sync();
-      }
-    })
-  }
-
-  @Builder
   ipSheetContent() {
     IpQualityPage({ ip: this.ipAddr })
   }
@@ -265,12 +245,12 @@ export struct DashboardView {
           .alignItems(VerticalAlign.Center)
           .padding({ top: 4, bottom: 2 })
 
-          ForEach(this.slots, (id: string, index: number) => {
+          ForEach(this.slots, (id: string) => {
             Column() {
-              this.widgetCard(id, index)
+              this.widgetCard(id)
             }
             .width('100%')
-          }, (id: string, index: number) => id + ':' + index.toString() + ':' + this.rev.toString())
+          }, (id: string) => id)
 
           if (this.footerVisible()) {
             Text(this.footerText())
@@ -295,10 +275,6 @@ export struct DashboardView {
           onClose: () => {
             this.editVisible = false;
             this.sync();
-          },
-          onReplace: (index: number) => {
-            this.slotIndex = index;
-            this.slotSheet = true;
           }
         })
       }
@@ -317,14 +293,6 @@ export struct DashboardView {
         maxHeightRatio: 0.6
       }) {
         this.memorySheetContent()
-      }
-
-      BottomSheet({
-        visible: $slotSheet,
-        title: Strings.t(K.dashboard),
-        maxHeightRatio: 0.6
-      }) {
-        this.slotSheetContent()
       }
 
       BottomSheet({

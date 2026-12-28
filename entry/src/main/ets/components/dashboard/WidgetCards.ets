@@ -11,8 +11,7 @@
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
-import { AppStore } from '../../services/AppStore';
-import { DashboardState } from '../../services/state/DashboardState';
+import { cardStore, DashboardState } from '../../services/state/DashboardState';
 import { ProfilesState } from '../../services/state/ProfilesState';
 import { flagEmoji, groupCount, speedText, trafficText } from '../../services/models/DashboardModels';
 import { ProfileItem, ProxyGroup, ProxyNode } from '../../services/Models';
@@ -34,32 +33,31 @@ export struct StatusCard {
   };
   @State busy: boolean = false;
   @State errorText: string = '';
-  private store: AppStore = AppStore.get();
 
   private running(): boolean {
     if (this.preview) {
       return true;
     }
-    return this.store.vpnActive || isEngineRunning(this.store.engineStatus);
+    return cardStore(this.rev).vpnActive || isEngineRunning(cardStore(this.rev).engineStatus);
   }
 
   private toggle(): void {
-    if (this.preview) {
+    if (this.preview || this.busy) {
       return;
     }
     this.busy = true;
     this.errorText = '';
     // Same condition as the icon/label (running()): an engine still reported
     // running by the extension's events must be stoppable, not restartable.
-    const stop: boolean = this.store.vpnActive || isEngineRunning(this.store.engineStatus);
+    const stop: boolean = cardStore(this.rev).vpnActive || isEngineRunning(cardStore(this.rev).engineStatus);
     const work: Promise<void> = stop ? VpnManager.stop() : VpnManager.start();
     work.then(() => {
       this.busy = false;
-      this.store.notify();
+      cardStore(this.rev).notify();
     }).catch((err: Object) => {
       this.busy = false;
       this.errorText = err instanceof Error ? (err as Error).message : String(err);
-      this.store.notify();
+      cardStore(this.rev).notify();
     });
   }
 
@@ -67,7 +65,7 @@ export struct StatusCard {
     if (this.preview) {
       return '203.0.113.24';
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null) {
       return '—';
     }
@@ -87,7 +85,7 @@ export struct StatusCard {
     if (this.preview) {
       return 'US';
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null || st.outboundInfo === null) {
       return '';
     }
@@ -98,11 +96,11 @@ export struct StatusCard {
     if (this.preview) {
       return true;
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null) {
       return false;
     }
-    return st.statusCardExitAddress && this.store.vpnActive;
+    return st.statusCardExitAddress && this.running();
   }
 
   private statusLabel(): string {
@@ -113,7 +111,7 @@ export struct StatusCard {
   }
 
   private modeLabel(): string {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     const mode: string = st !== null ? st.mode() : 'rule';
     if (mode === 'global') {
       return Strings.t(K.global);
@@ -125,8 +123,8 @@ export struct StatusCard {
   }
 
   private profileName(): string {
-    const id: string = this.store.selectedProfileId;
-    for (const p of this.store.profiles) {
+    const id: string = cardStore(this.rev).selectedProfileId;
+    for (const p of cardStore(this.rev).profiles) {
       if (p.id === id) {
         return p.name;
       }
@@ -200,10 +198,26 @@ export struct StatusCard {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
                 .onClick(() => {
-                  if (!this.preview && this.country() !== '') {
+                  if (!this.preview && DashboardState.ensure().outboundInfo !== null) {
                     this.onOpenIpQuality();
                   }
                 })
+              if (!this.preview) {
+                if (DashboardState.peek(this.rev)?.outboundLoading) {
+                  LoadingProgress().width(24).height(24).color(this.theme.colors.primary)
+                } else {
+                  Text('↻')
+                    .fontSize(22)
+                    .fontColor(this.theme.colors.primary)
+                    .textAlign(TextAlign.Center)
+                    .width(36)
+                    .height(36)
+                    .accessibilityText(Strings.t(K.retry))
+                    .onClick(() => {
+                      DashboardState.ensure().refreshOutbound(true);
+                    })
+                }
+              }
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
@@ -277,7 +291,7 @@ export struct StatusCard {
   }
 
   private outboundFailed(): boolean {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     return st !== null && st.outboundError !== '';
   }
 
@@ -285,7 +299,7 @@ export struct StatusCard {
     if (this.preview) {
       return Strings.t(K.exitNode) + ' · 42 ms';
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null) {
       return '';
     }
@@ -319,7 +333,6 @@ export struct TrafficCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private maxOf(values: number[]): number {
     let max = 1;
@@ -337,7 +350,7 @@ export struct TrafficCard {
   }
 
   private reset(): void {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st !== null) {
       st.resetTraffic();
     }
@@ -373,7 +386,7 @@ export struct TrafficCard {
             .fontSize(this.theme.scaled(11))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-          Text(speedText(this.store.traffic.up))
+          Text(speedText(cardStore(this.rev).traffic.up))
             .fontSize(this.theme.scaled(18))
             .fontWeight(FontWeight.Bold)
             .fontColor(this.theme.colors.primary)
@@ -388,7 +401,7 @@ export struct TrafficCard {
             .fontSize(this.theme.scaled(11))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-          Text(speedText(this.store.traffic.down))
+          Text(speedText(cardStore(this.rev).traffic.down))
             .fontSize(this.theme.scaled(18))
             .fontWeight(FontWeight.Bold)
             .fontColor(this.theme.colors.success)
@@ -401,12 +414,12 @@ export struct TrafficCard {
       // 60-sample history: download bars (row A) + upload bars (row B), aligned to the same max
       Column({ space: 3 }) {
         Row() {
-          ForEach(this.store.trafficHistoryDown, (v: number, i: number) => {
+          ForEach(cardStore(this.rev).trafficHistoryDown, (v: number, i: number) => {
             Column() {
               Blank()
               Rect()
                 .width('100%')
-                .height(this.barHeight(v, this.maxOf(this.store.trafficHistoryDown)))
+                .height(this.barHeight(v, this.maxOf(cardStore(this.rev).trafficHistoryDown)))
                 .fill(this.theme.colors.success)
                 .radius(1)
                 .opacity(0.85)
@@ -421,12 +434,12 @@ export struct TrafficCard {
         .alignItems(VerticalAlign.Bottom)
 
         Row() {
-          ForEach(this.store.trafficHistoryUp, (v: number, i: number) => {
+          ForEach(cardStore(this.rev).trafficHistoryUp, (v: number, i: number) => {
             Column() {
               Blank()
               Rect()
                 .width('100%')
-                .height(this.barHeight(v, this.maxOf(this.store.trafficHistoryUp)))
+                .height(this.barHeight(v, this.maxOf(cardStore(this.rev).trafficHistoryUp)))
                 .fill(this.theme.colors.primary)
                 .radius(1)
                 .opacity(0.85)
@@ -443,12 +456,12 @@ export struct TrafficCard {
       .width('100%')
 
       Row() {
-        Text(Strings.t(K.upload) + ' ' + trafficText(this.store.traffic.totalUp))
+        Text(Strings.t(K.upload) + ' ' + trafficText(cardStore(this.rev).traffic.totalUp))
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
         Blank()
-        Text(Strings.t(K.download) + ' ' + trafficText(this.store.traffic.totalDown))
+        Text(Strings.t(K.download) + ' ' + trafficText(cardStore(this.rev).traffic.totalDown))
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
@@ -467,7 +480,6 @@ export struct OutboundModeCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
   @State pending: string = '';
   @State errorText: string = '';
 
@@ -480,16 +492,16 @@ export struct OutboundModeCard {
   }
 
   private current(): string {
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     const mode: string = st !== null ? st.mode() : 'rule';
     return this.pending !== '' ? this.pending : mode;
   }
 
   private pick(mode: string): void {
-    if (mode === this.current()) {
+    if (this.pending !== '' || mode === this.current()) {
       return;
     }
-    const st: DashboardState | null = DashboardState.peek();
+    const st: DashboardState | null = DashboardState.peek(this.rev);
     if (st === null) {
       return;
     }
@@ -497,11 +509,11 @@ export struct OutboundModeCard {
     this.errorText = '';
     st.setMode(mode).then(() => {
       this.pending = '';
-      this.store.notify();
+      cardStore(this.rev).notify();
     }).catch((err: Object) => {
       this.pending = '';
       this.errorText = err instanceof Error ? (err as Error).message : String(err);
-      this.store.notify();
+      cardStore(this.rev).notify();
     });
   }
 
@@ -557,11 +569,10 @@ export struct ProfilesCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private selectedName(): string {
-    for (const p of this.store.profiles) {
-      if (p.id === this.store.selectedProfileId) {
+    for (const p of cardStore(this.rev).profiles) {
+      if (p.id === cardStore(this.rev).selectedProfileId) {
         return p.name;
       }
     }
@@ -569,17 +580,17 @@ export struct ProfilesCard {
   }
 
   private shownProfiles(): ProfileItem[] {
-    return this.store.profiles.slice(0, 4);
+    return cardStore(this.rev).profiles.slice(0, 4);
   }
 
   private pick(item: ProfileItem): void {
-    if (item.id === this.store.selectedProfileId) {
+    if (item.id === cardStore(this.rev).selectedProfileId) {
       return;
     }
     // WS3's recipe-aware apply (source + script/providers + override patch), so a
     // quick switch from the dashboard behaves like the Profiles tab.
     ProfilesState.ensure().applyProfile(item.id).then(() => {
-      this.store.notify();
+      cardStore(this.rev).notify();
     }).catch(() => {
       // applyProfile records its failure in lastApplyError
     });
@@ -594,14 +605,14 @@ export struct ProfilesCard {
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
-        Text(this.store.profiles.length.toString())
+        Text(cardStore(this.rev).profiles.length.toString())
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
       }
       .width('100%')
 
-      if (this.store.profiles.length === 0) {
+      if (cardStore(this.rev).profiles.length === 0) {
         Text(Strings.t(K.noProfileDirect))
           .fontSize(this.theme.scaled(13))
           .fontColor(this.theme.colors.onSurfaceVariant)
@@ -622,16 +633,16 @@ export struct ProfilesCard {
             Circle()
               .width(7)
               .height(7)
-              .fill(item.id === this.store.selectedProfileId ? this.theme.colors.primary : this.theme.colors.outlineVariant)
+              .fill(item.id === cardStore(this.rev).selectedProfileId ? this.theme.colors.primary : this.theme.colors.outlineVariant)
             Text(item.name)
               .fontSize(this.theme.scaled(13))
-              .fontWeight(item.id === this.store.selectedProfileId ? FontWeight.Medium : FontWeight.Normal)
+              .fontWeight(item.id === cardStore(this.rev).selectedProfileId ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-            if (item.id === this.store.selectedProfileId) {
+            if (item.id === cardStore(this.rev).selectedProfileId) {
               Text(Strings.t(K.running))
                 .fontSize(this.theme.scaled(11))
                 .fontColor(this.theme.colors.primary)
@@ -643,7 +654,7 @@ export struct ProfilesCard {
           .onClick(() => {
             this.pick(item);
           })
-        }, (item: ProfileItem) => item.id)
+        }, (item: ProfileItem) => JSON.stringify([item.id, item.name]))
       }
     }
     .width('100%')
@@ -658,10 +669,17 @@ export struct ProxyGroupsCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-  private store: AppStore = AppStore.get();
 
   private shownGroups(): ProxyGroup[] {
-    return this.store.groups.slice(0, 4);
+    return cardStore(this.rev).groups.slice(0, 4);
+  }
+
+  private groupKey(group: ProxyGroup): string {
+    const fields: string[] = [group.name, group.type, group.icon ?? '', group.now ?? ''];
+    for (const node of group.nodes) {
+      fields.push(node.name);
+    }
+    return JSON.stringify(fields);
   }
 
   private nextNode(group: ProxyGroup): string {
@@ -685,8 +703,8 @@ export struct ProxyGroupsCard {
     if (next === '' || next === group.now) {
       return;
     }
-    this.store.core.selectProxy(group.name, next).then(() => {
-      this.store.notify();
+    cardStore(this.rev).core.selectProxy(group.name, next).then(() => {
+      cardStore(this.rev).notify();
     }).catch(() => {
       // selection refused; the watch will deliver the truth
     });
@@ -706,14 +724,14 @@ export struct ProxyGroupsCard {
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
-        Text(groupCount(this.store.groups.length))
+        Text(groupCount(cardStore(this.rev).groups.length))
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
       }
       .width('100%')
 
-      if (this.store.groups.length === 0) {
+      if (cardStore(this.rev).groups.length === 0) {
         Text(Strings.t(K.proxyGroupEmpty))
           .fontSize(this.theme.scaled(13))
           .fontColor(this.theme.colors.onSurfaceVariant)
@@ -763,7 +781,7 @@ export struct ProxyGroupsCard {
           .onClick(() => {
             this.cycle(group);
           })
-        }, (group: ProxyGroup) => group.name + ':' + (group.now !== undefined ? group.now : ''))
+        }, (group: ProxyGroup) => this.groupKey(group))
       }
     }
     .width('100%')

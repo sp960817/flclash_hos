@@ -13,6 +13,7 @@ import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { DashboardState } from '../../services/state/DashboardState';
 import { DASHBOARD_WIDGETS, DashboardWidgetDef, WIDGET_CURRENT_OUTBOUND, widgetDefOf } from '../../services/models/DashboardModels';
+import { BottomSheet } from '../common/Sheet';
 import { SwitchRow } from '../common/SwitchRow';
 import { StatusCard } from './WidgetCards';
 
@@ -25,9 +26,9 @@ export struct DashboardEditPage {
   @State addable: string[] = [];
   onClose: () => void = () => {
   };
-  /** Opens the slot sheet for `index` (pick another card for that slot). */
-  onReplace: (index: number) => void = (index: number) => {
-  };
+  @State slotSheet: boolean = false;
+  @State slotIndex: number = 0;
+  private layoutKey: string = '';
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
 
@@ -51,6 +52,11 @@ export struct DashboardEditPage {
     if (st === null) {
       return;
     }
+    const key: string = st.slots.join('|');
+    if (this.layoutKey === key) {
+      return;
+    }
+    this.layoutKey = key;
     this.slots = st.slots.slice();
     this.addable = st.addableWidgets();
     this.rev++;
@@ -126,6 +132,24 @@ export struct DashboardEditPage {
   }
 
   build() {
+    Stack() {
+      this.editor()
+      BottomSheet({ visible: $slotSheet, title: Strings.t(K.dashboard), maxHeightRatio: 0.6 }) {
+        SlotSheet({
+          slotIndex: this.slotIndex,
+          onPicked: () => {
+            this.slotSheet = false;
+            this.sync();
+          }
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  editor() {
     Column() {
       Row({ space: 8 }) {
         Text(Strings.t(K.edit))
@@ -182,10 +206,11 @@ export struct DashboardEditPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
 
-              if (this.addable.length > 0) {
+              if (this.removable(id) && this.addable.length > 0) {
                 this.controlButton('⇄', this.theme.colors.primary, this.theme.colors.surfaceContainerHigh, true,
                   () => {
-                    this.onReplace(index);
+                    this.slotIndex = index;
+                    this.slotSheet = true;
                   })
               }
               this.controlButton('↑', this.theme.colors.onSurface, this.theme.colors.surfaceContainerHigh, index > 0,
@@ -300,7 +325,6 @@ export struct SlotSheet {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop slotIndex: number = 0;
-  @Prop rev: number = 0;
   onPicked: () => void = () => {
   };
   @State candidates: string[] = [];
@@ -392,7 +416,7 @@ export struct StatusSettingsSheet {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
 
-  private st(): DashboardState {
+  private st(_revision: number): DashboardState {
     return DashboardState.ensure();
   }
 
@@ -401,9 +425,9 @@ export struct StatusSettingsSheet {
       SwitchRow({
         title: Strings.t(K.statusExitAddress),
         subtitle: Strings.t(K.statusExitAddressDesc),
-        isOn: this.st().statusCardExitAddress,
+        isOn: this.st(this.rev).statusCardExitAddress,
         onToggle: (value: boolean) => {
-          this.st().setStatusCardExitAddress(value);
+          this.st(this.rev).setStatusCardExitAddress(value);
         }
       })
 
@@ -421,20 +445,23 @@ export struct StatusSettingsSheet {
           cardStyle: 'classic',
           rev: this.rev
         })
+        .onClick(() => {
+          this.st(this.rev).setStatusCardStyle('classic');
+        })
         Row() {
           Text(Strings.t(K.statusStyleClassic))
             .fontSize(this.theme.scaled(13))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
-          if (this.st().statusCardStyle === 'classic') {
+          if (this.st(this.rev).statusCardStyle === 'classic') {
             Text('✓').fontSize(16).fontColor(this.theme.colors.primary)
           }
         }
         .width('100%')
         .padding({ left: 6, right: 6, top: 6, bottom: 6 })
         .onClick(() => {
-          this.st().setStatusCardStyle('classic');
+          this.st(this.rev).setStatusCardStyle('classic');
         })
       }
       .width('100%')
@@ -445,20 +472,23 @@ export struct StatusSettingsSheet {
           cardStyle: 'bloom',
           rev: this.rev
         })
+        .onClick(() => {
+          this.st(this.rev).setStatusCardStyle('bloom');
+        })
         Row() {
           Text(Strings.t(K.statusStyleBloom))
             .fontSize(this.theme.scaled(13))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
-          if (this.st().statusCardStyle === 'bloom') {
+          if (this.st(this.rev).statusCardStyle === 'bloom') {
             Text('✓').fontSize(16).fontColor(this.theme.colors.primary)
           }
         }
         .width('100%')
         .padding({ left: 6, right: 6, top: 6, bottom: 6 })
         .onClick(() => {
-          this.st().setStatusCardStyle('bloom');
+          this.st(this.rev).setStatusCardStyle('bloom');
         })
       }
       .width('100%')
@@ -474,7 +504,7 @@ export struct MemorySettingsSheet {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
 
-  private st(): DashboardState {
+  private st(_revision: number): DashboardState {
     return DashboardState.ensure();
   }
 
@@ -508,11 +538,11 @@ export struct MemorySettingsSheet {
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
         .width('100%')
-      this.option(Strings.t(K.memoryDistribution), !this.st().memoryTrend, () => {
-        this.st().setMemoryTrend(false);
+      this.option(Strings.t(K.memoryDistribution), !this.st(this.rev).memoryTrend, () => {
+        this.st(this.rev).setMemoryTrend(false);
       })
-      this.option(Strings.t(K.memoryTrend), this.st().memoryTrend, () => {
-        this.st().setMemoryTrend(true);
+      this.option(Strings.t(K.memoryTrend), this.st(this.rev).memoryTrend, () => {
+        this.st(this.rev).setMemoryTrend(true);
       })
     }
     .width('100%')
