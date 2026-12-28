@@ -1,0 +1,945 @@
+/**
+ * Requests — FlClash v0.9.7 views/connection/requests.dart on HarmonyOS.
+ *
+ * Three segments: Connections / HTTP / DNS.
+ *  - Connections: live connection.watch run log (open + closed) with search,
+ *    status chips, facets (host/process/rule/chain), sort, row close + close
+ *    active/all, tap → ConnectionDetail (metadata, chains, rule, timing,
+ *    process, related, per-connection HTTP via mitm.exchanges).
+ *  - HTTP: mitm.query pages (64 per page, 'load more' with the `next`
+ *    cursor, polled while shown, facets count line), tap → ExchangeDetail
+ *    (mitm.exchange / mitm.body).
+ *  - DNS: dns.watch feed, cached/failed badges, search, tap → DnsDetail
+ *    (dns.query), flush fake-ip + clear DNS cache.
+ * The Memory button opens the core.stats {view:'detail'} page as an overlay.
+ */
+import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { Strings, K } from '../../services/Strings';
+import { AppStore } from '../../services/AppStore';
+import { formatBytes } from '../../services/Models';
+import { DnsEntry } from '../../services/models/CoreModels';
+import {
+  ConnFacets,
+  ConnRecord,
+  ConnTotals,
+  MitmExchangeSummary
+} from '../../services/models/RequestsModels';
+import { RequestsState } from '../../services/state/RequestsState';
+import { SegmentedControl, ChoiceChips } from '../common/SegmentedControl';
+import { SearchField } from '../common/SearchField';
+import { ConnectionDetail } from './ConnectionDetail';
+import { DnsDetail } from './DnsDetail';
+import { ExchangeDetail } from './ExchangeDetail';
+import { MemoryDetailPage } from './MemoryDetailPage';
+import { clockHms, formatDuration, hostPort } from './Format';
+
+/** One option of a chip row. */
+export class FilterOption {
+  value: string = '';
+  label: string = '';
+
+  constructor(value: string, label: string) {
+    this.value = value;
+    this.label = label;
+  }
+}
+
+const SEGMENT_CONNECTIONS: string = 'connections';
+const SEGMENT_HTTP: string = 'http';
+const SEGMENT_DNS: string = 'dns';
+const HTTP_POLL_MS: number = 1500;
+
+@Component
+export struct RequestsView {
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  /** Bumped on every AppStore notify so the store-driven lists re-render. */
+  @State rev: number = 0;
+  @State segment: string = SEGMENT_CONNECTIONS;
+  @State filterOpen: boolean = false;
+  @State showMemory: boolean = false;
+  @State manualDnsName: string = '';
+  private state: RequestsState = RequestsState.get();
+  private store: AppStore = AppStore.get();
+  private unsub: (() => void) | null = null;
+  private pollTimer: number = -1;
+
+  aboutToAppear(): void {
+    this.unsub = this.store.subscribe(() => {
+      this.rev++;
+    });
+  }
+
+  aboutToDisappear(): void {
+    if (this.unsub !== null) {
+      this.unsub();
+      this.unsub = null;
+    }
+    this.stopPoll();
+    this.state.stopDnsWatch();
+    this.state.clearConnectionSelection();
+    this.state.closeExchange();
+    this.state.clearDnsSelection();
+  }
+
+  // ---- navigation ---------------------------------------------------------
+
+  private onSegment(seg: string): void {
+    if (seg === this.segment) {
+      return;
+    }
+    this.segment = seg;
+    if (seg === SEGMENT_DNS) {
+      this.stopPoll();
+      this.state.ensureDnsWatch();
+    } else if (seg === SEGMENT_HTTP) {
+      if (!this.state.mitmLoaded) {
+        this.state.refreshMitm().catch(() => {
+          // lastError is set by the state
+        });
+      }
+      this.startPoll();
+    } else {
+      this.stopPoll();
+    }
+  }
+
+  private startPoll(): void {
+    if (this.pollTimer !== -1) {
+      return;
+    }
+    this.pollTimer = setInterval(() => {
+      this.state.refreshMitm().catch(() => {
+        // lastError is set by the state
+      });
+    }, HTTP_POLL_MS);
+  }
+
+  private stopPoll(): void {
+    if (this.pollTimer !== -1) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  // ---- options ------------------------------------------------------------
+
+  private segmentLabels(): string[] {
+    return [Strings.t(K.connections), 'HTTP', 'DNS'];
+  }
+
+  private segmentValues(): string[] {
+    return [SEGMENT_CONNECTIONS, SEGMENT_HTTP, SEGMENT_DNS];
+  }
+
+  private connStatusOptions(): FilterOption[] {
+    return [
+      new FilterOption('all', Strings.t(K.connectionsAll)),
+      new FilterOption('active', Strings.t(K.connectionsActive)),
+      new FilterOption('closed', Strings.t(K.connectionClosed)),
+      new FilterOption('failed', Strings.t(K.connectionsFailed))
+    ];
+  }
+
+  private connSortLabels(): string[] {
+    return [
+      Strings.t(K.time) + ' ↓',
+      Strings.t(K.time) + ' ↑',
+      Strings.t(K.upload) + ' ↓',
+      Strings.t(K.download) + ' ↓',
+      Strings.t(K.duration) + ' ↓',
+      Strings.t(K.host) + ' A-Z',
+      Strings.t(K.rule) + ' A-Z'
+    ];
+  }
+
+  private connSortValues(): string[] {
+    return ['time_desc', 'time_asc', 'upload_desc', 'download_desc', 'duration_desc', 'host_asc', 'rule_asc'];
+  }
+
+  private dnsStatusOptions(): FilterOption[] {
+    return [
+      new FilterOption('all', Strings.t(K.connectionsAll)),
+      new FilterOption('cached', Strings.t(K.cache)),
+      new FilterOption('failed', Strings.t(K.connectionsFailed))
+    ];
+  }
+
+  // ---- data selectors -----------------------------------------------------
+
+  private connRows(): ConnRecord[] {
+    return this.state.connRows();
+  }
+
+  private facets(): ConnFacets {
+    return this.state.connFacetsAll();
+  }
+
+  private totals(): ConnTotals {
+    return this.state.connTotalsAll();
+  }
+
+  private dnsRows(): DnsEntry[] {
+    const q = this.state.dnsQuery.trim().toLowerCase();
+    const status = this.state.dnsStatus;
+    const out: DnsEntry[] = [];
+    for (const e of this.state.dns) {
+      if (status === 'cached' && !e.cached) {
+        continue;
+      }
+      if (status === 'failed' && !(e.error !== '' || (e.rcode !== '' && e.rcode.toUpperCase() !== 'NOERROR' && e.rcode !== '0'))) {
+        continue;
+      }
+      if (q !== '') {
+        const hay = (e.domain + ' ' + e.type + ' ' + e.initiator + ' ' + e.upstream + ' ' + e.answers.join(' ')).toLowerCase();
+        if (hay.indexOf(q) < 0) {
+          continue;
+        }
+      }
+      out.push(e);
+    }
+    return out;
+  }
+
+  private dnsFailed(e: DnsEntry): boolean {
+    return e.error !== '' || (e.rcode !== '' && e.rcode.toUpperCase() !== 'NOERROR' && e.rcode !== '0');
+  }
+
+  private mitmRows(): MitmExchangeSummary[] {
+    return this.state.mitmExchanges;
+  }
+
+  private connRowKey(r: ConnRecord): string {
+    return r.info.id + ':' + r.status + ':' + r.info.upload.toString() + ':' + r.info.download.toString();
+  }
+
+  private mitmRowKey(ex: MitmExchangeSummary): string {
+    return ex.id.toString() + ':' + ex.status.toString() + ':' + ex.duration.toString() + ':' + ex.pending.toString();
+  }
+
+  private connHeaderText(): string {
+    const t = this.totals();
+    return Strings.t(K.connectionsActive) + ' ' + t.active.toString() + ' · ↑ ' + formatBytes(t.upload) +
+      ' ↓ ' + formatBytes(t.download);
+  }
+
+  private mitmHeaderText(): string {
+    return this.state.mitmMatched.toString() + ' / ' + this.state.mitmHeld.toString() +
+      (this.state.mitmCapturing ? '' : ' · ' + Strings.t(K.mitm) + ': ' + Strings.t(K.no)) +
+      (this.state.mitmMedianDuration >= 0 ? ' · ' + formatDuration(this.state.mitmMedianDuration) : '');
+  }
+
+  // ---- builders: chips ----------------------------------------------------
+
+  @Builder
+  statusChipRow(options: FilterOption[], selected: string, kind: string) {
+    Scroll() {
+      Row({ space: 6 }) {
+        ForEach(options, (opt: FilterOption) => {
+          Text(opt.label)
+            .fontSize(12)
+            .fontWeight(opt.value === selected ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(opt.value === selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(16)
+            .backgroundColor(opt.value === selected ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+            .onClick(() => {
+              if (kind === 'conn') {
+                this.state.setConnStatus(opt.value);
+              } else {
+                this.state.setDnsStatus(opt.value);
+              }
+            })
+        }, (opt: FilterOption) => opt.value)
+      }
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .align(Alignment.Start)
+  }
+
+  @Builder
+  caption(text: string) {
+    Text(text)
+      .fontSize(this.theme.scaled(12))
+      .fontColor(this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .width('100%')
+      .padding({ top: 8, bottom: 2 })
+  }
+
+  // ---- builders: connections segment --------------------------------------
+
+  @Builder
+  filterPanel() {
+    Column() {
+      this.caption(Strings.t(K.sort))
+      ChoiceChips({
+        options: this.connSortLabels(),
+        values: this.connSortValues(),
+        selected: this.state.connFilter.sort,
+        onSelect: (v: string) => {
+          this.state.setConnSort(v);
+        }
+      })
+      if (this.facets().hosts.length > 1) {
+        this.caption(Strings.t(K.host))
+        ChoiceChips({
+          options: this.facets().hosts,
+          values: this.facets().hosts,
+          selected: this.state.connFilter.host,
+          onSelect: (v: string) => {
+            this.state.setConnFacet('host', v);
+          }
+        })
+      }
+      if (this.facets().processes.length > 0) {
+        this.caption(Strings.t(K.process))
+        ChoiceChips({
+          options: this.facets().processes,
+          values: this.facets().processes,
+          selected: this.state.connFilter.process,
+          onSelect: (v: string) => {
+            this.state.setConnFacet('process', v);
+          }
+        })
+      }
+      if (this.facets().rules.length > 1) {
+        this.caption(Strings.t(K.rule))
+        ChoiceChips({
+          options: this.facets().rules,
+          values: this.facets().rules,
+          selected: this.state.connFilter.rule,
+          onSelect: (v: string) => {
+            this.state.setConnFacet('rule', v);
+          }
+        })
+      }
+      if (this.facets().chains.length > 1) {
+        this.caption(Strings.t(K.connection))
+        ChoiceChips({
+          options: this.facets().chains,
+          values: this.facets().chains,
+          selected: this.state.connFilter.chain,
+          onSelect: (v: string) => {
+            this.state.setConnFacet('chain', v);
+          }
+        })
+      }
+      if (this.state.connFilter.host !== '' || this.state.connFilter.process !== '' ||
+        this.state.connFilter.rule !== '' || this.state.connFilter.chain !== '') {
+        Text(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
+          .fontSize(12)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ top: 6, bottom: 6 })
+          .onClick(() => {
+            this.state.clearConnConditions();
+          })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 14, right: 14, bottom: 6 })
+  }
+
+  @Builder
+  connRow(r: ConnRecord) {
+    Row({ space: 8 }) {
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(hostPort(this.hostOf(r), r.info.destinationPort))
+            .fontSize(this.theme.scaled(14))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (r.status === 'active') {
+            Text(Strings.t(K.connectionsActive))
+              .fontSize(10)
+              .fontColor(this.theme.colors.success)
+              .fontFamily(this.theme.fontFamily)
+          } else if (r.info.failure !== undefined || r.endReason === 'failed') {
+            Text(Strings.t(K.connectionsFailed))
+              .fontSize(10)
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text(r.info.network + ' · ' + r.info.inboundType + ' · ' + r.info.rule +
+          (r.info.rulePayload !== '' ? ' · ' + r.info.rulePayload : ''))
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Text((r.info.chains.length > 0 ? r.info.chains.join(' → ') + ' · ' : '') +
+          (r.info.process !== undefined && r.info.process !== '' ? r.info.process + ' · ' : '') +
+          '↑ ' + formatBytes(r.info.upload) + ' ↓ ' + formatBytes(r.info.download) + ' · ' +
+          formatDuration(r.closedAt > 0 ? r.closedAt - r.info.start : Date.now() - r.info.start))
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (r.status === 'active') {
+        Text(Strings.t(K.close))
+          .fontSize(11)
+          .fontColor(this.theme.colors.error)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+          .borderRadius(12)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.state.closeConnection(r.info.id).catch(() => {
+              // lastError is set by the state
+            });
+          })
+      }
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor(this.theme.colors.surface)
+    .onClick(() => {
+      this.state.selectConnection(r.info.id);
+    })
+  }
+
+  private hostOf(r: ConnRecord): string {
+    const info = r.info;
+    if (info.host !== undefined && info.host !== '') {
+      return info.host;
+    }
+    if (info.sniffHost !== undefined && info.sniffHost !== '') {
+      return info.sniffHost;
+    }
+    if (info.destinationIp !== undefined && info.destinationIp !== '') {
+      return info.destinationIp;
+    }
+    if (info.remoteDestination !== undefined && info.remoteDestination !== '') {
+      return info.remoteDestination;
+    }
+    return 'unknown';
+  }
+
+  @Builder
+  connectionsSegment() {
+    Column() {
+      this.statusChipRow(this.connStatusOptions(), this.state.connFilter.status, 'conn')
+      Row({ space: 6 }) {
+        Row() {
+          SearchField({
+            text: this.state.connFilter.query,
+            placeholder: Strings.t(K.search),
+            onTextChange: (v: string) => {
+              this.state.setConnQuery(v);
+            }
+          })
+        }
+        .layoutWeight(1)
+        Text(Strings.t(K.filter))
+          .fontSize(12)
+          .fontColor(this.filterOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor(this.filterOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.filterOpen = !this.filterOpen;
+          })
+        if (this.totals().active > 0) {
+          Text(Strings.t(K.closeActiveConnections))
+            .fontSize(12)
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .borderRadius(16)
+            .backgroundColor(this.theme.colors.surfaceContainer)
+            .onClick(() => {
+              this.state.closeActiveConnections().catch(() => {
+                // lastError is set by the state
+              });
+            })
+        }
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.filterOpen) {
+        Scroll() {
+          this.filterPanel()
+        }
+        .constraintSize({ maxHeight: 260 })
+        .scrollBar(BarState.Auto)
+        .width('100%')
+      }
+
+      Text(this.connHeaderText())
+        .fontSize(11)
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 2, bottom: 4 })
+
+      if (this.connRows().length === 0) {
+        Column({ space: 6 }) {
+          Text(Strings.t(K.noData))
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+          Text(this.store.coreState === 'connected' ? '' : Strings.t(K.connection) + ': ' + this.store.coreState)
+            .fontSize(12)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .width('100%')
+        .padding({ top: 32, bottom: 32 })
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Start)
+      } else {
+        List({ space: 6 }) {
+          ForEach(this.connRows(), (r: ConnRecord) => {
+            ListItem() {
+              this.connRow(r)
+            }
+          }, (r: ConnRecord) => this.connRowKey(r))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 14, right: 14, bottom: 16 })
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  // ---- builders: HTTP segment ---------------------------------------------
+
+  @Builder
+  httpSegment() {
+    Column() {
+      Row({ space: 6 }) {
+        Row() {
+          SearchField({
+            text: this.state.mitmText,
+            placeholder: Strings.t(K.search) + ' URL / host',
+            onTextChange: (v: string) => {
+              this.state.setMitmText(v);
+            }
+          })
+        }
+        .layoutWeight(1)
+        Text(Strings.t(K.search))
+          .fontSize(12)
+          .fontColor(this.theme.colors.onPrimary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.primary)
+          .onClick(() => {
+            this.state.resetMitmList();
+            this.state.refreshMitm().catch(() => {
+              // lastError is set by the state
+            });
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      Text(this.mitmHeaderText())
+        .fontSize(11)
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 2, bottom: 4 })
+
+      if (this.mitmRows().length === 0) {
+        Column({ space: 6 }) {
+          Text(this.state.mitmLoading ? '…' : Strings.t(K.noData))
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+          Text(this.state.mitmLoaded && !this.state.mitmCapturing ? Strings.t(K.httpCapture) + ': ' + Strings.t(K.mitm) + ' ' + Strings.t(K.no) : '')
+            .fontSize(12)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .width('100%')
+        .padding({ top: 32, bottom: 32 })
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Start)
+      } else {
+        List({ space: 6 }) {
+          ForEach(this.mitmRows(), (ex: MitmExchangeSummary) => {
+            ListItem() {
+              this.exchangeRow(ex)
+            }
+          }, (ex: MitmExchangeSummary) => this.mitmRowKey(ex))
+          if (this.state.mitmNext !== 0) {
+            ListItem() {
+              Row() {
+                Text(this.state.mitmLoading ? '…' : Strings.t(K.more))
+                  .fontSize(13)
+                  .fontColor(this.theme.colors.primary)
+                  .fontFamily(this.theme.fontFamily)
+                  .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                  .borderRadius(18)
+                  .backgroundColor(this.theme.colors.surfaceContainer)
+                  .onClick(() => {
+                    this.state.loadMoreMitm().catch(() => {
+                      // lastError is set by the state
+                    });
+                  })
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+            }
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 14, right: 14, bottom: 16 })
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  exchangeRow(ex: MitmExchangeSummary) {
+    Row({ space: 8 }) {
+      Text(ex.method)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.theme.colors.onPrimary)
+        .backgroundColor(this.theme.colors.primary)
+        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+        .borderRadius(6)
+        .width(46)
+        .textAlign(TextAlign.Center)
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text(ex.host + ex.path)
+            .fontSize(this.theme.scaled(13))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text(ex.pending ? '…' : (ex.error !== '' ? Strings.t(K.error) : (ex.status > 0 ? ex.status.toString() : '-')))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ex.error !== '' ? this.theme.colors.error : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .width('100%')
+
+        Text(formatDuration(ex.duration) + ' · ↑ ' + formatBytes(ex.requestSize) + ' ↓ ' + formatBytes(ex.responseSize) +
+          (ex.kind !== '' ? ' · ' + ex.kind : '') + (ex.rewritten ? ' · rewritten' : '') +
+          (ex.answer !== '' ? ' · ' + ex.answer : '') +
+          (ex.app !== undefined && ex.app.process !== '' ? ' · ' + ex.app.process : ''))
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor(this.theme.colors.surface)
+    .onClick(() => {
+      this.state.openExchange(ex.id).catch(() => {
+        // exchange overlay shows the error
+      });
+    })
+  }
+
+  // ---- builders: DNS segment ----------------------------------------------
+
+  @Builder
+  dnsSegment() {
+    Column() {
+      this.statusChipRow(this.dnsStatusOptions(), this.state.dnsStatus, 'dns')
+      Row({ space: 6 }) {
+        Row() {
+          SearchField({
+            text: this.state.dnsQuery,
+            placeholder: Strings.t(K.search),
+            onTextChange: (v: string) => {
+              this.state.setDnsQuery(v);
+            }
+          })
+        }
+        .layoutWeight(1)
+        Text(Strings.t(K.dnsQueries))
+          .fontSize(12)
+          .fontColor(this.theme.colors.onPrimary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.primary)
+          .onClick(() => {
+            const name = this.state.dnsQuery.trim();
+            if (name !== '') {
+              this.manualDnsName = name;
+            }
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 8 }) {
+        Text(Strings.t(K.fakeIpMapping) + ' ↺')
+          .fontSize(12)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(14)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.state.flushFakeIp().catch(() => {
+              // lastError is set by the state
+            });
+          })
+        Text(Strings.t(K.clearDnsCache))
+          .fontSize(12)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(14)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.state.clearDnsCache().catch(() => {
+              // lastError is set by the state
+            });
+          })
+        Blank()
+        Text(this.state.dns.length.toString())
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 2, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.dnsRows().length === 0) {
+        Column({ space: 6 }) {
+          Text(this.store.coreState === 'connected' ? Strings.t(K.noData) : Strings.t(K.connection) + ': ' + this.store.coreState)
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .width('100%')
+        .padding({ top: 32, bottom: 32 })
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Start)
+      } else {
+        List({ space: 6 }) {
+          ForEach(this.dnsRows(), (e: DnsEntry) => {
+            ListItem() {
+              this.dnsRow(e)
+            }
+          }, (e: DnsEntry) => e.id.toString() + ':' + e.cached.toString() + ':' + e.rcode + ':' + e.answers.length.toString())
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 14, right: 14, bottom: 16 })
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  dnsRow(e: DnsEntry) {
+    Row({ space: 8 }) {
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(e.domain)
+            .fontSize(this.theme.scaled(14))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text(e.type)
+            .fontSize(10)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .borderRadius(5)
+            .backgroundColor(this.theme.colors.surfaceContainer)
+          if (e.cached) {
+            Text(Strings.t(K.cache))
+              .fontSize(10)
+              .fontColor(this.theme.colors.success)
+              .fontFamily(this.theme.fontFamily)
+          }
+          if (this.dnsFailed(e)) {
+            Text(Strings.t(K.connectionsFailed))
+              .fontSize(10)
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text((e.answers.length > 0 ? e.answers.join(', ') : (e.rcode !== '' ? e.rcode : '-')) +
+          (e.upstream !== '' ? ' · ' + e.upstream : ''))
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Text(e.initiator + (e.error !== '' ? ' · ' + e.error : '') + ' · ' + clockHms(e.time) + ' · ' + formatDuration(e.delay))
+          .fontSize(11)
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor(this.theme.colors.surface)
+    .onClick(() => {
+      this.state.selectDns(e.id);
+    })
+  }
+
+  // ---- root ---------------------------------------------------------------
+
+  build() {
+    Stack() {
+      Column() {
+        if (this.rev >= 0) {
+          Row({ space: 6 }) {
+            Row() {
+              SegmentedControl({
+                options: this.segmentLabels(),
+                values: this.segmentValues(),
+                selected: this.segment,
+                onSelect: (v: string) => {
+                  this.onSegment(v);
+                }
+              })
+            }
+            .layoutWeight(1)
+            Text(Strings.t(K.memoryInfo))
+              .fontSize(12)
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+              .borderRadius(16)
+              .backgroundColor(this.theme.colors.surfaceContainer)
+              .onClick(() => {
+                this.showMemory = true;
+              })
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.state.lastError !== '') {
+            Text(this.state.lastError)
+              .fontSize(11)
+              .fontColor(this.theme.colors.error)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+          }
+          if (this.state.notice !== '') {
+            Text(Strings.t(this.state.notice))
+              .fontSize(11)
+              .fontColor(this.theme.colors.success)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 2, bottom: 2 })
+          }
+
+          if (this.segment === SEGMENT_CONNECTIONS) {
+            this.connectionsSegment()
+          } else if (this.segment === SEGMENT_HTTP) {
+            this.httpSegment()
+          } else {
+            this.dnsSegment()
+          }
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.theme.colors.background)
+
+      if (this.rev >= 0 && this.segment === SEGMENT_CONNECTIONS && this.state.selectedConnId !== '') {
+        ConnectionDetail({ rev: this.rev })
+      }
+      if (this.rev >= 0 && this.state.exchangeId !== 0) {
+        ExchangeDetail({ rev: this.rev })
+      }
+      if (this.rev >= 0 && this.segment === SEGMENT_DNS && this.state.selectedDnsId >= 0) {
+        DnsDetail({
+          rev: this.rev,
+          entryId: this.state.selectedDnsId,
+          onClose: () => {
+            this.state.clearDnsSelection();
+          }
+        })
+      }
+      if (this.rev >= 0 && this.manualDnsName !== '') {
+        DnsDetail({
+          rev: this.rev,
+          entryId: -1,
+          domain: this.manualDnsName,
+          onClose: () => {
+            this.manualDnsName = '';
+          }
+        })
+      }
+      if (this.showMemory) {
+        MemoryDetailPage({
+          showHeader: true,
+          onClose: () => {
+            this.showMemory = false;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
