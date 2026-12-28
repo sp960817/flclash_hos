@@ -17,7 +17,7 @@ app (bundle com.flclash.harmony)
 | Path | What |
 | --- | --- |
 | `AppScope/` | App-level manifest (`app.json5`: `com.flclash.harmony`, FlClash 0.9.7) + icon/name |
-| `entry/src/main/module.json5` | EntryAbility + `FlClashVpnExtension` (type `vpn`) + permissions (`INTERNET`, `MANAGE_VPN`, `GET_NETWORK_INFO`, `KEEP_BACKGROUND_RUNNING`, `CAMERA`, `GET_BUNDLE_INFO`) |
+| `entry/src/main/module.json5` | EntryAbility + `FlClashVpnExtension` (type `vpn`) + permissions (`INTERNET`, `GET_NETWORK_INFO`, `KEEP_BACKGROUND_RUNNING`, `CAMERA`, `GET_BUNDLE_INFO`; no `MANAGE_VPN` — the `vpnExtension` APIs require none) |
 | `entry/src/main/ets/pages/Index.ets` | `@Entry` page hosting `components/Shell.ets`: 4 bottom tabs (Dashboard, Proxies, Profiles, Tools) + More sheet + sub-page stack (`pages/SubPages.ets` route manifest) |
 | `entry/src/main/ets/components/` | Shell, tab views, sub-pages (`profiles/`, `proxies/`, `requests/`, `dashboard/`, `settings/`, `mitm/`, `mesh/`, `tools/`, `editor/`, `customprofile/`, `access/`, `usage/`) and the common UI kit (`common/`) |
 | `entry/src/main/ets/services/` | `JsonRpc` (concord-ipc/1 handshake + framed JSON-RPC 2.0 over LocalSocket / TCP fallback), `ConcordCore` (RPC API surface), `AppStore` (reactive store + persistence), `VpnManager` (start/stop the VPN extension), `Models` |
