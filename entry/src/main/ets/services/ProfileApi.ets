@@ -429,12 +429,13 @@ export async function prepareSubscription(path: string, content: string, key: st
   try {
     preview = await previewProfile(recipe, true);
   } catch (err) {
+    const failure: Error = err instanceof Error ? err : new Error(errorText(err));
     if (errorKind(err) !== 'rejected') {
-      throw err;
+      throw failure;
     }
     const converted: string = proxiesToYaml(await convertSubscription(path));
     if (converted === '') {
-      throw err;
+      throw failure;
     }
     if (!writeProfileFile(path, converted)) {
       throw new Error('write failed');

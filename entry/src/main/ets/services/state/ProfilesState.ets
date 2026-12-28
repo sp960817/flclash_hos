@@ -812,7 +812,7 @@ export class ProfilesState extends FeatureState {
           }
         }
         replaced = false;
-        throw err;
+        throw err instanceof Error ? err : new Error(String(err));
       }
       replaced = false;
       this.message = '';
