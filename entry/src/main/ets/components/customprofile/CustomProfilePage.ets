@@ -745,6 +745,10 @@ export struct CustomProfilePage {
   // ---- save -----------------------------------------------------------------
 
   private saveProfile(): void {
+    if (this.draft.parseError) {
+      this.message = 'Unsupported YAML. Use the text editor to avoid losing configuration.';
+      return;
+    }
     const name: string = this.draft.name.trim();
     if (name === '') {
       this.message = Strings.t(K.profileNameNullValidationDesc);

@@ -340,6 +340,9 @@ export class EditorApi {
 
   /** Builds a complete Clash/mihomo profile YAML from the builder draft. */
   static buildProfileYaml(draft: CustomProfileDraft): string {
+    if (draft.parseError) {
+      return '';
+    }
     const lines: string[] = draft.extraYaml.slice();
 
     if (draft.proxies.length > 0) {
@@ -408,7 +411,9 @@ export class EditorApi {
     if (draft.rules.length > 0) {
       lines.push('rules:');
       for (let i = 0; i < draft.rules.length; i++) {
-        const raw: string = draft.rules[i].rawValue();
+        const rule: RuleDef = draft.rules[i];
+        const value: string = rule.rawValue();
+        const raw: string = rule.importedText !== '' && rule.importedValue === value ? rule.importedText : value;
         if (raw !== '') {
           lines.push('  - ' + EditorApi.yamlString(raw));
         }
@@ -430,9 +435,15 @@ export class EditorApi {
    */
   static parseProfileYaml(yaml: string): CustomProfileDraft {
     const draft: CustomProfileDraft = new CustomProfileDraft();
-    const doc: Object = yamlParseDocument(yaml);
+    const cur: YamlCursor = yamlPreprocess(yaml);
+    if (cur.lines.length === 0) {
+      return draft;
+    }
+    const doc: Object = yamlParseBlock(cur, cur.lines[0].indent);
+    draft.parseError = cur.invalid || cur.pos !== cur.lines.length;
     const root: Record<string, Object> | null = asRecord(doc);
     if (root === null) {
+      draft.parseError = true;
       return draft;
     }
     draft.extraYaml = EditorApi.extraLines(root, ['proxies', 'proxy-providers', 'rule-providers', 'proxy-groups', 'rules']);
@@ -525,7 +536,10 @@ export class EditorApi {
         if (raw.trim() === '') {
           continue;
         }
-        draft.rules.push(RuleDef.parse(raw, util.generateRandomUUID(false)));
+        const rule: RuleDef = RuleDef.parse(raw, util.generateRandomUUID(false));
+        rule.importedText = raw;
+        rule.importedValue = rule.rawValue();
+        draft.rules.push(rule);
       }
     }
     return draft;
@@ -682,6 +696,7 @@ class YamlLine {
 }
 
 class YamlCursor {
+  invalid: boolean = false;
   lines: YamlLine[] = [];
   pos: number = 0;
 }
@@ -921,7 +936,7 @@ function yamlSplitKey(text: string): YamlKeyValue {
 
 function yamlPreprocess(text: string): YamlCursor {
   const cur: YamlCursor = new YamlCursor();
-  const rawLines: string[] = text.split('\n');
+  const rawLines: string[] = text.replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < rawLines.length; i++) {
     const raw: string = rawLines[i];
     let indent: number = 0;
@@ -945,9 +960,50 @@ function yamlPreprocess(text: string): YamlCursor {
         j = yamlQuoteEnd(raw, j) - 1;
       }
     }
-    const body: string = raw.substring(indent, end).trimEnd();
+    let body: string = raw.substring(indent, end).trimEnd();
     if (body === '' || body.charAt(0) === '#') {
       continue;
+    }
+    // Read literal blocks before comment stripping or compact mapping expansion
+    // touches their content. Unsupported folding / explicit indentation must
+    // never leave a partially parsed profile writable.
+    const sequence: boolean = body.startsWith('- ');
+    const header: string = sequence ? body.substring(2).trim() : body;
+    const mapping: YamlKeyValue = yamlSplitKey(header);
+    const marker: string = mapping.ok ? mapping.value : header;
+    if (/^[|>]/.test(marker)) {
+      if (!/^\|[-+]?$/.test(marker)) {
+        cur.invalid = true;
+      } else {
+        const parent: number = indent + (sequence && mapping.ok ? 2 : 0);
+        let depth: number = -1;
+        let literal: string = '';
+        while (i + 1 < rawLines.length) {
+          const part: string = rawLines[i + 1];
+          const blank: boolean = part.trim() === '';
+          const spaces: number = part.length - part.trimStart().length;
+          if (!blank && spaces <= parent) {
+            break;
+          }
+          if (!blank && depth < 0) {
+            depth = spaces;
+          }
+          if (!blank && spaces < depth) {
+            cur.invalid = true;
+            break;
+          }
+          i++;
+          literal += depth < 0 ? '' : part.substring(depth);
+          if (i + 1 < rawLines.length) {
+            literal += '\n';
+          }
+        }
+        if (marker !== '|+') {
+          const clipped: string = literal.replace(/\n+$/, '');
+          literal = marker === '|' && clipped !== '' && literal.endsWith('\n') ? clipped + '\n' : clipped;
+        }
+        body = body.substring(0, body.length - marker.length) + JSON.stringify(literal);
+      }
     }
     if (body.startsWith('- ')) {
       const rest: string = body.substring(2).trim();
@@ -1026,6 +1082,9 @@ function yamlParseBlock(cur: YamlCursor, indent: number): Object {
     const pair: YamlKeyValue = yamlSplitKey(line.text);
     cur.pos++;
     if (!pair.ok || pair.key === '') {
+      if (line.text !== '---' && line.text !== '...') {
+        cur.invalid = true;
+      }
       continue;
     }
     if (pair.value !== '') {
@@ -1044,12 +1103,4 @@ function yamlParseBlock(cur: YamlCursor, indent: number): Object {
     }
   }
   return map;
-}
-
-function yamlParseDocument(text: string): Object {
-  const cur: YamlCursor = yamlPreprocess(text);
-  if (cur.lines.length === 0) {
-    return '';
-  }
-  return yamlParseBlock(cur, cur.lines[0].indent);
 }
