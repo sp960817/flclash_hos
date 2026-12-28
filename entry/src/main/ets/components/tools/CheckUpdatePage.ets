@@ -15,6 +15,7 @@ import { Strings, K } from '../../services/Strings';
 import { SettingsStore } from '../../services/SettingsStore';
 import { UpdateApi } from '../../services/UpdateApi';
 import {
+  APP_NAME,
   APP_VERSION,
   GitHubRelease,
   PREF_AUTO_CHECK_UPDATE,
@@ -23,7 +24,6 @@ import {
 } from '../../services/models/ToolsModels';
 import { Card } from '../common/Card';
 import { SectionHeader } from '../common/SectionHeader';
-import { SwitchRow } from '../common/SwitchRow';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { ActionButton } from '../common/ActionButton';
 import { LoadingRow } from '../common/LoadingRow';
@@ -100,8 +100,23 @@ export struct CheckUpdatePage {
   }
 
   @Builder
+  leadingTile(icon: Resource) {
+    Stack({ alignContent: Alignment.Center }) {
+      Image(icon)
+        .width(20)
+        .height(20)
+        .fillColor(this.theme.colors.onSurfaceVariant)
+        .objectFit(ImageFit.Contain)
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(12)
+    .backgroundColor(this.theme.colors.surfaceContainer)
+  }
+
+  @Builder
   resultCard() {
-    Card({ inset: 14, fill: 'container' }) {
+    Card({ inset: 14 }) {
       Column({ space: 8 }) {
         Text(this.statusText())
           .fontSize(this.theme.scaled(15))
@@ -134,55 +149,82 @@ export struct CheckUpdatePage {
   build() {
     Scroll() {
       Column() {
-        SectionHeader({ title: Strings.t(K.update), inset: 18 })
+        SectionHeader({ title: Strings.t(K.update), inset: 4 })
         Column({ space: 10 }) {
-          Card({ inset: 14 }) {
-            Column({ space: 6 }) {
-              Row() {
-                Text(Strings.t(K.about))
-                  .fontSize(this.theme.scaled(14))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .fontFamily(this.theme.fontFamily)
-                  .layoutWeight(1)
-                Text('v' + this.currentVersion)
-                  .fontSize(this.theme.scaled(15))
+          Card({ inset: 12 }) {
+            Row({ space: 12 }) {
+              Image($r('app.media.app_icon'))
+                .width(40)
+                .height(40)
+                .borderRadius(10)
+                .objectFit(ImageFit.Cover)
+              Column({ space: 2 }) {
+                Text(APP_NAME)
+                  .fontSize(this.theme.scaled(16))
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.theme.colors.onSurface)
                   .fontFamily(this.theme.fontFamily)
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-          }
-
-          Card({ inset: 14 }) {
-            Column({ space: 12 }) {
-              SwitchRow({
-                title: Strings.t(K.autoCheckUpdate),
-                isOn: this.autoCheck,
-                onToggle: (value: boolean) => {
-                  this.autoCheck = value;
-                  SettingsStore.get().setBoolean(PREF_AUTO_CHECK_UPDATE, value);
-                }
-              })
-              Column({ space: 6 }) {
-                Text(Strings.t(K.updateChannel))
-                  .fontSize(this.theme.scaled(13))
+                Text('v' + this.currentVersion)
+                  .fontSize(this.theme.scaled(12))
                   .fontColor(this.theme.colors.onSurfaceVariant)
                   .fontFamily(this.theme.fontFamily)
-                  .width('100%')
-                SegmentedControl({
-                  options: [Strings.t(K.updateChannelStable), Strings.t(K.updateChannelPre)],
-                  values: ['stable', 'pre'],
-                  selected: this.channel,
-                  onSelect: (value: string) => {
-                    this.channel = value;
-                    SettingsStore.get().setString(PREF_UPDATE_CHANNEL, value);
-                  }
-                })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+            .alignItems(VerticalAlign.Center)
+          }
+
+          Card({ inset: 12 }) {
+            Column() {
+              Row({ space: 12 }) {
+                this.leadingTile($r('app.media.ic_tools_update'))
+                Text(Strings.t(K.autoCheckUpdate))
+                  .fontSize(this.theme.scaled(16))
+                  .fontColor(this.theme.colors.onSurface)
+                  .fontFamily(this.theme.fontFamily)
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.autoCheck })
+                  .selectedColor(this.theme.colors.primary)
+                  .switchPointColor(this.theme.colors.onPrimary)
+                  .onChange((value: boolean) => {
+                    if (value !== this.autoCheck) {
+                      this.autoCheck = value;
+                      SettingsStore.get().setBoolean(PREF_AUTO_CHECK_UPDATE, value);
+                    }
+                  })
               }
               .width('100%')
+              .padding({ left: 4, right: 4, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+
+              Row({ space: 12 }) {
+                this.leadingTile($r('app.media.ic_update_channel'))
+                Column({ space: 8 }) {
+                  Text(Strings.t(K.updateChannel))
+                    .fontSize(this.theme.scaled(16))
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .width('100%')
+                  SegmentedControl({
+                    options: [Strings.t(K.updateChannelStable), Strings.t(K.updateChannelPre)],
+                    values: ['stable', 'pre'],
+                    selected: this.channel,
+                    onSelect: (value: string) => {
+                      this.channel = value;
+                      SettingsStore.get().setString(PREF_UPDATE_CHANNEL, value);
+                    }
+                  })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding({ left: 4, right: 4, top: 10, bottom: 12 })
+              .alignItems(VerticalAlign.Top)
+
               ActionButton({
                 label: Strings.t(K.checkUpdate),
                 variant: 'filled',
@@ -216,16 +258,16 @@ export struct CheckUpdatePage {
               Card({ inset: 14 }) {
                 Column({ space: 6 }) {
                   Text('Release notes')
-                    .fontSize(this.theme.scaled(13))
+                    .fontSize(this.theme.scaled(14))
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.theme.colors.onSurface)
                     .fontFamily(this.theme.fontFamily)
                     .width('100%')
                   Text((this.result.release as GitHubRelease).body)
-                    .fontSize(this.theme.scaled(12))
+                    .fontSize(this.theme.scaled(13))
                     .fontColor(this.theme.colors.onSurfaceVariant)
                     .fontFamily(this.theme.fontFamily)
-                    .lineHeight(this.theme.scaled(18))
+                    .lineHeight(this.theme.scaled(20))
                     .width('100%')
                 }
                 .width('100%')
@@ -242,10 +284,9 @@ export struct CheckUpdatePage {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16 })
       }
       .width('100%')
-      .padding({ bottom: 28 })
+      .padding({ left: 16, right: 16, bottom: 28 })
     }
     .width('100%')
     .height('100%')

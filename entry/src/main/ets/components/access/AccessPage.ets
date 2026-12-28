@@ -27,7 +27,6 @@ import {
   parseBundleNames
 } from '../../services/models/ToolsModels';
 import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
 import { SwitchRow } from '../common/SwitchRow';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { SearchField } from '../common/SearchField';
@@ -35,6 +34,7 @@ import { LoadingRow } from '../common/LoadingRow';
 import { EmptyState } from '../common/EmptyState';
 import { ActionButton } from '../common/ActionButton';
 import { Glyph } from '../common/Glyph';
+import { BottomSheet } from '../common/Sheet';
 
 @Component
 export struct AccessPage {
@@ -45,7 +45,7 @@ export struct AccessPage {
   @State loading: boolean = true;
   @State permissionDenied: boolean = false;
   @State query: string = '';
-  @State showOptions: boolean = false;
+  @State menuVisible: boolean = false;
   @State manualText: string = '';
   @State notice: string = '';
   private policy: AccessPolicy = AccessPolicy.get();
@@ -191,6 +191,9 @@ export struct AccessPage {
 
   private toggleSelectAll(): void {
     const visible: AppEntry[] = this.visibleApps();
+    if (visible.length === 0) {
+      return;
+    }
     const next: AccessControlConfig = this.draft.clone();
     const list: string[] = next.currentList();
     const selectAll: boolean = !this.allVisibleSelected();
@@ -233,113 +236,18 @@ export struct AccessPage {
     return `hsl(${app.hue()}, 45%, 82%)`;
   }
 
-  @Builder
-  statusCard() {
-    Card({ inset: 14 }) {
-      Column({ space: 10 }) {
-        Row({ space: 12 }) {
-          Column({ space: 2 }) {
-            Text(Strings.t(K.accessControl))
-              .fontSize(this.theme.scaled(16))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-            Text(this.draft.enable
-              ? (this.draft.mode === 'acceptSelected' ? Strings.t(K.accessControlAllowDesc) : Strings.t(K.accessControlNotAllowDesc))
-              : Strings.t(K.accessControlDisabledDesc))
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Toggle({ type: ToggleType.Switch, isOn: this.draft.enable })
-            .selectedColor(this.theme.colors.primary)
-            .switchPointColor(this.theme.colors.onPrimary)
-            .onChange((value: boolean) => {
-              if (value !== this.draft.enable) {
-                const next: AccessControlConfig = this.draft.clone();
-                next.enable = value;
-                this.commit(next);
-              }
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        SegmentedControl({
-          options: [Strings.t(K.whitelistMode), Strings.t(K.blacklistMode)],
-          values: ['acceptSelected', 'rejectSelected'],
-          selected: this.draft.mode,
-          onSelect: (value: string) => {
-            if (value !== this.draft.mode) {
-              const next: AccessControlConfig = this.draft.clone();
-              next.mode = value;
-              this.commit(next);
-              this.ensureSelectedPresent();
-            }
-          }
-        })
-
-        Row({ space: 8 }) {
-          Text(Strings.t(K.accessControlSelectedCount, [this.selectedCount()]))
-            .fontSize(this.theme.scaled(13))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-          Blank()
-          ActionButton({
-            label: this.allVisibleSelected() ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll),
-            variant: 'text',
-            isEnabled: this.visibleApps().length > 0,
-            onTap: () => {
-              this.toggleSelectAll();
-            }
-          })
-          ActionButton({
-            label: Strings.t(K.options),
-            variant: 'text',
-            onTap: () => {
-              this.showOptions = !this.showOptions;
-            }
-          })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        if (this.showOptions) {
-          Column({ space: 4 }) {
-            Text(Strings.t(K.sort))
-              .fontSize(this.theme.scaled(12))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-              .width('100%')
-            SegmentedControl({
-              options: ['A-Z', Strings.t(K.time)],
-              values: ['name', 'time'],
-              selected: this.draft.sort === 'name' ? 'name' : 'time',
-              onSelect: (value: string) => {
-                const next: AccessControlConfig = this.draft.clone();
-                next.sort = value;
-                this.commit(next);
-              }
-            })
-            SwitchRow({
-              title: Strings.t(K.systemApp),
-              subtitle: Strings.t(K.source),
-              isOn: !this.draft.filterSystemApp,
-              onToggle: (value: boolean) => {
-                const next: AccessControlConfig = this.draft.clone();
-                next.filterSystemApp = !value;
-                this.commit(next);
-              }
-            })
-          }
-          .width('100%')
-        }
-      }
-      .width('100%')
+  private modeDesc(): string {
+    if (!this.draft.enable) {
+      return Strings.t(K.accessControlDisabledDesc);
     }
+    return this.draft.mode === 'acceptSelected'
+      ? Strings.t(K.accessControlAllowDesc)
+      : Strings.t(K.accessControlNotAllowDesc);
+  }
+
+  private primaryTint(): string {
+    const hex: string = this.theme.colors.primary;
+    return hex.length === 7 ? '#26' + hex.substring(1) : hex;
   }
 
   @Builder
@@ -348,19 +256,19 @@ export struct AccessPage {
       // Initial avatar (app icons of other bundles are not readable on HarmonyOS NEXT)
       Stack({ alignContent: Alignment.Center }) {
         Text(app.initial())
-          .fontSize(this.theme.scaled(16))
+          .fontSize(this.theme.scaled(18))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
       }
-      .width(40)
-      .height(40)
+      .width(48)
+      .height(48)
       .borderRadius(12)
       .backgroundColor(this.avatarColor(app))
 
       Column({ space: 2 }) {
         Text(app.label)
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(16))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(1)
@@ -382,12 +290,12 @@ export struct AccessPage {
       }
       .width(24)
       .height(24)
-      .borderRadius(12)
+      .borderRadius(6)
       .backgroundColor(this.draft.hasInCurrent(app.bundleName) ? this.theme.colors.primary : '#00000000')
       .border({ width: 2, color: this.draft.hasInCurrent(app.bundleName) ? this.theme.colors.primary : this.theme.colors.outline })
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+    .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.toggleApp(app.bundleName);
@@ -396,10 +304,10 @@ export struct AccessPage {
 
   @Builder
   manualAddCard() {
-    Card({ inset: 14 }) {
+    Card({ inset: 12 }) {
       Column({ space: 8 }) {
         Text(Strings.t(K.appAccessControl))
-          .fontSize(this.theme.scaled(14))
+          .fontSize(this.theme.scaled(16))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
@@ -449,28 +357,127 @@ export struct AccessPage {
     }
   }
 
-  build() {
-    Column() {
-      Scroll() {
-        Column() {
-          Column() {
-            this.statusCard()
-          }
+  @Builder
+  footerBar() {
+    Row({ space: 12 }) {
+      Glyph({
+        icon: this.draft.enable ? $r('app.media.ic_tools_access') : $r('app.media.ic_tools_about'),
+        iconSize: 20,
+        tint: this.theme.colors.onSurfaceVariant
+      })
+      Text(this.modeDesc())
+        .fontSize(this.theme.scaled(13))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+
+      if (this.draft.enable) {
+        Text(Strings.t(K.accessControlSelectedCount, [this.selectedCount()]))
+          .fontSize(this.theme.scaled(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(12)
+          .backgroundColor(this.primaryTint())
+      } else {
+        Text(Strings.t(K.turnOn))
+          .fontSize(this.theme.scaled(13))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onPrimaryContainer)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor(this.theme.colors.primaryContainer)
+          .onClick(() => {
+            const next: AccessControlConfig = this.draft.clone();
+            next.enable = true;
+            this.commit(next);
+          })
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(this.theme.colors.background)
+    .border({ width: { top: 0.5 }, color: this.theme.colors.outlineVariant })
+  }
+
+  @Builder
+  menuContent() {
+    Column({ space: 12 }) {
+      SwitchRow({
+        title: Strings.t(K.accessControl),
+        isOn: this.draft.enable,
+        onToggle: (value: boolean) => {
+          const next: AccessControlConfig = this.draft.clone();
+          next.enable = value;
+          this.commit(next);
+        }
+      })
+      Column({ space: 6 }) {
+        Text(Strings.t(K.mode))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ left: 16, right: 16, top: 8 })
-
-          if (this.permissionDenied || this.apps.length === 0) {
-            Column() {
-              if (!this.loading) {
-                this.manualAddCard()
-              }
+        SegmentedControl({
+          options: [Strings.t(K.whitelistMode), Strings.t(K.blacklistMode)],
+          values: ['acceptSelected', 'rejectSelected'],
+          selected: this.draft.mode,
+          onSelect: (value: string) => {
+            if (value !== this.draft.mode) {
+              const next: AccessControlConfig = this.draft.clone();
+              next.mode = value;
+              this.commit(next);
+              this.ensureSelectedPresent();
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 12 })
           }
+        })
+      }
+      .width('100%')
 
-          SectionHeader({ title: Strings.t(K.appAccessControl), inset: 18 })
-          Column() {
+      Column({ space: 6 }) {
+        Text(Strings.t(K.sort))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+        SegmentedControl({
+          options: ['A-Z', Strings.t(K.time)],
+          values: ['name', 'time'],
+          selected: this.draft.sort === 'name' ? 'name' : 'time',
+          onSelect: (value: string) => {
+            const next: AccessControlConfig = this.draft.clone();
+            next.sort = value;
+            this.commit(next);
+          }
+        })
+      }
+      .width('100%')
+
+      SwitchRow({
+        title: Strings.t(K.systemApp),
+        subtitle: Strings.t(K.source),
+        isOn: !this.draft.filterSystemApp,
+        onToggle: (value: boolean) => {
+          const next: AccessControlConfig = this.draft.clone();
+          next.filterSystemApp = !value;
+          this.commit(next);
+        }
+      })
+    }
+    .width('100%')
+    .padding({ bottom: 8 })
+  }
+
+  build() {
+    Stack() {
+      Column() {
+        Row({ space: 8 }) {
+          Row() {
             SearchField({
               text: this.query,
               placeholder: Strings.t(K.search),
@@ -479,40 +486,86 @@ export struct AccessPage {
               }
             })
           }
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 8 })
+          .layoutWeight(1)
 
-          if (this.loading) {
-            LoadingRow({ label: Strings.t(K.loading) })
-          } else if (this.visibleApps().length === 0) {
-            EmptyState({
-              title: Strings.t(K.noData),
-              description: this.apps.length === 0 ? Strings.t(K.installedAppsPermissionRequired) : '',
-              icon: $r('app.media.ic_tools_access')
+          Text(this.allVisibleSelected() ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll))
+            .fontSize(this.theme.scaled(13))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.primary)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+            .opacity(this.visibleApps().length > 0 ? 1 : 0.4)
+            .onClick(() => {
+              this.toggleSelectAll();
             })
-          } else {
-            Column() {
-              Card({ inset: 4 }) {
-                Column() {
-                  ForEach(this.visibleApps(), (app: AppEntry) => {
-                    this.appRow(app)
-                    Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-                  }, (app: AppEntry) => app.bundleName + (this.draft.hasInCurrent(app.bundleName) ? ':1' : ':0'))
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16 })
+
+          Row() {
+            Glyph({ icon: $r('app.media.ic_more'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
           }
+          .width(40)
+          .height(40)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(20)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.menuVisible = true;
+          })
         }
         .width('100%')
-        .padding({ bottom: 28 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column() {
+            if (this.permissionDenied || this.apps.length === 0) {
+              Column() {
+                if (!this.loading) {
+                  this.manualAddCard()
+                }
+              }
+              .width('100%')
+              .padding({ bottom: 12 })
+            }
+
+            if (this.loading) {
+              LoadingRow({ label: Strings.t(K.loading) })
+            } else if (this.visibleApps().length === 0) {
+              EmptyState({
+                title: Strings.t(K.noData),
+                description: this.apps.length === 0 ? Strings.t(K.installedAppsPermissionRequired) : '',
+                icon: $r('app.media.ic_tools_access')
+              })
+            } else {
+              Column() {
+                ForEach(this.visibleApps(), (app: AppEntry) => {
+                  this.appRow(app)
+                }, (app: AppEntry) => app.bundleName + (this.draft.hasInCurrent(app.bundleName) ? ':1' : ':0'))
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16 })
+              .opacity(this.draft.enable ? 1 : 0.6)
+            }
+          }
+          .width('100%')
+          .padding({ top: 4, bottom: 16 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Top)
+
+        this.footerBar()
       }
       .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .align(Alignment.Top)
+      .height('100%')
+
+      BottomSheet({
+        visible: $menuVisible,
+        title: Strings.t(K.options),
+        maxHeightRatio: 0.75
+      }) {
+        this.menuContent()
+      }
     }
     .width('100%')
     .height('100%')

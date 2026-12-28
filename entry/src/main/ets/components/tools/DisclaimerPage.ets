@@ -93,12 +93,17 @@ export struct DisclaimerPage {
 
   @Builder
   paragraphs(text: string) {
-    Text(text)
-      .fontSize(this.theme.scaled(14))
-      .fontColor(this.theme.colors.onSurfaceVariant)
-      .fontFamily(this.theme.fontFamily)
-      .lineHeight(this.theme.scaled(22))
-      .width('100%')
+    Column({ space: 10 }) {
+      ForEach(text.split('\n\n'), (paragraph: string) => {
+        Text(paragraph)
+          .fontSize(this.theme.scaled(14))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(23))
+          .width('100%')
+      }, (paragraph: string, index: number) => index.toString() + ':' + paragraph.length.toString())
+    }
+    .width('100%')
   }
 
   @Builder
@@ -134,23 +139,24 @@ export struct DisclaimerPage {
       .justifyContent(FlexAlign.Center)
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 10, bottom: 14 })
-    .backgroundColor(this.theme.colors.surface)
+    .padding({ left: 16, right: 16, top: 12, bottom: 14 })
+    .backgroundColor(this.theme.colors.background)
+    .border({ width: { top: 0.5 }, color: this.theme.colors.outlineVariant })
   }
 
   @Builder
   restateDialog() {
     if (this.showRestate) {
       Column() {
-        Column({ space: 10 }) {
+        Column({ space: 12 }) {
           Text(Strings.t(K.disclaimerRestateTitle))
-            .fontSize(this.theme.scaled(18))
+            .fontSize(this.theme.scaled(19))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
           Text(Strings.t(K.disclaimerRestateTip))
-            .fontSize(this.theme.scaled(13))
+            .fontSize(this.theme.scaled(14))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
@@ -159,12 +165,12 @@ export struct DisclaimerPage {
               .fontSize(this.theme.scaled(14))
               .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
-              .lineHeight(this.theme.scaled(21))
+              .lineHeight(this.theme.scaled(23))
               .width('100%')
           }
           .width('100%')
           .constraintSize({ maxHeight: 120 })
-          .padding(12)
+          .padding(14)
           .borderRadius(14)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .scrollBar(BarState.Auto)
@@ -178,7 +184,7 @@ export struct DisclaimerPage {
             .placeholderColor(this.theme.colors.outline)
             .backgroundColor(this.theme.colors.surfaceContainer)
             .borderRadius(14)
-            .height(96)
+            .height(100)
             .onChange((value: string) => {
               this.restateText = value;
             })
@@ -189,7 +195,7 @@ export struct DisclaimerPage {
               .fontFamily(this.theme.fontFamily)
               .width('100%')
           }
-          Row({ space: 8 }) {
+          Row({ space: 4 }) {
             Blank()
             ActionButton({
               label: Strings.t(K.cancel),
@@ -208,12 +214,14 @@ export struct DisclaimerPage {
             })
           }
           .width('100%')
+          .margin({ top: 2 })
         }
         .width('88%')
         .constraintSize({ maxWidth: 420 })
-        .padding(20)
-        .borderRadius(24)
+        .padding(22)
+        .borderRadius(26)
         .backgroundColor(this.theme.colors.surfaceContainerHigh)
+        .shadow({ radius: 28, color: '#40000000', offsetY: 6 })
         .onClick(() => {
           // swallow scrim clicks
         })
@@ -232,76 +240,81 @@ export struct DisclaimerPage {
     Stack() {
       Column() {
         Scroll() {
-          Column() {
-            if (this.requireConsent) {
-              Text(Strings.t(K.disclaimer))
-                .fontSize(this.theme.scaled(22))
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .width('100%')
-                .padding({ top: 16, bottom: 10 })
-            }
-            // intro card
-            Card({ inset: 16, fill: 'container' }) {
-              Row({ space: 12 }) {
-                Glyph({ icon: $r('app.media.ic_tools_disclaimer'), iconSize: 26, tint: this.theme.colors.primary })
-                Text(Strings.t(K.disclaimerDesc))
-                  .fontSize(this.theme.scaled(14))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
+          Row() {
+            Column() {
+              if (this.requireConsent) {
+                Text(Strings.t(K.disclaimer))
+                  .fontSize(this.theme.scaled(22))
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.theme.colors.onSurface)
                   .fontFamily(this.theme.fontFamily)
-                  .lineHeight(this.theme.scaled(22))
-                  .layoutWeight(1)
+                  .width('100%')
+                  .padding({ top: 16, bottom: 10 })
               }
-              .width('100%')
-              .alignItems(VerticalAlign.Top)
-            }
-
-            ForEach(buildTerms(), (term: DisclaimerTerm, index: number) => {
-              Column({ space: 8 }) {
-                Row({ space: 10 }) {
-                  Text((index + 1).toString())
-                    .fontSize(this.theme.scaled(12))
-                    .fontWeight(FontWeight.Medium)
+              // intro card
+              Card({ inset: 20, cornerRadius: 24 }) {
+                Row({ space: 16 }) {
+                  Glyph({ icon: $r('app.media.ic_tools_disclaimer'), iconSize: 28, tint: this.theme.colors.primary })
+                  Text(Strings.t(K.disclaimerDesc))
+                    .fontSize(this.theme.scaled(14))
                     .fontColor(this.theme.colors.onSurfaceVariant)
                     .fontFamily(this.theme.fontFamily)
-                    .textAlign(TextAlign.Center)
-                    .width(26)
-                    .height(26)
-                    .borderRadius(13)
-                    .backgroundColor(this.theme.colors.surfaceContainer)
-                  Text(term.title)
-                    .fontSize(this.theme.scaled(16))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.theme.colors.onSurface)
-                    .fontFamily(this.theme.fontFamily)
+                    .lineHeight(this.theme.scaled(23))
                     .layoutWeight(1)
                 }
                 .width('100%')
+                .alignItems(VerticalAlign.Top)
+              }
+
+              ForEach(buildTerms(), (term: DisclaimerTerm, index: number) => {
+                Column({ space: 12 }) {
+                  Row({ space: 12 }) {
+                    Text((index + 1).toString())
+                      .fontSize(this.theme.scaled(12))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.theme.colors.onSurfaceVariant)
+                      .fontFamily(this.theme.fontFamily)
+                      .textAlign(TextAlign.Center)
+                      .width(28)
+                      .height(28)
+                      .borderRadius(14)
+                      .backgroundColor(this.theme.colors.surface)
+                    Text(term.title)
+                      .fontSize(this.theme.scaled(16))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.theme.colors.onSurface)
+                      .fontFamily(this.theme.fontFamily)
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+
+                  this.paragraphs(term.content)
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                .margin({ top: 24 })
+              }, (term: DisclaimerTerm, index: number) => index.toString() + ':' + term.title)
+
+              if (this.accepted) {
+                Row({ space: 8 }) {
+                  Glyph({ icon: $r('app.media.ic_check'), iconSize: 16, tint: this.theme.colors.success })
+                  Text(Strings.t(K.agree) + ' (v' + DISCLAIMER_VERSION.toString() + ')')
+                    .fontSize(this.theme.scaled(13))
+                    .fontColor(this.theme.colors.success)
+                    .fontFamily(this.theme.fontFamily)
+                }
+                .width('100%')
+                .padding({ top: 20 })
                 .alignItems(VerticalAlign.Center)
-
-                this.paragraphs(term.content)
               }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .margin({ top: 20 })
-            }, (term: DisclaimerTerm, index: number) => index.toString() + ':' + term.title)
-
-            if (this.accepted) {
-              Row({ space: 8 }) {
-                Glyph({ icon: $r('app.media.ic_check'), iconSize: 16, tint: this.theme.colors.success })
-                Text(Strings.t(K.agree) + ' (v' + DISCLAIMER_VERSION.toString() + ')')
-                  .fontSize(this.theme.scaled(13))
-                  .fontColor(this.theme.colors.success)
-                  .fontFamily(this.theme.fontFamily)
-              }
-              .width('100%')
-              .padding({ top: 18 })
-              .alignItems(VerticalAlign.Center)
             }
+            .width('100%')
+            .constraintSize({ maxWidth: 720 })
+            .padding({ left: 16, right: 16, top: 8, bottom: 28 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+          .justifyContent(FlexAlign.Center)
         }
         .width('100%')
         .layoutWeight(1)

@@ -29,7 +29,6 @@ import {
 } from '../../services/models/ToolsModels';
 import { Card } from '../common/Card';
 import { SectionHeader } from '../common/SectionHeader';
-import { SwitchRow } from '../common/SwitchRow';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { ActionButton } from '../common/ActionButton';
 import { Glyph } from '../common/Glyph';
@@ -61,7 +60,7 @@ export struct AboutPage {
   @State banner: string = '';
   @State updateText: string = '';
   @State checking: boolean = false;
-  private logoSize: number = 88;
+  private logoSize: number = 68;
   private taps: number = 0;
   private tapTimer: number = -1;
 
@@ -201,25 +200,30 @@ export struct AboutPage {
       .fontWeight(FontWeight.Medium)
       .fontColor(filled ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
-      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-      .borderRadius(14)
+      .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+      .borderRadius(12)
       .backgroundColor(filled ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+  }
+
+  @Builder
+  leadingTile(icon: Resource) {
+    Stack({ alignContent: Alignment.Center }) {
+      Glyph({ icon: icon, iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(12)
+    .backgroundColor(this.theme.colors.surfaceContainer)
   }
 
   @Builder
   linkRow(link: AboutLink) {
     Row({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Glyph({ icon: link.icon, iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
-      }
-      .width(40)
-      .height(40)
-      .borderRadius(12)
-      .backgroundColor(this.theme.colors.surfaceContainer)
+      this.leadingTile(link.icon)
 
       Column({ space: 2 }) {
         Text(link.title)
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(16))
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
         Text(link.label)
@@ -251,53 +255,54 @@ export struct AboutPage {
             Image($r('app.media.app_icon'))
               .width(this.logoSize)
               .height(this.logoSize)
-              .borderRadius(22)
+              .borderRadius(18)
               .objectFit(ImageFit.Cover)
           }
-          .width(this.logoSize + 16)
-          .height(this.logoSize + 16)
-          .borderRadius(28)
+          .width(this.logoSize + 28)
+          .height(this.logoSize + 28)
+          .borderRadius(24)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
             this.onLogoTap();
           })
 
           Text(APP_NAME)
-            .fontSize(this.theme.scaled(20))
+            .fontSize(this.theme.scaled(22))
             .fontWeight(FontWeight.Bold)
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
-            .margin({ top: 6 })
+            .margin({ top: 12 })
 
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center }) {
             Column() {
               this.pill('v' + this.version, true)
             }
-            .margin({ left: 4, right: 4, bottom: 4 })
+            .margin({ right: 8, bottom: 8 })
 
             Column() {
               this.pill('GPL-3.0', false)
             }
-            .margin({ left: 4, right: 4, bottom: 4 })
+            .margin({ right: 8, bottom: 8 })
 
             Column() {
               this.pill(this.logoPillText(), false)
             }
-            .margin({ left: 4, right: 4, bottom: 4 })
+            .margin({ right: 8, bottom: 8 })
           }
           .width('100%')
 
           Text(Strings.t(K.desc))
-            .fontSize(this.theme.scaled(13))
+            .fontSize(this.theme.scaled(14))
             .fontColor(this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(20))
+            .lineHeight(this.theme.scaled(22))
             .textAlign(TextAlign.Center)
-            .padding({ left: 8, right: 8, top: 6 })
+            .constraintSize({ maxWidth: 420 })
+            .padding({ left: 8, right: 8, top: 8 })
 
           if (this.banner !== '') {
             Text(this.banner)
-              .fontSize(this.theme.scaled(12))
+              .fontSize(this.theme.scaled(13))
               .fontColor(this.theme.colors.primary)
               .fontFamily(this.theme.fontFamily)
               .textAlign(TextAlign.Center)
@@ -314,7 +319,7 @@ export struct AboutPage {
               }
             })
           }
-          .margin({ top: 6 })
+          .margin({ top: 8 })
 
           if (this.updateText !== '') {
             Text(this.updateText)
@@ -327,35 +332,55 @@ export struct AboutPage {
         .padding({ top: 16, bottom: 8 })
 
         // ---- update prefs ---------------------------------------------------
-        SectionHeader({ title: Strings.t(K.update), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.update), inset: 4 })
           Card({ inset: 12 }) {
-            Column({ space: 10 }) {
-              SwitchRow({
-                title: Strings.t(K.autoCheckUpdate),
-                isOn: this.autoCheck,
-                onToggle: (value: boolean) => {
-                  this.autoCheck = value;
-                  SettingsStore.get().setBoolean(PREF_AUTO_CHECK_UPDATE, value);
-                }
-              })
-              Column({ space: 6 }) {
-                Text(Strings.t(K.updateChannel))
-                  .fontSize(this.theme.scaled(13))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
+            Column() {
+              Row({ space: 12 }) {
+                this.leadingTile($r('app.media.ic_tools_update'))
+                Text(Strings.t(K.autoCheckUpdate))
+                  .fontSize(this.theme.scaled(16))
+                  .fontColor(this.theme.colors.onSurface)
                   .fontFamily(this.theme.fontFamily)
-                  .width('100%')
-                SegmentedControl({
-                  options: [Strings.t(K.updateChannelStable), Strings.t(K.updateChannelPre)],
-                  values: ['stable', 'pre'],
-                  selected: this.channel,
-                  onSelect: (value: string) => {
-                    this.channel = value;
-                    SettingsStore.get().setString(PREF_UPDATE_CHANNEL, value);
-                  }
-                })
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.autoCheck })
+                  .selectedColor(this.theme.colors.primary)
+                  .switchPointColor(this.theme.colors.onPrimary)
+                  .onChange((value: boolean) => {
+                    if (value !== this.autoCheck) {
+                      this.autoCheck = value;
+                      SettingsStore.get().setBoolean(PREF_AUTO_CHECK_UPDATE, value);
+                    }
+                  })
               }
               .width('100%')
+              .padding({ left: 4, right: 4, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+
+              Row({ space: 12 }) {
+                this.leadingTile($r('app.media.ic_update_channel'))
+                Column({ space: 8 }) {
+                  Text(Strings.t(K.updateChannel))
+                    .fontSize(this.theme.scaled(16))
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .width('100%')
+                  SegmentedControl({
+                    options: [Strings.t(K.updateChannelStable), Strings.t(K.updateChannelPre)],
+                    values: ['stable', 'pre'],
+                    selected: this.channel,
+                    onSelect: (value: string) => {
+                      this.channel = value;
+                      SettingsStore.get().setString(PREF_UPDATE_CHANNEL, value);
+                    }
+                  })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding({ left: 4, right: 4, top: 10, bottom: 12 })
+              .alignItems(VerticalAlign.Top)
             }
             .width('100%')
           }
@@ -364,8 +389,8 @@ export struct AboutPage {
         .padding({ left: 16, right: 16 })
 
         // ---- links ----------------------------------------------------------
-        SectionHeader({ title: Strings.t(K.more), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.more), inset: 4 })
           Card({ inset: 12 }) {
             Column() {
               ForEach(this.links(), (link: AboutLink) => {
@@ -379,8 +404,8 @@ export struct AboutPage {
         .padding({ left: 16, right: 16 })
 
         // ---- contributors ---------------------------------------------------
-        SectionHeader({ title: Strings.t(K.otherContributors), inset: 18 })
         Column() {
+          SectionHeader({ title: Strings.t(K.otherContributors), inset: 4 })
           Card({ inset: 12 }) {
             Column() {
               ForEach(this.contributorNames(), (name: string) => {
@@ -399,7 +424,7 @@ export struct AboutPage {
 
                   Column({ space: 2 }) {
                     Text(name)
-                      .fontSize(this.theme.scaled(15))
+                      .fontSize(this.theme.scaled(16))
                       .fontColor(this.theme.colors.onSurface)
                       .fontFamily(this.theme.fontFamily)
                     Text(Strings.t(K.appIconDesign))

@@ -27,6 +27,7 @@ import { ListRow } from '../common/ListRow';
 import { FormRow } from '../common/FormRow';
 import { ActionButton } from '../common/ActionButton';
 import { LoadingRow } from '../common/LoadingRow';
+import { Glyph } from '../common/Glyph';
 
 @Component
 export struct BackupPage {
@@ -220,17 +221,19 @@ export struct BackupPage {
     return this.theme.colors.outline;
   }
 
-  private davStatusText(): string {
+  @Builder
+  connectionIndicator() {
     if (this.davState === 'checking') {
-      return Strings.t(K.connectivity) + ': ' + Strings.t(K.loading);
+      LoadingProgress()
+        .width(12)
+        .height(12)
+        .color(this.theme.colors.primary)
+    } else {
+      Circle()
+        .width(12)
+        .height(12)
+        .fill(this.davColor())
     }
-    if (this.davState === 'ok') {
-      return Strings.t(K.connectivity) + ': OK';
-    }
-    if (this.davState === 'fail') {
-      return Strings.t(K.connectivity) + ': ' + Strings.t(K.updateFailed);
-    }
-    return Strings.t(K.connectivity);
   }
 
   @Builder
@@ -239,12 +242,12 @@ export struct BackupPage {
       Column() {
         Column({ space: 4 }) {
           Text(Strings.t(K.restore))
-            .fontSize(this.theme.scaled(18))
+            .fontSize(this.theme.scaled(19))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .width('100%')
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .padding({ left: 16, right: 16, top: 12, bottom: 8 })
           ListRow({
             title: Strings.t(K.restoreOnlyConfig),
             showChevron: false,
@@ -269,9 +272,10 @@ export struct BackupPage {
         }
         .width('84%')
         .constraintSize({ maxWidth: 380 })
-        .padding(14)
-        .borderRadius(24)
+        .padding({ left: 8, right: 8, top: 8, bottom: 10 })
+        .borderRadius(26)
         .backgroundColor(this.theme.colors.surfaceContainerHigh)
+        .shadow({ radius: 28, color: '#40000000', offsetY: 6 })
         .onClick(() => {
           // swallow scrim clicks
         })
@@ -288,8 +292,15 @@ export struct BackupPage {
 
   @Builder
   davForm() {
-    Card({ inset: 14 }) {
+    Card({ inset: 12 }) {
       Column({ space: 2 }) {
+        Text(Strings.t(K.webDAVConfiguration))
+          .fontSize(this.theme.scaled(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+          .padding({ left: 4, right: 4, top: 4, bottom: 4 })
         FormRow({
           label: Strings.t(K.address),
           text: this.editUrl,
@@ -315,7 +326,7 @@ export struct BackupPage {
             this.editPassword = v;
           }
         })
-        Row({ space: 8 }) {
+        Row({ space: 4 }) {
           if (this.hasDav) {
             ActionButton({
               label: Strings.t(K.delete),
@@ -344,7 +355,106 @@ export struct BackupPage {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        .margin({ top: 6 })
+        .margin({ top: 8 })
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  davBindRow() {
+    Card({ inset: 12 }) {
+      Row({ space: 12 }) {
+        Glyph({ icon: $r('app.media.ic_account'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
+        Column({ space: 2 }) {
+          Text(Strings.t(K.noInfo))
+            .fontSize(this.theme.scaled(16))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+          Text(Strings.t(K.pleaseBindWebDAV))
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        ActionButton({
+          label: Strings.t(K.bindKey),
+          variant: 'tonal',
+          onTap: () => {
+            this.openForm();
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 4, right: 4, top: 4, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+    }
+  }
+
+  @Builder
+  davAccountCard() {
+    Card({ inset: 12 }) {
+      Column() {
+        Row({ space: 12 }) {
+          Glyph({ icon: $r('app.media.ic_account'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
+          Column({ space: 4 }) {
+            Text(this.dav.username)
+              .fontSize(this.theme.scaled(16))
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Row({ space: 6 }) {
+              Text(Strings.t(K.connectivity))
+                .fontSize(this.theme.scaled(12))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+              this.connectionIndicator()
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          ActionButton({
+            label: Strings.t(K.edit),
+            variant: 'tonal',
+            onTap: () => {
+              this.openForm();
+            }
+          })
+        }
+        .width('100%')
+        .padding({ left: 4, right: 4, top: 6, bottom: 6 })
+        .alignItems(VerticalAlign.Center)
+
+        FormRow({
+          label: Strings.t(K.file),
+          text: this.fileName,
+          placeholder: DEFAULT_DAV_FILE,
+          onTextChange: (v: string) => {
+            this.changeFileName(v);
+          }
+        })
+        Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
+        ListRow({
+          title: Strings.t(K.backup),
+          showChevron: false,
+          disabled: this.busy,
+          onTap: () => {
+            this.backupDav();
+          }
+        })
+        ListRow({
+          title: Strings.t(K.restore),
+          showChevron: false,
+          disabled: this.busy,
+          onTap: () => {
+            this.askRestoreTarget(true);
+          }
+        })
       }
       .width('100%')
     }
@@ -359,7 +469,7 @@ export struct BackupPage {
           }
           if (this.message !== '') {
             Column() {
-              Card({ inset: 12, fill: 'container' }) {
+              Card({ inset: 12, fill: 'container', cornerRadius: 16 }) {
                 Text(this.message)
                   .fontSize(this.theme.scaled(13))
                   .fontColor(this.messageError ? this.theme.colors.error : this.theme.colors.onSurface)
@@ -372,95 +482,27 @@ export struct BackupPage {
           }
 
           // ---- Remote (WebDAV) -------------------------------------------
-          SectionHeader({ title: Strings.t(K.remote), inset: 18 })
           Column() {
-            if (this.editing || !this.hasDav) {
+            SectionHeader({ title: Strings.t(K.remote), inset: 4 })
+            if (this.editing) {
               this.davForm()
+            } else if (!this.hasDav) {
+              this.davBindRow()
             } else {
-              Card({ inset: 12 }) {
-                Column() {
-                  Row({ space: 12 }) {
-                    Column({ space: 3 }) {
-                      Text(this.dav.username)
-                        .fontSize(this.theme.scaled(15))
-                        .fontColor(this.theme.colors.onSurface)
-                        .fontFamily(this.theme.fontFamily)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(this.dav.url)
-                        .fontSize(this.theme.scaled(12))
-                        .fontColor(this.theme.colors.onSurfaceVariant)
-                        .fontFamily(this.theme.fontFamily)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Row({ space: 6 }) {
-                        Text(this.davStatusText())
-                          .fontSize(this.theme.scaled(12))
-                          .fontColor(this.davState === 'ok' ? this.theme.colors.success
-                            : (this.davState === 'fail' ? this.theme.colors.error : this.theme.colors.onSurfaceVariant))
-                          .fontFamily(this.theme.fontFamily)
-                        Circle()
-                          .width(10)
-                          .height(10)
-                          .fill(this.davColor())
-                      }
-                      .alignItems(VerticalAlign.Center)
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
-
-                    ActionButton({
-                      label: Strings.t(K.edit),
-                      variant: 'text',
-                      onTap: () => {
-                        this.openForm();
-                      }
-                    })
-                  }
-                  .width('100%')
-                  .alignItems(VerticalAlign.Center)
-
-                  FormRow({
-                    label: Strings.t(K.file),
-                    text: this.fileName,
-                    placeholder: DEFAULT_DAV_FILE,
-                    onTextChange: (v: string) => {
-                      this.changeFileName(v);
-                    }
-                  })
-                  Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-                  ListRow({
-                    title: Strings.t(K.backup),
-                    showChevron: false,
-                    disabled: this.busy,
-                    onTap: () => {
-                      this.backupDav();
-                    }
-                  })
-                  ListRow({
-                    title: Strings.t(K.restore),
-                    showChevron: false,
-                    disabled: this.busy,
-                    onTap: () => {
-                      this.askRestoreTarget(true);
-                    }
-                  })
-                }
-                .width('100%')
-              }
+              this.davAccountCard()
             }
           }
           .width('100%')
           .padding({ left: 16, right: 16 })
 
           // ---- Local ------------------------------------------------------
-          SectionHeader({ title: Strings.t(K.local), inset: 18 })
           Column() {
+            SectionHeader({ title: Strings.t(K.local), inset: 4 })
             Card({ inset: 12 }) {
               Column() {
                 ListRow({
                   title: Strings.t(K.backup),
-                  icon: $r('app.media.ic_tools_backup'),
+                  showChevron: false,
                   disabled: this.busy,
                   onTap: () => {
                     this.backupLocal();
@@ -468,7 +510,7 @@ export struct BackupPage {
                 })
                 ListRow({
                   title: Strings.t(K.restore),
-                  icon: $r('app.media.ic_reset'),
+                  showChevron: false,
                   disabled: this.busy,
                   onTap: () => {
                     this.askRestoreTarget(false);
@@ -482,7 +524,7 @@ export struct BackupPage {
           .padding({ left: 16, right: 16 })
         }
         .width('100%')
-        .padding({ bottom: 28 })
+        .padding({ top: 4, bottom: 28 })
       }
       .width('100%')
       .height('100%')
