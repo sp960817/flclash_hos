@@ -16,7 +16,9 @@ import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { ProfileItem } from '../../services/Models';
 import { ProviderInfo, RuleSetInfo } from '../../services/models/ProfileModels';
+import { FilterDef, RuleDef } from '../../services/models/EditorModels';
 import { ProfilesState } from '../../services/state/ProfilesState';
+import { FilterFormSession, RuleFormSession } from '../../services/state/EditorState';
 import {
   convertSubscription,
   errorText,
@@ -70,6 +72,85 @@ export struct ProfileResourcesPage {
     this.status = '';
     this.subRoute = id;
     this.subParam = param;
+  }
+
+  private addedRulesCountLabel(): string {
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      return '';
+    }
+    const n: number = this.state.addedRulesOf(item.id).length;
+    return n > 0 ? n.toString() : '';
+  }
+
+  private filtersCountLabel(): string {
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      return '';
+    }
+    const n: number = this.state.filtersOf(item.id).length;
+    return n > 0 ? n.toString() : '';
+  }
+
+  /** Stored raw added rules → RuleDefs for RuleFormSession. */
+  private ruleDefsOf(profileId: string): RuleDef[] {
+    const raw: string[] = this.state.addedRulesOf(profileId);
+    const out: RuleDef[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      out.push(RuleDef.parse(raw[i], 'rule-' + i.toString()));
+    }
+    return out;
+  }
+
+  /**
+   * Prime RuleFormSession with the profile's added rules and push 'rule_form';
+   * onSave writes the edited list (raw rule strings) back to the profile meta.
+   */
+  private openRuleForm(): void {
+    if (!routeAvailable('rule_form')) {
+      this.status = Strings.t(K.serviceComingSoon) + ' (rule_form)';
+      return;
+    }
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      this.status = Strings.t(K.nullProfileDesc);
+      return;
+    }
+    const profileId: string = item.id;
+    RuleFormSession.open({
+      rules: this.ruleDefsOf(profileId),
+      onSave: (rules: RuleDef[]) => {
+        const raw: string[] = [];
+        for (let i = 0; i < rules.length; i++) {
+          raw.push(rules[i].rawValue());
+        }
+        this.state.setAddedRules(profileId, raw);
+        this.status = Strings.t(K.addedRules) + ': ' + raw.length.toString();
+      }
+    });
+    this.openRoute('rule_form', '');
+  }
+
+  /** Prime FilterFormSession with the profile's filters and push 'filter_form'. */
+  private openFilterForm(): void {
+    if (!routeAvailable('filter_form')) {
+      this.status = Strings.t(K.serviceComingSoon) + ' (filter_form)';
+      return;
+    }
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      this.status = Strings.t(K.nullProfileDesc);
+      return;
+    }
+    const profileId: string = item.id;
+    FilterFormSession.open({
+      filters: this.state.filtersOf(profileId),
+      onSave: (filters: FilterDef[]) => {
+        this.state.setFilters(profileId, filters);
+        this.status = Strings.t(K.filters) + ': ' + filters.length.toString();
+      }
+    });
+    this.openRoute('filter_form', '');
   }
 
   private async loadProviders(): Promise<void> {
@@ -232,8 +313,9 @@ export struct ProfileResourcesPage {
         ListRow({
           title: Strings.t(K.addedRules),
           icon: $r('app.media.ic_logs'),
+          subtitle: this.addedRulesCountLabel(),
           onTap: () => {
-            this.openRoute('rule_form', '');
+            this.openRuleForm();
           }
         })
         ListRow({
@@ -265,8 +347,9 @@ export struct ProfileResourcesPage {
         ListRow({
           title: Strings.t(K.filters),
           icon: $r('app.media.ic_settings'),
+          subtitle: this.filtersCountLabel(),
           onTap: () => {
-            this.openRoute('filter_form', '');
+            this.openFilterForm();
           }
         })
         ListRow({

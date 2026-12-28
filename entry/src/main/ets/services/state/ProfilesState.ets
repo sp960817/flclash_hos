@@ -30,6 +30,7 @@ import {
   isShareLink,
   parseIconSet
 } from '../models/ProfileModels';
+import { FilterDef, FilterDefJson } from '../models/EditorModels';
 import {
   ApplyResult,
   PickedFile,
@@ -840,6 +841,53 @@ export class ProfilesState extends FeatureState {
 
   setProvidersPath(id: string, path: string): void {
     this.metaOf(id).providersPath = path;
+    this.persist();
+    this.touch();
+  }
+
+  // ---- added rules + filters (edited via rule_form / filter_form) ----------
+
+  /** Raw added-rule strings of a profile (copy; fed to the rule form via RuleDef.parse). */
+  addedRulesOf(id: string): string[] {
+    this.tryLoad();
+    return this.metaOf(id).addedRules.slice();
+  }
+
+  setAddedRules(id: string, rawRules: string[]): void {
+    const out: string[] = [];
+    for (let i = 0; i < rawRules.length; i++) {
+      const raw: string = rawRules[i].trim();
+      if (raw !== '') {
+        out.push(raw);
+      }
+    }
+    this.metaOf(id).addedRules = out;
+    this.persist();
+    this.touch();
+  }
+
+  /** Request filters of a profile as FilterDef copies for FilterFormSession. */
+  filtersOf(id: string): FilterDef[] {
+    this.tryLoad();
+    const stored: FilterDefJson[] = this.metaOf(id).filters;
+    const out: FilterDef[] = [];
+    for (let i = 0; i < stored.length; i++) {
+      const f: FilterDefJson = stored[i];
+      out.push(new FilterDef(f.label !== undefined ? f.label : '', f.regex !== undefined ? f.regex : ''));
+    }
+    return out;
+  }
+
+  setFilters(id: string, filters: FilterDef[]): void {
+    const out: FilterDefJson[] = [];
+    for (let i = 0; i < filters.length; i++) {
+      const entry: FilterDefJson = {
+        label: filters[i].label.trim(),
+        regex: filters[i].regex.trim()
+      };
+      out.push(entry);
+    }
+    this.metaOf(id).filters = out;
     this.persist();
     this.touch();
   }

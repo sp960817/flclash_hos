@@ -22,6 +22,7 @@ import { DisclaimerStore } from '../services/DisclaimerStore';
 import { DashboardView } from './DashboardView';
 import { ProxiesView } from './ProxiesView';
 import { ProfilesView } from './ProfilesView';
+import { RouteBack } from './profiles/RouteHost';
 import { Glyph } from './common/Glyph';
 import { EmptyState } from './common/EmptyState';
 
@@ -133,6 +134,13 @@ export struct Shell {
     }
     if (this.moreVisible) {
       this.moreVisible = false;
+      return true;
+    }
+    // An embedded RouteHost (resources → rule_form / filter_form, scripts →
+    // editor, Profiles overlay …) closes first; editor pages call
+    // ShellBack.dispatch() on save/cancel and expect to land back on their
+    // host page, not to pop the whole shell sub-page.
+    if (RouteBack.dispatch()) {
       return true;
     }
     if (this.stack.length > 0) {
@@ -346,7 +354,9 @@ export struct Shell {
         .justifyContent(FlexAlign.Center)
         .borderRadius(22)
         .onClick(() => {
-          this.pop();
+          if (!RouteBack.dispatch()) {
+            this.pop();
+          }
         })
 
         Text(this.topTitle())

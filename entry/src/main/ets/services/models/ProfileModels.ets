@@ -6,6 +6,7 @@
  * be checked without a device.
  */
 import { asRecord, asObjectArray, recBool, recNum, recOptNum, recOptStr, recStr, recStrArray } from './CoreModels';
+import { FilterDefJson } from './EditorModels';
 
 // ---- subscription-userinfo header -----------------------------------------
 
@@ -130,6 +131,10 @@ export interface ProfileMetaJson {
   ageSecretKey?: string;
   /** Script-library id bound to the profile ('' = none; legacy scriptPath still honoured). */
   scriptId?: string;
+  /** Added rules (raw rule strings, edited via rule_form). */
+  addedRules?: string[];
+  /** Request filters ({label, regex}, edited via filter_form). */
+  filters?: FilterDefJson[];
 }
 
 export const DEFAULT_AUTO_UPDATE_MINUTES: number = 1440;
@@ -155,8 +160,21 @@ export class ProfileMeta {
   ageSecretKey: string = '';
   /** Script-library script bound to this profile ('' = none). */
   scriptId: string = '';
+  /** Added rules (raw rule strings, edited via rule_form). */
+  addedRules: string[] = [];
+  /** Request filters (edited via filter_form). */
+  filters: FilterDefJson[] = [];
 
   toJson(): ProfileMetaJson {
+    const filters: FilterDefJson[] = [];
+    for (let i = 0; i < this.filters.length; i++) {
+      const f: FilterDefJson = this.filters[i];
+      const item: FilterDefJson = {
+        label: f.label !== undefined ? f.label : '',
+        regex: f.regex !== undefined ? f.regex : ''
+      };
+      filters.push(item);
+    }
     const out: ProfileMetaJson = {
       autoUpdate: this.autoUpdate,
       autoUpdateIntervalMinutes: this.autoUpdateIntervalMinutes,
@@ -168,7 +186,9 @@ export class ProfileMeta {
       label: this.label,
       url: this.url,
       ageSecretKey: this.ageSecretKey,
-      scriptId: this.scriptId
+      scriptId: this.scriptId,
+      addedRules: this.addedRules.slice(),
+      filters: filters
     };
     return out;
   }
@@ -190,6 +210,33 @@ export class ProfileMeta {
     meta.url = json.url !== undefined ? json.url : '';
     meta.ageSecretKey = json.ageSecretKey !== undefined ? json.ageSecretKey : '';
     meta.scriptId = json.scriptId !== undefined ? json.scriptId : '';
+    if (json.addedRules !== undefined && Array.isArray(json.addedRules)) {
+      const rawRules: string[] = json.addedRules as string[];
+      for (let i = 0; i < rawRules.length; i++) {
+        if (typeof rawRules[i] !== 'string') {
+          continue;
+        }
+        const raw: string = (rawRules[i] as string).trim();
+        if (raw !== '') {
+          meta.addedRules.push(raw);
+        }
+      }
+    }
+    if (json.filters !== undefined && Array.isArray(json.filters)) {
+      const rawFilters: FilterDefJson[] = json.filters as FilterDefJson[];
+      for (let i = 0; i < rawFilters.length; i++) {
+        const raw: FilterDefJson | null | undefined = rawFilters[i];
+        if (raw === null || raw === undefined) {
+          continue;
+        }
+        const label: string = raw.label !== undefined ? raw.label : '';
+        const regex: string = raw.regex !== undefined ? raw.regex : '';
+        if (label !== '' || regex !== '') {
+          const entry: FilterDefJson = { label: label, regex: regex };
+          meta.filters.push(entry);
+        }
+      }
+    }
     return meta;
   }
 }

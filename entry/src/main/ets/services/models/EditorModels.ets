@@ -378,6 +378,12 @@ export class FilterDef {
   }
 }
 
+/** JSON shape of a stored filter (per-profile ProfileMeta.filters). */
+export interface FilterDefJson {
+  label?: string;
+  regex?: string;
+}
+
 /** mihomo splits `filter` / `exclude-filter` on backticks (filter.dart). */
 export function filterParts(value: string): string[] {
   const out: string[] = [];

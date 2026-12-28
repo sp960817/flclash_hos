@@ -45,6 +45,41 @@ export function routeAvailable(id: string): boolean {
   return entry !== null && entry.builder !== null;
 }
 
+/**
+ * Back handlers of the currently mounted embedded RouteHosts (innermost last).
+ * The shell's back (system gesture via ShellBack.dispatch and the editor /
+ * rule_form / filter_form save + cancel buttons) closes the innermost embedded
+ * sub-route before it would pop the shell's own sub-page stack.
+ */
+export class RouteBack {
+  private static handlers: (() => void)[] = [];
+
+  static push(handler: () => void): void {
+    const idx: number = RouteBack.handlers.indexOf(handler);
+    if (idx >= 0) {
+      RouteBack.handlers.splice(idx, 1);
+    }
+    RouteBack.handlers.push(handler);
+  }
+
+  static remove(handler: () => void): void {
+    const idx: number = RouteBack.handlers.indexOf(handler);
+    if (idx >= 0) {
+      RouteBack.handlers.splice(idx, 1);
+    }
+  }
+
+  /** Closes the innermost embedded route; false when none is open. */
+  static dispatch(): boolean {
+    const n: number = RouteBack.handlers.length;
+    if (n === 0) {
+      return false;
+    }
+    RouteBack.handlers[n - 1]();
+    return true;
+  }
+}
+
 @Component
 export struct RouteHost {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
@@ -53,6 +88,17 @@ export struct RouteHost {
   @Prop param: string = '';
   onBack: () => void = () => {
   };
+  private backHandler: () => void = () => {
+    this.onBack();
+  };
+
+  aboutToAppear(): void {
+    RouteBack.push(this.backHandler);
+  }
+
+  aboutToDisappear(): void {
+    RouteBack.remove(this.backHandler);
+  }
 
   private entry(): SubPageEntry | null {
     return SubPageRegistry.get().get(this.route);
