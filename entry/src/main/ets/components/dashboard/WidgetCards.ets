@@ -585,29 +585,36 @@ export struct ProfilesCard {
   }
 
   @State applyingId: string = '';
-  @State failedId: string = '';
+  @State failedName: string = '';
+  @State selectionAtFailure: string = '';
+  @State sharedFailure: boolean = false;
   @State applyError: string = '';
 
-  private selectionLabel(): string {
+  private selectionLabel(id: string): string {
     const store: AppStore = cardStore(this.rev);
-    if (this.applyingId !== '' && this.applyingId === store.selectedProfileId) {
+    if (this.applyingId === id) {
       return Strings.t(K.loading);
     }
-    // Offline selection is persisted even though applyProfile returns false.
-    if (!store.core.isConnected() || !isEngineRunning(store.engineStatus)
-      || store.lastApplyError !== '' || this.failureText() !== '') {
-      return '✓';
-    }
-    return Strings.t(K.running);
+    return store.core.isConnected() && isEngineRunning(store.engineStatus) ? Strings.t(K.running) : '✓';
+  }
+
+  private recordFailure(item: ProfileItem, reason: string): void {
+    const store: AppStore = cardStore(this.rev);
+    // An online failure keeps the previous selection. Attribute the error to
+    // the attempted profile while that previous selection is still active.
+    this.selectionAtFailure = store.selectedProfileId;
+    this.failedName = item.name;
+    this.applyError = reason;
+    this.sharedFailure = reason === store.lastApplyError;
   }
 
   private failureText(): string {
     const store: AppStore = cardStore(this.rev);
-    if (!store.core.isConnected() || this.failedId !== store.selectedProfileId) {
+    if (this.applyError === '' || !store.core.isConnected() || this.selectionAtFailure !== store.selectedProfileId
+      || (this.sharedFailure && this.applyError !== store.lastApplyError)) {
       return '';
     }
-    // A successful reapply from the Profiles tab clears the shared error.
-    return this.applyError !== '' ? this.applyError : store.lastApplyError;
+    return this.failedName + ' · ' + this.applyError;
   }
 
   private async pick(item: ProfileItem): Promise<void> {
@@ -617,19 +624,16 @@ export struct ProfilesCard {
       return;
     }
     this.applyingId = item.id;
-    this.failedId = '';
     this.applyError = '';
     const online: boolean = store.core.isConnected();
     const profiles: ProfilesState = ProfilesState.ensure();
     try {
       const applied: boolean = await profiles.applyProfile(item.id);
       if (!applied && online && store.core.isConnected()) {
-        this.failedId = item.id;
-        this.applyError = store.lastApplyError === '' ? profiles.lastError() : '';
+        this.recordFailure(item, profiles.lastError());
       }
     } catch (err) {
-      this.failedId = item.id;
-      this.applyError = err instanceof Error ? err.message : profiles.lastError();
+      this.recordFailure(item, err instanceof Error ? err.message : profiles.lastError());
     } finally {
       this.applyingId = '';
     }
@@ -681,8 +685,8 @@ export struct ProfilesCard {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-            if (item.id === cardStore(this.rev).selectedProfileId) {
-              Text(this.selectionLabel())
+            if (item.id === cardStore(this.rev).selectedProfileId || item.id === this.applyingId) {
+              Text(this.selectionLabel(item.id))
                 .fontSize(this.theme.scaled(11))
                 .fontColor(this.theme.colors.primary)
                 .fontFamily(this.theme.fontFamily)
