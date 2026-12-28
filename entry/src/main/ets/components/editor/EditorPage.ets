@@ -663,6 +663,17 @@ export struct EditorPage {
     return h < 320 ? 320 : h;
   }
 
+  /**
+   * Top clearance the floating find panel needs over the editor text, so the
+   * first line stays below it (FlClash `_updateInnerPadding`).
+   */
+  private findPanelClearance(): number {
+    if (!this.findOpen) {
+      return 0;
+    }
+    return this.replaceOpen && !this.readOnly ? 180 : 136;
+  }
+
   /** Inner (floating) find panel surface, lighter than the page in both modes. */
   private findPanelBg(): string {
     return this.theme.isDark ? this.theme.colors.surfaceContainerHigh : this.theme.colors.surface;
@@ -690,8 +701,9 @@ export struct EditorPage {
   }
 
   private statusText(): string {
-    let s: string = this.language.toUpperCase() + '  ' + Strings.t(K.list) + ': ' +
-      this.lineCount().toString() + (this.isDirty() ? '  (modified)' : '');
+    let s: string = (this.title !== '' ? this.title + '  ·  ' : '') + this.language.toUpperCase() +
+      '  ' + Strings.t(K.list) + ': ' + this.lineCount().toString() +
+      (this.isDirty() ? '  (modified)' : '');
     if (this.highlightMode) {
       s += '  (highlight preview)';
     }
@@ -721,7 +733,7 @@ export struct EditorPage {
   }
 
   @Builder
-  glyphButton(icon: Resource, active: boolean, enabled: boolean, onTap: () => void) {
+  glyphButton(icon: Resource, active: boolean, enabled: boolean, label: string, onTap: () => void) {
     Row() {
       Glyph({
         icon: icon,
@@ -735,6 +747,8 @@ export struct EditorPage {
     .borderRadius(19)
     .backgroundColor(active ? this.theme.colors.primary : this.theme.colors.surfaceContainerHigh)
     .opacity(enabled ? 1 : 0.4)
+    .accessibilityText(label)
+    .bindTips(label)
     .onClick(() => {
       if (enabled) {
         onTap();
@@ -743,7 +757,7 @@ export struct EditorPage {
   }
 
   @Builder
-  panelToggle(label: string, active: boolean, onTap: () => void) {
+  panelToggle(label: string, active: boolean, a11yLabel: string, onTap: () => void) {
     Text(label)
       .fontSize(this.theme.scaled(12))
       .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
@@ -754,13 +768,16 @@ export struct EditorPage {
       .height(30)
       .borderRadius(15)
       .backgroundColor(active ? this.theme.colors.primary : '#00000000')
+      .accessibilityText(a11yLabel)
+      .bindTips(a11yLabel)
       .onClick(() => {
         onTap();
       })
   }
 
   @Builder
-  navButton(icon: Resource, angle: number, enabled: boolean, leading: boolean, onTap: () => void) {
+  navButton(icon: Resource, angle: number, enabled: boolean, leading: boolean, label: string,
+    onTap: () => void) {
     Row() {
       Image(icon)
         .width(18)
@@ -780,6 +797,8 @@ export struct EditorPage {
     })
     .backgroundColor(this.theme.colors.surfaceContainer)
     .opacity(enabled ? 1 : 0.38)
+    .accessibilityText(label)
+    .bindTips(label)
     .onClick(() => {
       if (enabled) {
         onTap();
@@ -823,24 +842,19 @@ export struct EditorPage {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
-        // app bar: document title + search + confirm (FlClash editor scaffold)
+        // The Shell / RouteHost header already shows the route title; this row
+        // only carries the editor actions (search + confirm, FlClash scaffold).
         Column({ space: 6 }) {
           Row({ space: 6 }) {
-            Text(this.title === '' ? Strings.t(K.edit) : this.title)
-              .fontSize(this.theme.scaled(20))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            this.glyphButton($r('app.media.ic_search'), this.findOpen, true, () => {
+            Blank()
+            this.glyphButton($r('app.media.ic_search'), this.findOpen, true, Strings.t(K.search), () => {
               this.toggleFind();
             })
             if (!this.readOnly) {
-              this.glyphButton($r('app.media.ic_check'), this.isDirty(), !this.validating, () => {
-                this.doSave();
-              })
+              this.glyphButton($r('app.media.ic_check'), this.isDirty(),
+                this.isDirty() && !this.validating, Strings.t(K.save), () => {
+                  this.doSave();
+                })
             }
           }
           .width('100%')
@@ -882,137 +896,6 @@ export struct EditorPage {
         .width('100%')
         .padding({ bottom: 4 })
 
-        // find / replace panel (FlClash FindPanel: surface level + raised card)
-        if (this.findOpen) {
-          Column() {
-            Column({ space: 8 }) {
-              Row({ space: 4 }) {
-                Image($r('app.media.ic_search'))
-                  .width(18)
-                  .height(18)
-                  .fillColor(this.theme.colors.onSurfaceVariant)
-                  .objectFit(ImageFit.Contain)
-                TextInput({ text: this.findQuery, placeholder: Strings.t(K.search) })
-                  .layoutWeight(1)
-                  .height(36)
-                  .fontSize(this.theme.scaled(15))
-                  .fontColor(this.theme.colors.onSurface)
-                  .placeholderColor(this.theme.colors.outline)
-                  .backgroundColor('#00000000')
-                  .padding(0)
-                  .caretColor(this.theme.colors.primary)
-                  .onChange((value: string) => {
-                    this.findQuery = value;
-                    this.matchOrdinal = 1;
-                    this.recomputeMatches();
-                    this.selectCurrentMatch();
-                  })
-                  .onSubmit(() => {
-                    this.findNext();
-                  })
-                if (this.findQuery !== '') {
-                  Text(this.matchCount === 0 ? Strings.t(K.none) :
-                  this.matchOrdinal.toString() + '/' + this.matchCount.toString())
-                    .fontSize(this.theme.scaled(13))
-                    .fontColor(this.theme.colors.onSurfaceVariant)
-                    .fontFamily(this.theme.fontFamily)
-                    .margin({ right: 2 })
-                }
-                this.panelToggle('Aa', this.caseSensitive, () => {
-                  this.setFindOption(!this.caseSensitive, this.regexMode);
-                })
-                this.panelToggle('.*', this.regexMode, () => {
-                  this.setFindOption(this.caseSensitive, !this.regexMode);
-                })
-              }
-              .width('100%')
-              .height(40)
-              .padding({ left: 12, right: 4 })
-              .borderRadius(20)
-              .backgroundColor(this.tonalBg())
-              .alignItems(VerticalAlign.Center)
-
-              Row() {
-                Row() {
-                  this.navButton($r('app.media.ic_chevron_right'), -90, this.matchCount > 0, true, () => {
-                    this.findPrev();
-                  })
-                  this.navButton($r('app.media.ic_chevron_right'), 90, this.matchCount > 0, false, () => {
-                    this.findNext();
-                  })
-                }
-
-                if (!this.readOnly) {
-                  Text('⇄')
-                    .fontSize(this.theme.scaled(16))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.replaceOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-                    .textAlign(TextAlign.Center)
-                    .width(36)
-                    .height(36)
-                    .borderRadius(10)
-                    .backgroundColor(this.replaceOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-                    .margin({ left: 8 })
-                    .onClick(() => {
-                      this.replaceOpen = !this.replaceOpen;
-                    })
-                }
-
-                Blank()
-
-                Row() {
-                  Glyph({ icon: $r('app.media.ic_close'), iconSize: 18, tint: this.theme.colors.onSurface })
-                }
-                .width(36)
-                .height(36)
-                .justifyContent(FlexAlign.Center)
-                .borderRadius(10)
-                .backgroundColor(this.theme.colors.surfaceContainer)
-                .onClick(() => {
-                  this.findOpen = false;
-                  this.replaceOpen = false;
-                })
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-
-              if (this.replaceOpen && !this.readOnly) {
-                Row({ space: 6 }) {
-                  TextInput({ text: this.replaceQuery, placeholder: Strings.t(K.replace) })
-                    .height(36)
-                    .layoutWeight(1)
-                    .fontSize(this.theme.scaled(14))
-                    .fontColor(this.theme.colors.onSurface)
-                    .placeholderColor(this.theme.colors.outline)
-                    .backgroundColor(this.tonalBg())
-                    .borderRadius(12)
-                    .padding({ left: 12, right: 12 })
-                    .caretColor(this.theme.colors.primary)
-                    .onChange((value: string) => {
-                      this.replaceQuery = value;
-                    })
-                  this.smallAction(Strings.t(K.replace), this.matchCount > 0, true, () => {
-                    this.replaceCurrent();
-                  })
-                  this.smallAction(Strings.t(K.replaceAll), this.matchCount > 0, false, () => {
-                    this.replaceAll();
-                  })
-                }
-                .width('100%')
-                .alignItems(VerticalAlign.Center)
-              }
-            }
-            .width('100%')
-            .padding(10)
-            .borderRadius(16)
-            .backgroundColor(this.findPanelBg())
-            .border({ width: 1, color: this.theme.colors.outlineVariant })
-          }
-          .width('100%')
-          .padding({ left: 12, right: 12, top: 6, bottom: 8 })
-          .backgroundColor(this.theme.colors.surfaceContainer)
-        }
-
         // validation result panel (FIX-D) — ErrorBanner style card
         if (this.issueOpen) {
           Column() {
@@ -1035,6 +918,8 @@ export struct EditorPage {
                 .height(30)
                 .justifyContent(FlexAlign.Center)
                 .borderRadius(15)
+                .accessibilityText(Strings.t(K.close))
+                .bindTips(Strings.t(K.close))
                 .onClick(() => {
                   this.closeIssues();
                 })
@@ -1092,82 +977,227 @@ export struct EditorPage {
           .padding({ left: 12, right: 12, top: 4, bottom: 8 })
         }
 
-        // editor body — full-bleed surface, JetBrains-Mono-like monospace 16/24
-        Scroll() {
-          Row() {
-            if (this.showLineNumbers) {
-              Text(this.gutterText())
-                .fontSize(GUTTER_FONT_SIZE)
-                .fontFamily(this.theme.fontFamily !== '' ? this.theme.fontFamily : 'sans-serif')
-                .lineHeight(EDITOR_LINE_HEIGHT)
-                .fontColor(this.theme.colors.outline)
-                .textAlign(TextAlign.End)
-                .width(48)
-                .padding({ top: EDITOR_PADDING, right: 10, bottom: EDITOR_PADDING })
+        // editor body — full-bleed surface, JetBrains-Mono-like monospace 16/24;
+        // the find panel floats over its top (FlClash FindPanel)
+        Stack({ alignContent: Alignment.Top }) {
+          Scroll() {
+            Row() {
+              if (this.showLineNumbers) {
+                Text(this.gutterText())
+                  .fontSize(GUTTER_FONT_SIZE)
+                  .fontFamily(this.theme.fontFamily !== '' ? this.theme.fontFamily : 'sans-serif')
+                  .lineHeight(EDITOR_LINE_HEIGHT)
+                  .fontColor(this.theme.colors.outline)
+                  .textAlign(TextAlign.End)
+                  .width(48)
+                  .padding({ top: EDITOR_PADDING, right: 10, bottom: EDITOR_PADDING })
+              }
+              if (this.highlightMode) {
+                // read-only syntax-highlighted preview (StyledString)
+                Text(undefined, { controller: this.hlController })
+                  .fontSize(EDITOR_FONT_SIZE)
+                  .fontFamily('monospace')
+                  .lineHeight(EDITOR_LINE_HEIGHT)
+                  .fontColor(this.theme.colors.onSurface)
+                  .padding({
+                    left: EDITOR_PADDING,
+                    right: EDITOR_PADDING,
+                    top: EDITOR_PADDING,
+                    bottom: EDITOR_PADDING
+                  })
+                  .layoutWeight(1)
+                  .constraintSize({ minHeight: 320 })
+                  .copyOption(CopyOptions.LocalDevice)
+                  .onAppear(() => {
+                    this.applyHighlight();
+                  })
+              } else {
+                TextArea({ text: this.text, placeholder: '', controller: this.controller })
+                  .fontSize(EDITOR_FONT_SIZE)
+                  .fontFamily('monospace')
+                  .lineHeight(EDITOR_LINE_HEIGHT)
+                  .fontColor(this.theme.colors.onSurface)
+                  .caretColor(this.theme.colors.primary)
+                  .selectedBackgroundColor(this.theme.colors.primaryContainer)
+                  .backgroundColor('#00000000')
+                  .borderRadius(0)
+                  .padding({
+                    left: EDITOR_PADDING,
+                    right: EDITOR_PADDING,
+                    top: EDITOR_PADDING,
+                    bottom: EDITOR_PADDING
+                  })
+                  .layoutWeight(1)
+                  .height(this.editorHeight())
+                  .enabled(!this.readOnly)
+                  .onFocus(() => {
+                    this.editorFocused = true;
+                    this.queueSuggestions();
+                  })
+                  .onBlur(() => {
+                    this.editorFocused = false;
+                    this.dismissSuggestions();
+                  })
+                  .onTextSelectionChange((start: number, end: number) => {
+                    this.selectionCollapsed = start === end;
+                    this.queueSuggestions();
+                  })
+                  .onChange((value: string) => {
+                    this.handleChange(value);
+                  })
+              }
             }
-            if (this.highlightMode) {
-              // read-only syntax-highlighted preview (StyledString)
-              Text(undefined, { controller: this.hlController })
-                .fontSize(EDITOR_FONT_SIZE)
-                .fontFamily('monospace')
-                .lineHeight(EDITOR_LINE_HEIGHT)
-                .fontColor(this.theme.colors.onSurface)
-                .padding({
-                  left: EDITOR_PADDING,
-                  right: EDITOR_PADDING,
-                  top: EDITOR_PADDING,
-                  bottom: EDITOR_PADDING
-                })
-                .layoutWeight(1)
-                .constraintSize({ minHeight: 320 })
-                .copyOption(CopyOptions.LocalDevice)
-                .onAppear(() => {
-                  this.applyHighlight();
-                })
-            } else {
-              TextArea({ text: this.text, placeholder: '', controller: this.controller })
-                .fontSize(EDITOR_FONT_SIZE)
-                .fontFamily('monospace')
-                .lineHeight(EDITOR_LINE_HEIGHT)
-                .fontColor(this.theme.colors.onSurface)
-                .caretColor(this.theme.colors.primary)
-                .selectedBackgroundColor(this.theme.colors.primaryContainer)
-                .backgroundColor('#00000000')
-                .borderRadius(0)
-                .padding({
-                  left: EDITOR_PADDING,
-                  right: EDITOR_PADDING,
-                  top: EDITOR_PADDING,
-                  bottom: EDITOR_PADDING
-                })
-                .layoutWeight(1)
-                .height(this.editorHeight())
-                .enabled(!this.readOnly)
-                .onFocus(() => {
-                  this.editorFocused = true;
-                  this.queueSuggestions();
-                })
-                .onBlur(() => {
-                  this.editorFocused = false;
-                  this.dismissSuggestions();
-                })
-                .onTextSelectionChange((start: number, end: number) => {
-                  this.selectionCollapsed = start === end;
-                  this.queueSuggestions();
-                })
-                .onChange((value: string) => {
-                  this.handleChange(value);
-                })
-            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .padding({ top: this.findPanelClearance() })
           }
           .width('100%')
-          .alignItems(VerticalAlign.Top)
+          .height('100%')
+          .scrollBar(BarState.Auto)
+          .align(Alignment.Top)
+          .backgroundColor(this.theme.colors.surface)
+
+          if (this.findOpen) {
+            // The find panel floats over the top of the editor (raised card on a
+            // surface-level band); the editor text keeps top clearance for it.
+            Column() {
+              Column({ space: 8 }) {
+                Row({ space: 4 }) {
+                  Image($r('app.media.ic_search'))
+                    .width(18)
+                    .height(18)
+                    .fillColor(this.theme.colors.onSurfaceVariant)
+                    .objectFit(ImageFit.Contain)
+                  TextInput({ text: this.findQuery, placeholder: Strings.t(K.search) })
+                    .layoutWeight(1)
+                    .height(36)
+                    .fontSize(this.theme.scaled(15))
+                    .fontColor(this.theme.colors.onSurface)
+                    .placeholderColor(this.theme.colors.outline)
+                    .backgroundColor('#00000000')
+                    .padding(0)
+                    .caretColor(this.theme.colors.primary)
+                    .onChange((value: string) => {
+                      this.findQuery = value;
+                      this.matchOrdinal = 1;
+                      this.recomputeMatches();
+                      this.selectCurrentMatch();
+                    })
+                    .onSubmit(() => {
+                      this.findNext();
+                    })
+                  if (this.findQuery !== '') {
+                    Text(this.matchCount === 0 ? Strings.t(K.none) :
+                    this.matchOrdinal.toString() + '/' + this.matchCount.toString())
+                      .fontSize(this.theme.scaled(13))
+                      .fontColor(this.theme.colors.onSurfaceVariant)
+                      .fontFamily(this.theme.fontFamily)
+                      .margin({ right: 2 })
+                  }
+                  this.panelToggle('Aa', this.caseSensitive, Strings.t(K.matchCase), () => {
+                    this.setFindOption(!this.caseSensitive, this.regexMode);
+                  })
+                  this.panelToggle('.*', this.regexMode, Strings.t(K.regex), () => {
+                    this.setFindOption(this.caseSensitive, !this.regexMode);
+                  })
+                }
+                .width('100%')
+                .height(40)
+                .padding({ left: 12, right: 4 })
+                .borderRadius(20)
+                .backgroundColor(this.tonalBg())
+                .alignItems(VerticalAlign.Center)
+
+                Row() {
+                  Row() {
+                    this.navButton($r('app.media.ic_chevron_right'), -90, this.matchCount > 0, true,
+                      Strings.t(K.previousMatch), () => {
+                        this.findPrev();
+                      })
+                    this.navButton($r('app.media.ic_chevron_right'), 90, this.matchCount > 0, false,
+                      Strings.t(K.nextMatch), () => {
+                        this.findNext();
+                      })
+                  }
+
+                  if (!this.readOnly) {
+                    Text('⇄')
+                      .fontSize(this.theme.scaled(16))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.replaceOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+                      .textAlign(TextAlign.Center)
+                      .width(36)
+                      .height(36)
+                      .borderRadius(10)
+                      .backgroundColor(this.replaceOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+                      .margin({ left: 8 })
+                      .accessibilityText(Strings.t(K.replace))
+                      .bindTips(Strings.t(K.replace))
+                      .onClick(() => {
+                        this.replaceOpen = !this.replaceOpen;
+                      })
+                  }
+
+                  Blank()
+
+                  Row() {
+                    Glyph({ icon: $r('app.media.ic_close'), iconSize: 18, tint: this.theme.colors.onSurface })
+                  }
+                  .width(36)
+                  .height(36)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(10)
+                  .backgroundColor(this.theme.colors.surfaceContainer)
+                  .accessibilityText(Strings.t(K.close))
+                  .bindTips(Strings.t(K.close))
+                  .onClick(() => {
+                    this.findOpen = false;
+                    this.replaceOpen = false;
+                  })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                if (this.replaceOpen && !this.readOnly) {
+                  Row({ space: 6 }) {
+                    TextInput({ text: this.replaceQuery, placeholder: Strings.t(K.replace) })
+                      .height(36)
+                      .layoutWeight(1)
+                      .fontSize(this.theme.scaled(14))
+                      .fontColor(this.theme.colors.onSurface)
+                      .placeholderColor(this.theme.colors.outline)
+                      .backgroundColor(this.tonalBg())
+                      .borderRadius(12)
+                      .padding({ left: 12, right: 12 })
+                      .caretColor(this.theme.colors.primary)
+                      .onChange((value: string) => {
+                        this.replaceQuery = value;
+                      })
+                    this.smallAction(Strings.t(K.replace), this.matchCount > 0, true, () => {
+                      this.replaceCurrent();
+                    })
+                    this.smallAction(Strings.t(K.replaceAll), this.matchCount > 0, false, () => {
+                      this.replaceAll();
+                    })
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+                }
+              }
+              .width('100%')
+              .padding(10)
+              .borderRadius(16)
+              .backgroundColor(this.findPanelBg())
+              .border({ width: 1, color: this.theme.colors.outlineVariant })
+              .shadow({ radius: 16, color: '#26000000', offsetY: 4 })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 6, bottom: 8 })
+            .backgroundColor(this.theme.colors.surfaceContainer)
+          }
         }
         .layoutWeight(1)
         .width('100%')
-        .scrollBar(BarState.Auto)
-        .align(Alignment.Top)
-        .backgroundColor(this.theme.colors.surface)
 
         // completion popup — floating card (FlClash EditorCompletionPopup)
         if (this.suggestions.length > 0 && !this.readOnly && !this.highlightMode && !this.findOpen &&
@@ -1215,6 +1245,8 @@ export struct EditorPage {
               .justifyContent(FlexAlign.Center)
               .borderRadius(16)
               .focusable(false)
+              .accessibilityText(Strings.t(K.close))
+              .bindTips(Strings.t(K.close))
               .onClick(() => {
                 this.dismissSuggestions();
               })

@@ -463,7 +463,6 @@ export struct RuleFormPage {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
 
   @State loaded: boolean = false;
-  @State title: string = '';
   @State targets: string[] = [];
   @State rules: RuleDef[] = [];
   @State editing: boolean = false;
@@ -482,7 +481,6 @@ export struct RuleFormPage {
       return;
     }
     this.loaded = true;
-    this.title = req.title;
     this.targets = req.targets.length > 0 ? req.targets.slice() : this.collectCoreTargets();
     this.rules = req.rules.slice();
     this.onSaveCb = req.onSave;
@@ -640,17 +638,6 @@ export struct RuleFormPage {
         .justifyContent(FlexAlign.Center)
       } else if (this.editing) {
         Column() {
-          Row({ space: 8 }) {
-            Text(this.editIndex >= 0 ? Strings.t(K.editRule) : Strings.t(K.addRule))
-              .fontSize(this.theme.scaled(20))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 8, bottom: 4 })
-
           Scroll() {
             Column() {
               RuleEditor({
@@ -680,12 +667,7 @@ export struct RuleFormPage {
         Scroll() {
           Column() {
             Row({ space: 8 }) {
-              Text(this.title !== '' ? this.title : Strings.t(K.addedRules))
-                .fontSize(this.theme.scaled(20))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .layoutWeight(1)
+              Blank()
               Text(Strings.t(K.quickActions))
                 .fontSize(this.theme.scaled(13))
                 .fontWeight(FontWeight.Medium)
@@ -763,6 +745,8 @@ export struct RuleFormPage {
                         .height(32)
                         .justifyContent(FlexAlign.Center)
                         .borderRadius(16)
+                        .accessibilityText(Strings.t(K.edit))
+                        .bindTips(Strings.t(K.edit))
                         .onClick(() => {
                           this.startEdit(index);
                         })
@@ -778,6 +762,8 @@ export struct RuleFormPage {
                         .height(32)
                         .justifyContent(FlexAlign.Center)
                         .borderRadius(16)
+                        .accessibilityText(Strings.t(K.delete))
+                        .bindTips(Strings.t(K.delete))
                         .onClick(() => {
                           this.deleteRule(index);
                         })

@@ -34,7 +34,6 @@ export struct FilterFormPage {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
 
   @State loaded: boolean = false;
-  @State title: string = '';
   @State filters: FilterDef[] = [];
   @State editing: boolean = false;
   @State editIndex: number = -1;
@@ -54,7 +53,6 @@ export struct FilterFormPage {
       return;
     }
     this.loaded = true;
-    this.title = req.title;
     const list: FilterDef[] = [];
     for (let i = 0; i < req.filters.length; i++) {
       list.push(req.filters[i].clone());
@@ -233,16 +231,9 @@ export struct FilterFormPage {
   }
 
   @Builder
-  pageHeader(title: string, actionLabel: string, onAction: () => void) {
+  pageHeader(actionLabel: string, onAction: () => void) {
     Row({ space: 8 }) {
-      Text(title)
-        .fontSize(this.theme.scaled(20))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
+      Blank()
       if (actionLabel !== '') {
         Text(actionLabel)
           .fontSize(this.theme.scaled(13))
@@ -280,10 +271,6 @@ export struct FilterFormPage {
         .alignItems(HorizontalAlign.Center)
       } else if (this.editing) {
         Column() {
-          this.pageHeader(this.editIndex >= 0 ? Strings.t(K.edit) + ' · ' + Strings.t(K.filter) :
-            Strings.t(K.addFilters), '', () => {
-          })
-
           Scroll() {
             Column() {
               Card({ inset: 14 }) {
@@ -425,7 +412,7 @@ export struct FilterFormPage {
         .width('100%')
         .layoutWeight(1)
       } else {
-        this.pageHeader(this.title !== '' ? this.title : Strings.t(K.filters), Strings.t(K.add), () => {
+        this.pageHeader(Strings.t(K.add), () => {
           this.startAdd();
         })
 
@@ -475,6 +462,8 @@ export struct FilterFormPage {
                         .height(32)
                         .justifyContent(FlexAlign.Center)
                         .borderRadius(16)
+                        .accessibilityText(Strings.t(K.edit))
+                        .bindTips(Strings.t(K.edit))
                         .onClick(() => {
                           this.startEdit(index);
                         })
@@ -490,6 +479,8 @@ export struct FilterFormPage {
                         .height(32)
                         .justifyContent(FlexAlign.Center)
                         .borderRadius(16)
+                        .accessibilityText(Strings.t(K.delete))
+                        .bindTips(Strings.t(K.delete))
                         .onClick(() => {
                           this.deleteFilter(index);
                         })
