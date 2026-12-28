@@ -363,3 +363,20 @@ lacks in-place highlighting/completion, (3) the platform-bound simplifications (
 setPressure trigger, exit globe art), and (4) the fact that **nothing has been run on a device**: parity is complete at the
 code/compile level, not yet runtime-verified. Shortest path: one signed device smoke pass (VPN start → handshake → recipe apply →
 streams → proxies/requests/logs), then icon display + editor completion.
+
+---
+
+# Round 3 note — main @ `d9545a0` (FIX-E: proxy-group icon rendering)
+
+Auditor: REV · Date: 2026-12-28 · main @ `d9545a0` (`de76e87` feat(proxies): render proxy-group icons). No device (static/compile only).
+
+**Row change: T4 SIMPLIFIED → IMPLEMENTED.** `GroupInfo.icon` is now resolved and rendered:
+- `services/IconResolver.ets` (503 lines) `resolveIcon(src, sets)` — http(s) URL, `data:image/…;base64` URI, `name:<icon>` / `set:<icon>` / `set:<set>/<icon>` / `@<set>/<icon>` icon-set references (compact-name scoring, set `{name}` URL templates), bundled `ic_*` media (case/punctuation-insensitive), emoji glyph, else `none`; `groupMonogram(name)` fallback; `lookupIconInSets`/`compactIconName` mirror FlClash `matchIconNames`/`CommonTargetIcon`/`GroupMonogram`.
+- `components/proxies/GroupIcon.ets` — `filled` / `plain` / `hidden` icon styles, remote `onError` → monogram, subscribes to `AppStore` so icon-set changes (add/sync/remove in `IconSetsPage`) re-resolve the icon in place.
+- Wired into `ProxiesListView.ets:126` (list group headers), `ProxiesTabView.ets:159` (tab-view group header), `WidgetCards.ets:723` (`ProxyGroupsCard` on the dashboard) — the same three places FlClash v0.9.7 renders `_GroupIcon`/`CommonTargetIcon` (`views/proxies/list.dart:560`, `dashboard/widgets/proxy_groups.dart:87`). Node rows have no icons in FlClash either.
+- Residual (recorded as an F5 limit, not a T4 gap): the custom-profile builder still has no group-icon picker (`CustomProfilePage`/`CustomGroupDef` carry no `icon` field), so a group shows whatever `icon:` its profile YAML carries; the icon sets themselves are device-side only (the core has no icon-set concept — FlClash keeps them in its app DB too).
+
+**Round 3 totals (115 rows; 110 non-N/A): IMPLEMENTED 103 · SIMPLIFIED 7 · MISSING 0 · WRONG 0 · N/A 5.**
+Remaining 7 SIMPLIFIED rows: P8, D4, F13, S9, S11, S22, T10.
+
+**Verification (REV, main @ d9545a0):** `bash scripts/build-hap.sh` → BUILD SUCCESSFUL, HAP `entry-default-unsigned.hap` 42,620,472 B (40.6 MiB); `protocol_check` 43/43; `proxy_check` 16/16; `ws5_requests_check` 56/56; `editor_syntax_check` 62/62. Nothing has been run on a device — all runtime behaviour remains compile-only.

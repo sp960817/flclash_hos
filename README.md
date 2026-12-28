@@ -17,9 +17,9 @@ app (bundle com.flclash.harmony)
 | Path | What |
 | --- | --- |
 | `AppScope/` | App-level manifest (`app.json5`: `com.flclash.harmony`, FlClash 0.9.7) + icon/name |
-| `entry/src/main/module.json5` | EntryAbility + `FlClashVpnExtension` (type `vpn`) + permissions (`INTERNET`, `MANAGE_VPN`, `GET_NETWORK_INFO`, `KEEP_BACKGROUND_RUNNING`) |
-| `entry/src/main/ets/pages/Index.ets` | Shell with FlClash's 7 sections: 概览 / 代理 / 配置 / 规则 / 连接 / 日志 / 设置 |
-| `entry/src/main/ets/components/*.ets` | One view per section (see parity matrix) |
+| `entry/src/main/module.json5` | EntryAbility + `FlClashVpnExtension` (type `vpn`) + permissions (`INTERNET`, `MANAGE_VPN`, `GET_NETWORK_INFO`, `KEEP_BACKGROUND_RUNNING`, `CAMERA`, `READ_PASTEBOARD`, `GET_BUNDLE_INFO`) |
+| `entry/src/main/ets/pages/Index.ets` | `@Entry` page hosting `components/Shell.ets`: 4 bottom tabs (Dashboard, Proxies, Profiles, Tools) + More sheet + sub-page stack (`pages/SubPages.ets` route manifest) |
+| `entry/src/main/ets/components/` | Shell, tab views, sub-pages (`profiles/`, `proxies/`, `requests/`, `dashboard/`, `settings/`, `mitm/`, `mesh/`, `tools/`, `editor/`, `customprofile/`, `access/`, `usage/`) and the common UI kit (`common/`) |
 | `entry/src/main/ets/services/` | `JsonRpc` (concord-ipc/1 handshake + framed JSON-RPC 2.0 over LocalSocket / TCP fallback), `ConcordCore` (RPC API surface), `AppStore` (reactive store + persistence), `VpnManager` (start/stop the VPN extension), `Models` |
 | `entry/src/main/ets/vpnextension/VpnExtension.ets` | `VpnExtensionAbility`: creates TUN (172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes `0.0.0.0/0` + `::/0`, DNS, MTU), protects the process net, hands the fd to concord, tears down in `onDestroy` |
 | `entry/src/main/cpp/` | NAPI bridge `napi_init.cpp` (+ `CMakeLists.txt` for IDE builds, `types/libconcordbridge/Index.d.ts`) |
@@ -57,32 +57,40 @@ Install on a signed device (requires a signing config in `build-profile.json5`, 
 hdc install entry/build/default/outputs/default/entry-default-signed.hap
 ```
 
+
 ## Feature parity vs FlClash v0.9.7
 
-### Implemented in this port
+**Status: parity reached at code/compile level.** Of the 115-row feature table in
+[`docs/PARITY-PLAN.md`](docs/PARITY-PLAN.md) (5 rows are desktop/Android-only N/A), **110 non-N/A rows: 103 IMPLEMENTED,
+7 SIMPLIFIED, 0 MISSING, 0 WRONG**. Per-row verdicts with file:symbol evidence, the defect list and the audit rounds live in
+[`docs/PARITY-REPORT.md`](docs/PARITY-REPORT.md) (Round 1 on `ea688d0`, Round 2 re-audit on `869d628`, Round 3 note on T4/FIX-E).
 
-| Area | FlClash v0.9.7 | HarmonyOS port |
-| --- | --- | --- |
-| Dashboard (概览) | status, traffic chart, current profile/node, quick actions | ✅ status card, connect/disconnect via VPN extension, live traffic up/down + history bars, current profile/node/delay, stats, core bridge version |
-| Proxies (代理) | group tabs, node list, latency, select, delay test | ✅ group chips, node list, selected marker, `proxy.select`; `delay.test` reads `{name,url,value}` (ms, -1 timeout, -2 failure) per node |
-| Profiles (配置) | import URL/file, select/apply, update subscription, delete | ✅ import from URL (http) or pasted content, select & apply (`config.apply` with `{source:{whole:{path,selection,options,tailscaleInbound}}}`), re-update (re-download/rewrite), delete; persisted in `filesDir/profiles.json` |
-| Rules (规则) | list + search | ✅ `rule.list`, search over type/payload/proxy |
-| Connections (连接) | live list, close one/all | ✅ live upsert/close via `connection.watch` notifications; `connection.close` with `{ids:[u64]}` (row) / `{all:true}` (全部关闭) |
-| Logs (日志) | streaming log view + level filter | ✅ `log.watch` stream, level chips, clear |
-| Settings (设置) | TUN, DNS, port, theme, language, about, engine/DNS actions | ✅ TUN 开关 / IPv6 / 混合端口 写入内核（`config.patch` 的 `tun.enable`, `ipv6`, `mixedPort`）；TUN 地址 / MTU / DNS 服务器 本机保存并在连接时用于 TUN 创建与 `tun.start`（`config.patch` 无 dns 字段）；engine start/stop、清除 DNS 缓存、主题/语言、关于 |
-| VPN | TUN + protect | ✅ `VpnExtensionAbility`: TUN create (172.19.0.1/30 + fdfe:dcba:9876::1/126, default routes v4/v6), `protectProcessNet()` + per-fd protect callback, `concord_adopt_fd` → `tun.start {source:{kind:"inherited",handle}, mtu, address(CI), dns}` → `config.apply` → teardown（真机未验证） |
-| Core protocol | JSON-RPC 2.0 to Concord | ✅ full `concord-ipc/1` HMAC-SHA256 handshake + `u32le`-framed JSON-RPC over LocalSocket, TCP fallback, notification dispatch |
+Implemented in the port (all rewritten in ArkTS/ArkUI, no Flutter):
+- **Shell / theme / i18n** — 4 bottom tabs (Dashboard, Proxies, Profiles, Tools) + More sheet (Requests, Resources, Logs, Usage) + sub-page stack; 7 locales (en/es/fr/ja/ko/ru/zh, 1 566 keys each); light/dark/system mode, seed-colour palette, color style, text scale, font family, filled prefix icons, Liquid Glass hints; first-run disclaimer gate.
+- **Core protocol** — `concord-ipc/1` HMAC-SHA256 handshake + `u32le` frames, JSON-RPC 2.0 over LocalSocket, `$/event` + `$/credit` + `$/cancel` + resync streams, `error.data.kind`; single-core session (the VPN extension owns the core and the UI dials its listener via `concord-session.json`).
+- **Profiles** — URL/file/QR/clipboard/custom-builder import, subscription userinfo, auto-update timer, edit/preview/inspect/validate, Recipe apply (`config.apply source.compose`: override + script + providers + patch), age-encrypted profiles (`config.decrypt`), export, trustInbounds, icon sets, script library, resources hub (geo update, `convert.*`, `ruleSet.*`, provider side-load).
+- **Proxies** — group tabs / list views, select, `delay.test` + `delay.run` stream, provider groups (`provider.*`), definition sheet, group unfold, group icons (see below).
+- **Requests / connections / logs / usage** — connection watch run log with facets, condition filters (AND/OR) and saved presets, detail pane, close one/all; HTTP segment (`mitm.query/exchange/body`), DNS segment (`dns.watch`/`dns.query`), memory detail (`core.stats {view:"detail"}`); log stream with level chips and copy; usage page (day/week/month, local store) via `usage.take/ack/stop`.
+- **Dashboard** — 13 widgets (status card classic/bloom, traffic, outbound mode, profiles, proxy groups, connection stats, intranet IP, memory, usage today, service status, config warnings, tailnet, MITM), widget editor/slots, IP-quality sheet (`probe.outboundIp`, `probe.services`).
+- **MITM** — all `mitm.*` RPCs: certificate view/generate/issue, hosts, modules (list/status/read/fetch), validation, exchange viewer.
+- **Mesh / Tailscale** — settings, `mesh.status/watch`, login/logout, devices, exit node, ping, `tailscaleInbound`.
+- **Settings** — General, TUN, DNS/sniffer/NTP/TUN/general overrides (Recipe patch), Hosts, User agents, ports, on-demand page; `config.patch` for the fields the pin accepts.
+- **Tools** — access control (per-app VPN via `VpnConfig.trustedApplications`/`blockedApplications`), backup & restore (zip + WebDAV), theme page, about, disclaimer, developer, check-update.
 
-### Not ported yet (known gaps vs FlClash v0.9.7)
+### The 7 simplified rows (see `docs/PARITY-REPORT.md`)
 
-- No Flutter UI — all screens are rewritten in ArkUI from the FlClash flows, so layout details differ.
-- Not implemented: MITM (module editor, certificates, exchange viewer), Mesh/Tailscale login & status, IP quality probes, rule-set inspection/geo update UI, provider side-load UI, override/script editor (rule/form editors), hotkeys/tray/desktop-only features, QR scan import, per-app VPN split (`trustedApplications`/`blockedApplications`), subscription auto-update scheduling, multi-profile override scripts.
-- RPC parameter shapes were checked statically against concord @ 75f4014 proto types (`crates/proto/src/types/*.rs`) and FlClash v0.9.7 `rpc_core_api.dart` (no device to run them): `config.apply`, `connection.close`, `delay.test` result and `config.patch` do NOT match the core schema, and `tun.start` is never called (see rows above, file:line in review). `concord-ipc/1` handshake + `u32le` framing DO match `crates/ipc/src/auth.rs`. `proxy.watch` / `connection.watch` / `log.watch` / `traffic.watch` snapshot+delta parsers are tolerant (accept `{proxies:[...]}`, bare arrays, string rules, etc.).
-- `/opt`-style settings from FlClash's general config are only partially mapped (tun, dns, port, mtu).
-- UI is Chinese-first with English resource stubs; theme selection is stored but the app uses the light system palette.
-- **Core build**: `libconcord.so` builds and is linked into the HAP (real `concord-ohos` cdylib, exports `concord_start` / `concord_set_platform_host` / `concord_listen` / `concord_listen_stop` / `concord_adopt_fd`). See `docs/core-build-status.md`.
-- **Untested on device**: no HarmonyOS device/emulator was attached (`hdc list targets` empty). VPN extension, NAPI bridge, local socket session and the core itself are compile-verified only.
-- Architecture note: UI process and VPN extension process each start an in-process core today; production wiring should let the UI dial the extension's listener (`ConcordCore.connectExternal(path, token)` already exists for that).
+- **P8 release memory / pressure / crash** — `core.releaseMemory` and `debug.crash` are wired; `core.setPressure` exists only as a wrapper because HarmonyOS offers no public per-app memory-pressure callback.
+- **D4 current outbound exit display** — exit IP, country flag (emoji), chain and delay are shown; FlClash's animated exit-flag globe / backdrop art is not reproduced.
+- **F13 / T10 YAML & script editor** — line numbers, undo/redo, find/replace, a read-only syntax-highlighted preview (`services/EditorSyntax.ets`), `config.validate` on a temp file for YAML and `JSON.parse` for JSON; no in-place highlighting while typing, no completion popup, no tree-sitter.
+- **S9 On-demand** — local-only toggle (`VpnExtensionAbility` has no on-demand trigger).
+- **S11 Access control** — per-app VPN works; the installed-app list is permission-gated on HarmonyOS NEXT (`ohos.permission.ENTERPRISE_GET_INSTALLED_BUNDLE_LIST`, ACL), so apps are entered by bundle name (labels resolved via `GET_BUNDLE_INFO`), without app icons.
+- **S22 App icon / splash / launcher shortcuts** — the FlClash v0.9.7 icon is redrawn as a 1024² PNG; no launcher shortcuts.
+- **T4 icon-set picker** — icon sets are added/synced on-device and applied to group display (URL, `data:`, `name:`/`set:`/`@set/icon` references, bundled `ic_*` media, emoji, monogram fallback) in the Proxies list/tab headers and the dashboard ProxyGroups card; the custom-profile builder has no group-icon picker yet (a group shows whatever `icon:` its profile carries).
+
+### Verification caveat
+
+- Everything is **compile- and static-verified only**: `bash scripts/build-hap.sh` → BUILD SUCCESSFUL (HAP `entry/build/default/outputs/default/entry-default-unsigned.hap`, ~40 MB, **unsigned** — sign it in DevEco with your Huawei account to install); `node tools/protocol_check.mjs` (43), `tools/proxy_check.mjs` (16), `tools/ws5_requests_check.mjs` (56), `tools/editor_syntax_check.mjs` (62) all pass; RPC shapes were sampled against the concord pin schema `75f4014`.
+- **No device or emulator was attached** (`hdc list targets` empty): VPN extension lifecycle, the HMAC handshake against the real core, TUN fd hand-off, streams, ScanKit, file pickers, clipboard, bundleManager, WebDAV and per-app VPN have not been exercised at runtime. The first signed device run is the remaining verification step.
 
 ## License
 
