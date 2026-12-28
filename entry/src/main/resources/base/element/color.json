@@ -5,12 +5,12 @@
     {"name": "surface_secondary", "value": "#EEF0F4"},
     {"name": "primary_text", "value": "#141C24"},
     {"name": "secondary_text", "value": "#5B6673"},
-    {"name": "accent", "value": "#2F6FED"},
-    {"name": "accent_surface", "value": "#E7F0FD"},
+    {"name": "accent", "value": "#F44847"},
+    {"name": "accent_surface", "value": "#FFE3E0"},
     {"name": "connected", "value": "#107647"},
     {"name": "connected_surface", "value": "#E6F6EE"},
     {"name": "warning", "value": "#A65B00"},
-    {"name": "error_text", "value": "#C72C34"},
+    {"name": "error_text", "value": "#BA1A1A"},
     {"name": "divider", "value": "#14000000"},
     {"name": "on_accent", "value": "#FFFFFF"}
   ]

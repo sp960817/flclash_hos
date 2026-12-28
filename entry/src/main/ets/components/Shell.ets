@@ -1,0 +1,376 @@
+/**
+ * App shell (FlClash v0.9.7 mobile layout):
+ *   bottom navigation: Dashboard / Proxies / Profiles / Tools
+ *   More sheet (from Tools): Requests / Resources / Logs / Usage
+ *   sub-page stack: sub-pages push as full screens with a back bar
+ *
+ * Navigation style (floating pill / docked bar) and tab animation (slide /
+ * fade) follow the ThemeSnapshot. Sub-page bodies come from
+ * services/SubPageRegistry.ets (route id -> WrappedBuilder).
+ */
+import { common } from '@kit.AbilityKit';
+import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
+import { Strings, K } from '../services/Strings';
+import { SubPageArg, SubPageEntry, SubPageRegistry } from '../services/SubPageRegistry';
+import { registerBuiltInPages } from './SubPageBuilders';
+import { MoreSheet } from './MoreSheet';
+import { ToolsPlaceholder, ToolsPlaceholderParams } from './ToolsPlaceholder';
+import { DashboardView } from './DashboardView';
+import { ProxiesView } from './ProxiesView';
+import { ProfilesView } from './ProfilesView';
+import { Glyph } from './common/Glyph';
+import { EmptyState } from './common/EmptyState';
+
+/** Lets the @Entry page forward the system back gesture to the active shell. */
+export class ShellBack {
+  private static handler: (() => boolean) | null = null;
+
+  static set(handler: (() => boolean) | null): void {
+    ShellBack.handler = handler;
+  }
+
+  static dispatch(): boolean {
+    if (ShellBack.handler === null) {
+      return false;
+    }
+    return ShellBack.handler();
+  }
+}
+
+class TabItem {
+  key: string = '';
+  label: string = '';
+  icon: Resource;
+
+  constructor(key: string, label: string, icon: Resource) {
+    this.key = key;
+    this.label = label;
+    this.icon = icon;
+  }
+}
+
+@Component
+export struct Shell {
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @State activeTab: string = 'dashboard';
+  @State moreVisible: boolean = false;
+  @State stack: SubPageArg[] = [];
+  private bootAttempts: number = 0;
+
+  aboutToAppear(): void {
+    this.bootTheme();
+    registerBuiltInPages();
+    ShellBack.set(() => this.handleBack());
+  }
+
+  aboutToDisappear(): void {
+    ShellBack.set(null);
+  }
+
+  private bootTheme(): void {
+    if (ThemeManager.get().isInitialized()) {
+      return;
+    }
+    try {
+      const host: common.Context | undefined = this.getUIContext().getHostContext();
+      if (host === undefined) {
+        throw new Error('no host context');
+      }
+      ThemeManager.get().init(host.filesDir, host.getApplicationContext());
+    } catch (err) {
+      // UI context not ready yet: retry shortly, keep defaults until then
+      this.bootAttempts++;
+      if (this.bootAttempts <= 5) {
+        setTimeout(() => {
+          this.bootTheme();
+        }, 50);
+      }
+    }
+  }
+
+  /** System back: closes the More sheet, pops a sub-page, or returns to Dashboard. */
+  handleBack(): boolean {
+    if (this.moreVisible) {
+      this.moreVisible = false;
+      return true;
+    }
+    if (this.stack.length > 0) {
+      this.pop();
+      return true;
+    }
+    if (this.activeTab !== 'dashboard') {
+      this.switchTab('dashboard');
+      return true;
+    }
+    return false;
+  }
+
+  private tabs(): TabItem[] {
+    return [
+      new TabItem('dashboard', Strings.t(K.dashboard), $r('app.media.ic_tab_dashboard')),
+      new TabItem('proxies', Strings.t(K.proxies), $r('app.media.ic_tab_proxies')),
+      new TabItem('profiles', Strings.t(K.profiles), $r('app.media.ic_tab_profiles')),
+      new TabItem('tools', Strings.t(K.tools), $r('app.media.ic_tab_tools'))
+    ];
+  }
+
+  private toolsParams(): ToolsPlaceholderParams {
+    const p: ToolsPlaceholderParams = new ToolsPlaceholderParams();
+    p.title = Strings.t(K.tools);
+    p.moreTitle = Strings.t(K.more);
+    p.requestsLabel = Strings.t(K.requests);
+    p.resourcesLabel = Strings.t(K.resources);
+    p.logsLabel = Strings.t(K.logs);
+    p.usageLabel = Strings.t(K.trafficUsage);
+    p.settingsTitle = Strings.t(K.settings);
+    p.themeLabel = Strings.t(K.theme);
+    p.languageLabel = Strings.t(K.language);
+    p.settingsLabel = Strings.t(K.settings);
+    p.otherTitle = Strings.t(K.other);
+    p.rulesLabel = Strings.t(K.rules);
+    p.onOpenMore = () => {
+      this.moreVisible = true;
+    };
+    p.onOpen = (route: string) => {
+      this.push(route);
+    };
+    return p;
+  }
+
+  // ---- navigation ---------------------------------------------------------
+
+  private switchTab(key: string): void {
+    if (this.activeTab === key) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+      this.activeTab = key;
+    });
+  }
+
+  private push(route: string, param: string = ''): void {
+    if (!SubPageRegistry.get().has(route)) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.stack.push(new SubPageArg(route, param));
+    });
+  }
+
+  private pop(): void {
+    if (this.stack.length === 0) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
+      this.stack = this.stack.slice(0, this.stack.length - 1);
+    });
+  }
+
+  private hasStack(): boolean {
+    return this.stack.length > 0;
+  }
+
+  private topArg(): SubPageArg {
+    return this.stack[this.stack.length - 1];
+  }
+
+  private topEntry(): SubPageEntry | null {
+    if (this.stack.length === 0) {
+      return null;
+    }
+    return SubPageRegistry.get().get(this.stack[this.stack.length - 1].route);
+  }
+
+  private topTitle(): string {
+    const entry: SubPageEntry | null = this.topEntry();
+    if (entry === null) {
+      return '';
+    }
+    return Strings.t(entry.titleKey);
+  }
+
+  private tabEffect(): TransitionEffect {
+    if (this.theme.tabAnimation === 'slide') {
+      return TransitionEffect.translate({ x: '6%', y: 0 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 180, curve: Curve.EaseOut });
+    }
+    return TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut });
+  }
+
+  // ---- builders -----------------------------------------------------------
+
+  @Builder
+  tabItem(item: TabItem) {
+    Column({ space: 3 }) {
+      Glyph({
+        icon: item.icon,
+        iconSize: 24,
+        tint: this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant
+      })
+      Text(item.label)
+        .fontSize(11)
+        .fontWeight(this.activeTab === item.key ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1)
+    .padding({ top: 8, bottom: 8 })
+    .alignItems(HorizontalAlign.Center)
+    .onClick(() => {
+      this.switchTab(item.key);
+    })
+  }
+
+  @Builder
+  tabBody() {
+    if (this.activeTab === 'dashboard') {
+      Stack() {
+        DashboardView()
+      }
+      .width('100%')
+      .height('100%')
+      .transition(this.tabEffect())
+    } else if (this.activeTab === 'proxies') {
+      Stack() {
+        ProxiesView()
+      }
+      .width('100%')
+      .height('100%')
+      .transition(this.tabEffect())
+    } else if (this.activeTab === 'profiles') {
+      Stack() {
+        ProfilesView()
+      }
+      .width('100%')
+      .height('100%')
+      .transition(this.tabEffect())
+    } else {
+      Stack() {
+        ToolsPlaceholder(this.toolsParams())
+      }
+      .width('100%')
+      .height('100%')
+      .transition(this.tabEffect())
+    }
+  }
+
+  @Builder
+  navBar() {
+    if (this.theme.navFloating()) {
+      Column() {
+        Row() {
+          ForEach(this.tabs(), (item: TabItem) => {
+            this.tabItem(item)
+          }, (item: TabItem) => item.key)
+        }
+        .width('100%')
+        .padding({ left: 6, right: 6 })
+        .borderRadius(28)
+        .backgroundColor(this.theme.colors.surfaceContainer)
+        .border({ width: 1, color: this.theme.colors.outlineVariant })
+        .shadow({ radius: 18, color: '#26000000', offsetY: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 10 })
+    } else {
+      Row() {
+        ForEach(this.tabs(), (item: TabItem) => {
+          this.tabItem(item)
+        }, (item: TabItem) => item.key)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, bottom: 4 })
+      .backgroundColor(this.theme.colors.surface)
+      .border({ width: { top: 1 }, color: this.theme.colors.outlineVariant })
+    }
+  }
+
+  @Builder
+  subPageBody(entry: SubPageEntry) {
+    if (entry.builder !== null) {
+      entry.builder.builder(this.topArg())
+    } else {
+      EmptyState({
+        title: Strings.t(entry.titleKey),
+        description: Strings.t(K.serviceComingSoon)
+      })
+    }
+  }
+
+  @Builder
+  subPage() {
+    Column() {
+      Row({ space: 4 }) {
+        Row() {
+          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+        }
+        .width(44)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(22)
+        .onClick(() => {
+          this.pop();
+        })
+
+        Text(this.topTitle())
+          .fontSize(this.theme.scaled(20))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .padding({ left: 8, right: 16, top: 6, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
+
+      Stack() {
+        if (this.topEntry() !== null) {
+          this.subPageBody(this.topEntry() as SubPageEntry)
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.colors.background)
+    .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
+  }
+
+  build() {
+    Stack() {
+      Column() {
+        Stack() {
+          this.tabBody()
+        }
+        .width('100%')
+        .layoutWeight(1)
+
+        this.navBar()
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.theme.colors.background)
+
+      if (this.hasStack()) {
+        this.subPage()
+      }
+
+      MoreSheet({
+        visible: $moreVisible,
+        onSelect: (route: string) => {
+          this.push(route);
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.colors.background)
+  }
+}
