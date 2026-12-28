@@ -1,22 +1,60 @@
+/**
+ * Profiles tab (WS3 rewrite) — FlClash v0.9.7 `views/profiles/profiles.dart` parity:
+ *
+ *  - cards: label, type, selection marker, subscription usage bar + expiry,
+ *    last update time, actions (apply / update / edit / more → preview, extend,
+ *    copy link, delete)
+ *  - add: QR scan (ScanKit), file picker, link / pasted batch, clipboard, custom
+ *  - pull-less "update all", reorder sheet
+ *  - header shortcuts to the profile resources hub and the preview / edit /
+ *    extend sub-pages (rendered in place via RouteHost + ProfileNav, because
+ *    Shell.push is private to the shell).
+ */
+import { common } from '@kit.AbilityKit';
+import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
+import { Strings, K } from '../services/Strings';
 import { AppStore } from '../services/AppStore';
-import { ProfileItem, formatTime } from '../services/Models';
+import { ProfileItem } from '../services/Models';
+import { ProfileMeta, daysLeft, formatAgo, formatTraffic } from '../services/models/ProfileModels';
+import { ProfilesState, ImportOutcome } from '../services/state/ProfilesState';
+import { copyToClipboard } from '../services/ProfileApi';
+import { ProfileCard, ProfileCardModel } from './profiles/ProfileCard';
+import { AddProfileSheet, ADD_QR, ADD_FILE, ADD_CLIPBOARD, ADD_CUSTOM } from './profiles/AddProfileSheet';
+import { OptionsSheet, OptionItem } from './profiles/OptionsSheet';
+import { RouteHost, ProfileNav } from './profiles/RouteHost';
+import { EmptyState } from './common/EmptyState';
+import { BottomSheet } from './common/Sheet';
+import { Glyph } from './common/Glyph';
 
 @Component
 export struct ProfilesView {
-  @State profiles: ProfileItem[] = [];
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @State cards: ProfileCardModel[] = [];
   @State selectedId: string = '';
   @State coreConnected: boolean = false;
-  @State nameInput: string = '';
-  @State urlInput: string = '';
-  @State contentInput: string = '';
-  @State message: string = '';
   @State busy: boolean = false;
+  @State message: string = '';
+  @State addVisible: boolean = false;
+  @State sortVisible: boolean = false;
+  @State optionsVisible: boolean = false;
+  @State optionsTitle: string = '';
+  @State optionsItems: OptionItem[] = [];
+  @State overlayRoute: string = '';
+  @State overlayParam: string = '';
   private store: AppStore = AppStore.get();
+  private state: ProfilesState = ProfilesState.ensure();
+  private optionsProfileId: string = '';
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
+    this.state = ProfilesState.ensure();
     this.unsub = this.store.subscribe(() => {
       this.sync();
+    });
+    ProfileNav.setHandler((route: string, param: string) => {
+      this.overlayRoute = route;
+      this.overlayParam = param;
     });
     this.sync();
   }
@@ -26,164 +64,354 @@ export struct ProfilesView {
       this.unsub();
       this.unsub = null;
     }
+    ProfileNav.setHandler(null);
   }
 
-  sync(): void {
-    this.profiles = this.store.profiles.slice();
+  private sync(): void {
+    const now: number = Date.now();
+    const items: ProfileItem[] = this.state.orderedItems();
+    const cards: ProfileCardModel[] = [];
+    for (const item of items) {
+      const meta: ProfileMeta = this.state.metaOf(item.id);
+      const card: ProfileCardModel = new ProfileCardModel();
+      card.id = item.id;
+      card.label = item.name;
+      card.type = item.type;
+      card.url = item.url !== undefined ? item.url : '';
+      card.selected = item.id === this.store.selectedProfileId;
+      card.updating = this.state.isUpdating(item.id);
+      const last: number = meta.lastUpdateMs > item.updatedAt ? meta.lastUpdateMs : item.updatedAt;
+      card.updatedAt = last;
+      card.agoText = last > 0 ? formatAgo(last, now) : '';
+      card.autoUpdate = meta.autoUpdate;
+      card.trustInbounds = meta.trustInbounds;
+      const info = meta.subscriptionInfo;
+      if (item.type === 'url' && info !== null && (info.total > 0 || info.used() > 0 || info.expire > 0)) {
+        card.hasUserinfo = true;
+        card.usedText = formatTraffic(info.used());
+        card.totalText = info.total > 0 ? formatTraffic(info.total) : '';
+        card.usageRatio = info.ratio();
+        const expireMs: number = info.expireMs();
+        if (expireMs > 0) {
+          const days: number = daysLeft(expireMs, now);
+          card.expireText = expireMs <= now ? 'expired' : Strings.t(K.profileDaysLeft, [days]);
+          card.expireSoon = days <= 7;
+        }
+      }
+      cards.push(card);
+    }
+    this.cards = cards;
     this.selectedId = this.store.selectedProfileId;
     this.coreConnected = this.store.coreState === 'connected';
   }
 
-  private async importFromUrl(): Promise<void> {
-    const url = this.urlInput.trim();
-    if (url === '') {
-      this.message = '请输入订阅链接';
-      return;
-    }
-    this.busy = true;
-    this.message = '下载订阅中…';
-    const name = this.nameInput.trim() === '' ? '订阅 ' + (this.profiles.length + 1).toString() : this.nameInput.trim();
-    const ok = await this.store.addProfileFromUrl(name, url);
-    this.message = ok ? '已导入：' + name : '下载失败，请检查链接或网络';
-    if (ok) {
-      this.nameInput = '';
-      this.urlInput = '';
-    }
-    this.busy = false;
+  private hostContext(): common.Context | undefined {
+    return this.getUIContext().getHostContext();
   }
 
-  private importFromContent(): void {
-    const content = this.contentInput.trim();
-    if (content === '') {
-      this.message = '请粘贴配置内容（Clash YAML / 链接）';
-      return;
-    }
-    const name = this.nameInput.trim() === '' ? '本地配置 ' + (this.profiles.length + 1).toString() : this.nameInput.trim();
-    this.store.addProfileFromContent(name, content, 'inline', '');
-    this.message = '已导入：' + name;
-    this.nameInput = '';
-    this.contentInput = '';
-  }
-
-  private async selectProfile(item: ProfileItem): Promise<void> {
+  private async applyProfile(id: string): Promise<void> {
     this.busy = true;
     this.message = '';
-    const ok = await this.store.applyProfile(item.id);
-    this.message = ok ? '已应用配置：' + item.name : '已选择 ' + item.name + '（内核未连接或应用失败）';
+    const ok: boolean = await this.state.applyProfile(id);
+    if (!ok && this.coreConnected) {
+      this.message = this.state.lastError();
+    }
     this.busy = false;
+    this.sync();
   }
 
-  private async updateProfile(item: ProfileItem): Promise<void> {
+  private async updateProfile(id: string): Promise<void> {
+    this.message = '';
+    const ok: boolean = await this.state.updateProfile(id);
+    this.message = ok ? '' : (this.state.lastError() !== 'apply failed' ? this.state.lastError() : Strings.t(K.updateFailed));
+    this.sync();
+  }
+
+  private async updateAll(): Promise<void> {
     this.busy = true;
-    this.message = '更新中…';
-    const ok = await this.store.updateProfile(item.id);
-    this.message = ok ? '已更新：' + item.name : '更新失败：' + item.name;
+    this.message = '';
+    await this.state.updateAll();
+    this.message = this.state.message;
     this.busy = false;
+    this.sync();
   }
 
-  build() {
-    Scroll() {
-      Column({ space: 12 }) {
-        if (!this.coreConnected) {
-          Text('内核未连接：导入和选择会保存在本机，应用配置需要已连接的内核')
-            .fontSize(12).fontColor($r('app.color.secondary_text'))
-            .width('100%')
-        }
-        // --- import card ---
-        Column({ space: 8 }) {
-          Text('导入配置').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.primary_text')).width('100%')
-          TextInput({ placeholder: '配置名称（可选）', text: this.nameInput })
-            .height(40)
-            .onChange((value: string) => {
-              this.nameInput = value;
-            })
-          TextInput({ placeholder: '订阅 URL (https://…)', text: this.urlInput })
-            .height(40)
-            .onChange((value: string) => {
-              this.urlInput = value;
-            })
-          Row({ space: 8 }) {
-            Button('从 URL 导入')
-              .height(38).fontSize(13).layoutWeight(1)
-              .backgroundColor($r('app.color.accent')).fontColor($r('app.color.on_accent'))
-              .enabled(!this.busy)
-              .onClick(() => {
-                this.importFromUrl();
-              })
-          }.width('100%')
-          TextArea({ placeholder: '或粘贴本地配置内容（YAML / 分享链接）', text: this.contentInput })
-            .height(80)
-            .onChange((value: string) => {
-              this.contentInput = value;
-            })
-          Button('从内容导入')
-            .height(38).fontSize(13).width('100%')
-            .backgroundColor($r('app.color.surface_secondary')).fontColor($r('app.color.primary_text'))
-            .onClick(() => {
-              this.importFromContent();
-            })
-          if (this.message !== '') {
-            Text(this.message).fontSize(12).fontColor($r('app.color.accent')).width('100%')
-          }
-        }
-        .width('100%')
-        .padding(14)
-        .backgroundColor($r('app.color.card'))
-        .borderRadius(16)
+  private openOptions(item: ProfileCardModel): void {
+    this.optionsProfileId = item.id;
+    this.optionsTitle = item.label;
+    const items: OptionItem[] = [
+      new OptionItem('preview', Strings.t(K.preview)),
+      new OptionItem('extend', Strings.t(K.extend))
+    ];
+    if (item.type === 'custom') {
+      items.push(new OptionItem('custom', Strings.t(K.customProfile)));
+    }
+    if (item.type === 'url') {
+      items.push(new OptionItem('copy_url', Strings.t(K.originalUrl)));
+    }
+    items.push(new OptionItem('delete', Strings.t(K.delete), true));
+    this.optionsItems = items;
+    this.optionsVisible = true;
+  }
 
-        // --- profile list ---
-        if (this.profiles.length === 0) {
-          Text('还没有配置，先导入一个订阅或本地配置吧').fontSize(13).fontColor($r('app.color.secondary_text'))
-            .width('100%').padding({ top: 12 })
+  private async onOptionPicked(key: string): Promise<void> {
+    const id: string = this.optionsProfileId;
+    if (key === 'preview') {
+      ProfileNav.open('profile_preview', id);
+    } else if (key === 'extend') {
+      ProfileNav.open('profile_override', id);
+    } else if (key === 'custom') {
+      if (!ProfileNav.open('custom_profile', id)) {
+        this.message = Strings.t(K.serviceComingSoon) + ' (custom_profile)';
+      }
+    } else if (key === 'copy_url') {
+      const item: ProfileItem | undefined = this.state.find(id);
+      const url: string = item !== undefined && item.url !== undefined ? item.url : '';
+      if (url !== '') {
+        const ok: boolean = await copyToClipboard(url);
+        this.message = ok ? Strings.t(K.copySuccess) : Strings.t(K.clipboardWriteFailed);
+      }
+    } else if (key === 'delete') {
+      this.state.removeProfile(id);
+      this.message = '';
+    }
+  }
+
+  private async onAddAction(action: string): Promise<void> {
+    this.message = '';
+    this.busy = true;
+    try {
+      let outcome: ImportOutcome | null = null;
+      if (action === ADD_QR) {
+        const ctx: common.Context | undefined = this.hostContext();
+        if (ctx !== undefined) {
+          outcome = await this.state.importFromQr(ctx);
         }
-        ForEach(this.profiles, (item: ProfileItem) => {
-          Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              Column({ space: 2 }) {
-                Text(item.name).fontSize(15).fontColor($r('app.color.primary_text'))
-                Text(item.type + ' · 更新于 ' + formatTime(item.updatedAt)).fontSize(11).fontColor($r('app.color.secondary_text'))
-              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-              if (item.id === this.selectedId) {
-                Text('使用中').fontSize(11).fontColor($r('app.color.connected'))
-                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                  .backgroundColor($r('app.color.connected_surface')).borderRadius(6)
-              }
-            }.width('100%')
-            Row({ space: 8 }) {
-              Button(item.id === this.selectedId ? '重新应用' : '选择并应用')
-                .height(32).fontSize(12).layoutWeight(1)
-                .backgroundColor($r('app.color.accent')).fontColor($r('app.color.on_accent'))
-                .enabled(!this.busy)
-                .onClick(() => {
-                  this.selectProfile(item);
-                })
-              Button('更新')
-                .height(32).fontSize(12)
-                .backgroundColor($r('app.color.surface_secondary')).fontColor($r('app.color.primary_text'))
-                .enabled(!this.busy)
-                .onClick(() => {
-                  this.updateProfile(item);
-                })
-              Button('删除')
-                .height(32).fontSize(12)
-                .backgroundColor($r('app.color.surface_secondary')).fontColor($r('app.color.error_text'))
-                .onClick(() => {
-                  this.store.deleteProfile(item.id);
-                })
-            }.width('100%')
+      } else if (action === ADD_FILE) {
+        const ctx: common.Context | undefined = this.hostContext();
+        if (ctx !== undefined) {
+          outcome = await this.state.importFromFile(ctx);
+        }
+      } else if (action === ADD_CLIPBOARD) {
+        outcome = await this.state.importFromClipboard();
+      } else if (action === ADD_CUSTOM) {
+        const id: string = this.state.addCustomProfile('');
+        this.busy = false;
+        this.sync();
+        if (!ProfileNav.open('custom_profile', id)) {
+          this.message = Strings.t(K.serviceComingSoon) + ' (custom_profile)';
+        }
+        return;
+      }
+      if (outcome !== null && !outcome.ok && outcome.message !== 'cancelled') {
+        this.message = outcome.message;
+      }
+    } catch (err) {
+      this.message = err instanceof Error ? err.message : 'import failed';
+    }
+    this.busy = false;
+    this.sync();
+  }
+
+  private sortItems(): ProfileCardModel[] {
+    return this.cards.slice();
+  }
+
+  private applyError(): string {
+    return this.store.lastApplyError;
+  }
+
+  @Builder
+  chip(label: string, enabled: boolean, onTap: () => void) {
+    Text(label)
+      .fontSize(this.theme.scaled(13))
+      .fontWeight(FontWeight.Medium)
+      .fontColor(enabled ? this.theme.colors.primary : this.theme.colors.outline)
+      .fontFamily(this.theme.fontFamily)
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(18)
+      .backgroundColor(this.theme.colors.primaryContainer)
+      .onClick(() => {
+        if (enabled) {
+          onTap();
+        }
+      })
+  }
+
+  @Builder
+  header() {
+    Row({ space: 6 }) {
+      Text(Strings.t(K.profiles))
+        .fontSize(this.theme.scaled(24))
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .layoutWeight(1)
+      this.chip(Strings.t(K.edit), !this.busy && this.cards.length > 0, () => {
+        this.sortVisible = true;
+      })
+      this.chip(Strings.t(K.resources), true, () => {
+        ProfileNav.open('profile_resources', '');
+      })
+      Row() {
+        Glyph({ icon: $r('app.media.ic_add'), iconSize: 22, tint: this.theme.colors.onPrimary })
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(19)
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor(this.theme.colors.primary)
+      .onClick(() => {
+        this.addVisible = true;
+      })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 14, top: 14, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  sortSheet() {
+    BottomSheet({ visible: $sortVisible, title: Strings.t(K.profilesSort), maxHeightRatio: 0.72 }) {
+      Column() {
+        ForEach(this.cards, (card: ProfileCardModel) => {
+          Row({ space: 8 }) {
+            Text(card.label)
+              .fontSize(this.theme.scaled(15))
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            this.chip('↑', true, () => {
+              this.state.moveProfile(card.id, -1);
+              this.sync();
+            })
+            this.chip('↓', true, () => {
+              this.state.moveProfile(card.id, 1);
+              this.sync();
+            })
           }
           .width('100%')
-          .padding(14)
-          .backgroundColor($r('app.color.card'))
-          .borderRadius(14)
-        }, (item: ProfileItem) => item.id)
+          .padding({ top: 6, bottom: 6 })
+          .alignItems(VerticalAlign.Center)
+        }, (card: ProfileCardModel) => card.id)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 24 })
+    }
+  }
+
+  @Builder
+  list() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (!this.coreConnected) {
+          Text('Core not connected — profiles can be imported and edited locally')
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .width('100%')
+        }
+        if (this.message !== '') {
+          Text(this.message)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+        }
+        if (this.applyError() !== '') {
+          Text(Strings.t(K.error) + ': ' + this.applyError())
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+        }
+        ForEach(this.cards, (card: ProfileCardModel) => {
+          ProfileCard({
+            model: card,
+            onApply: () => {
+              this.applyProfile(card.id);
+            },
+            onUpdate: () => {
+              this.updateProfile(card.id);
+            },
+            onEdit: () => {
+              ProfileNav.open('profile_edit', card.id);
+            },
+            onMore: () => {
+              this.openOptions(card);
+            }
+          })
+        }, (card: ProfileCardModel) => card.key())
+
+        if (this.cards.length === 0) {
+          EmptyState({
+            title: Strings.t(K.nullTip, [Strings.t(K.profiles)]),
+            description: Strings.t(K.nullProfileDesc),
+            actionLabel: Strings.t(K.addProfile),
+            onAction: () => {
+              this.addVisible = true;
+            }
+          })
+        } else {
+          Row({ space: 8 }) {
+            this.chip(Strings.t(K.updatingProfiles), !this.busy, () => {
+              this.updateAll();
+            })
+          }
+          .width('100%')
+          .padding({ top: 4 })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.window_background'))
     .align(Alignment.Top)
+  }
+
+  build() {
+    Stack() {
+      Column() {
+        this.header()
+        this.list()
+      }
+      .width('100%')
+      .height('100%')
+
+      if (this.overlayRoute !== '') {
+        RouteHost({
+          route: this.overlayRoute,
+          param: this.overlayParam,
+          onBack: () => {
+            this.overlayRoute = '';
+            this.overlayParam = '';
+            this.sync();
+          }
+        })
+      }
+
+      AddProfileSheet({
+        visible: $addVisible,
+        onAction: (action: string) => {
+          this.onAddAction(action);
+        }
+      })
+
+      OptionsSheet({
+        visible: $optionsVisible,
+        title: this.optionsTitle,
+        items: this.optionsItems,
+        onPick: (key: string) => {
+          this.onOptionPicked(key);
+        }
+      })
+
+      this.sortSheet()
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.colors.background)
   }
 }
