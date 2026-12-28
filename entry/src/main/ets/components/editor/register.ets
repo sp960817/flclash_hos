@@ -32,8 +32,8 @@ export function filterFormPageBuilder(_arg: SubPageArg) {
 }
 
 @Builder
-export function customProfilePageBuilder(_arg: SubPageArg) {
-  CustomProfilePage()
+export function customProfilePageBuilder(arg: SubPageArg) {
+  CustomProfilePage({ profileId: arg.param })
 }
 
 /** Idempotent: re-registering a route replaces its entry. */

@@ -29,11 +29,12 @@ import {
   CustomProviderDef,
   CustomProxyDef,
   PROXY_GROUP_KINDS,
-  RuleDef,
-  SaveProfileResult
+  RuleDef
 } from '../../services/models/EditorModels';
 import { CustomProfileSession, nextEditorId } from '../../services/state/EditorState';
 import { EditorApi } from '../../services/EditorApi';
+import { ProfilesState } from '../../services/state/ProfilesState';
+import { ProfileItem } from '../../services/Models';
 import { Card } from '../common/Card';
 import { ActionButton } from '../common/ActionButton';
 import { RuleEditor } from '../editor/RuleFormPage';
@@ -48,8 +49,12 @@ const STEP_KEYS: string[] = ['proxies', 'groups', 'rules', 'providers', 'dialers
 export struct CustomProfilePage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
+  /** Route param (`custom_profile`): existing profile id to edit, '' = new profile. */
+  @Prop profileId: string = '';
 
   @State draft: CustomProfileDraft = new CustomProfileDraft();
+  /** Id of the profile being edited ('' = saving creates one new profile). */
+  @State editingId: string = '';
   @State step: string = 'proxies';
   @State message: string = '';
   @State busy: boolean = false;
@@ -117,7 +122,43 @@ export struct CustomProfilePage {
   @State dMptcp: boolean = false;
 
   aboutToAppear(): void {
+    if (this.profileId !== '') {
+      this.editingId = this.profileId;
+      const pending: CustomProfileDraft | null = CustomProfileSession.peek();
+      if (pending !== null && pending.id === this.profileId) {
+        // keep in-progress edits for the same profile
+        this.draft = pending;
+        return;
+      }
+      this.draft = this.loadDraftFromProfile(this.profileId);
+      CustomProfileSession.setDraft(this.draft.clone());
+      return;
+    }
+    const pending: CustomProfileDraft | null = CustomProfileSession.peek();
+    if (pending !== null && pending.id !== '') {
+      // a draft belonging to an edited profile must never leak into a new profile
+      CustomProfileSession.clear();
+    }
+    this.editingId = '';
     this.draft = CustomProfileSession.ensureDraft(false);
+  }
+
+  /** Reads the existing profile file and parses its YAML back into the builder draft. */
+  private loadDraftFromProfile(id: string): CustomProfileDraft {
+    const state: ProfilesState = ProfilesState.ensure();
+    const item: ProfileItem | undefined = state.find(id);
+    const draft: CustomProfileDraft = new CustomProfileDraft();
+    draft.id = id;
+    if (item === undefined) {
+      this.message = 'profile not found';
+      return draft;
+    }
+    const text: string = state.readProfileText(id);
+    const parsed: CustomProfileDraft = text.trim() !== ''
+      ? EditorApi.parseProfileYaml(text) : new CustomProfileDraft();
+    parsed.id = id;
+    parsed.name = item.name;
+    return parsed;
   }
 
   // ---- draft helpers --------------------------------------------------------
@@ -704,13 +745,24 @@ export struct CustomProfilePage {
       this.message = Strings.t(K.noData);
       return;
     }
-    const res: SaveProfileResult = EditorApi.saveCustomProfile(name, yaml);
-    if (res.ok) {
+    const state: ProfilesState = ProfilesState.ensure();
+    if (this.editingId !== '' && state.find(this.editingId) !== undefined) {
+      // D-1: edit → write the YAML back to the same profile path + meta, no new profile
+      const ok: boolean = state.writeProfileContent(this.editingId, name, yaml);
+      this.message = ok ? 'Saved profile: ' + name : 'Save failed';
+      return;
+    }
+    // D-1: new → create exactly one profile (no stub), then keep editing that one
+    const id: string = state.createCustomProfile(name, yaml);
+    if (id !== '') {
+      this.editingId = id;
+      const next: CustomProfileDraft = this.draft.clone();
+      next.id = id;
+      this.draft = next;
+      CustomProfileSession.setDraft(next.clone());
       this.message = 'Saved profile: ' + name;
-    } else if (res.error === 'not_ready') {
-      this.message = 'Profile store not ready';
     } else {
-      this.message = 'Save failed: ' + res.error;
+      this.message = 'Profile store not ready';
     }
   }
 
@@ -1744,6 +1796,7 @@ export struct CustomProfilePage {
               variant: 'tonal',
               stretch: true,
               onTap: () => {
+                this.editingId = '';
                 this.draft = CustomProfileSession.ensureDraft(true);
                 this.message = '';
                 this.issueText = '';

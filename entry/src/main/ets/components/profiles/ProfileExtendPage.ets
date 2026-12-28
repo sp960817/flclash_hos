@@ -8,7 +8,7 @@ import { common } from '@kit.AbilityKit';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { ProfileItem } from '../../services/Models';
-import { ProfileMeta } from '../../services/models/ProfileModels';
+import { ProfileMeta, ScriptEntry } from '../../services/models/ProfileModels';
 import { PatchEntry, Recipe, RecipeHooks } from '../../services/Recipe';
 import { ProfilesState } from '../../services/state/ProfilesState';
 import {
@@ -34,6 +34,8 @@ export struct ProfileExtendPage {
   @State isUrl: boolean = false;
   @State trustInbounds: boolean = false;
   @State scriptPath: string = '';
+  @State scriptId: string = '';
+  @State scripts: ScriptEntry[] = [];
   @State providersPath: string = '';
   @State overrideCount: number = -1;
   @State patchJson: string = '';
@@ -57,7 +59,31 @@ export struct ProfileExtendPage {
     this.isUrl = item.type === 'url';
     this.trustInbounds = meta.trustInbounds;
     this.scriptPath = meta.scriptPath;
+    this.scriptId = meta.scriptId;
+    this.scripts = this.state.scripts.slice();
     this.providersPath = meta.providersPath;
+    this.refreshRecipe();
+  }
+
+  private boundScriptLabel(): string {
+    if (this.scriptId !== '') {
+      for (let i = 0; i < this.scripts.length; i++) {
+        if (this.scripts[i].id === this.scriptId) {
+          return this.scripts[i].name;
+        }
+      }
+      return Strings.t(K.none);
+    }
+    return this.scriptPath !== '' ? fileNameOf(this.scriptPath) : Strings.t(K.none);
+  }
+
+  private chooseScript(id: string): void {
+    if (id === '') {
+      this.state.setScriptId(this.profileId, '');
+      this.state.setScriptPath(this.profileId, '');
+    } else {
+      this.state.setScriptId(this.profileId, id);
+    }
     this.refreshRecipe();
   }
 
@@ -147,6 +173,64 @@ export struct ProfileExtendPage {
   }
 
   @Builder
+  scriptLibraryRow() {
+    Column({ space: 6 }) {
+      Text(Strings.t(K.extendScript) + ': ' + this.boundScriptLabel())
+        .fontSize(this.theme.scaled(13))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+      if (this.scripts.length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            Text(Strings.t(K.none))
+              .fontSize(this.theme.scaled(13))
+              .fontColor(this.scriptId === '' ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .borderRadius(14)
+              .backgroundColor(this.scriptId === '' ? this.theme.colors.primary
+                : this.theme.colors.surfaceContainerHigh)
+              .onClick(() => {
+                this.chooseScript('');
+                this.reload();
+              })
+            ForEach(this.scripts, (s: ScriptEntry) => {
+              Text(s.name)
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.scriptId === s.id ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(this.scriptId === s.id ? this.theme.colors.primary
+                  : this.theme.colors.surfaceContainerHigh)
+                .onClick(() => {
+                  this.chooseScript(s.id);
+                  this.reload();
+                })
+            }, (s: ScriptEntry) => s.id + '|' + s.name + '|' + (this.scriptId === s.id ? '1' : '0'))
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
+      Row({ space: 10 }) {
+        ActionButton({
+          label: Strings.t(K.goToConfigureScript),
+          variant: 'tonal',
+          onTap: () => {
+            if (!ProfileNav.open('scripts', '')) {
+              this.status = Strings.t(K.serviceComingSoon) + ' (scripts)';
+            }
+          }
+        })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+  }
+
+  @Builder
   fileRow(title: string, path: string, onPick: () => void, onClear: () => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -184,7 +268,8 @@ export struct ProfileExtendPage {
         }
 
         SectionHeader({ title: Strings.t(K.script), inset: 4 })
-        this.fileRow(Strings.t(K.extendScript), this.scriptPath, () => {
+        this.scriptLibraryRow()
+        this.fileRow(Strings.t(K.file) + ' (' + Strings.t(K.extendScript) + ')', this.scriptPath, () => {
           this.pickScript();
         }, () => {
           this.state.setScriptPath(this.profileId, '');

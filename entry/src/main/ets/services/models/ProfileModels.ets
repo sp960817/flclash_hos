@@ -126,6 +126,10 @@ export interface ProfileMetaJson {
   label?: string;
   /** URL override edited via profile_edit ('' = AppStore's url wins). */
   url?: string;
+  /** Age secret key for age-encrypted profiles ('' = none). */
+  ageSecretKey?: string;
+  /** Script-library id bound to the profile ('' = none; legacy scriptPath still honoured). */
+  scriptId?: string;
 }
 
 export const DEFAULT_AUTO_UPDATE_MINUTES: number = 1440;
@@ -147,6 +151,10 @@ export class ProfileMeta {
   label: string = '';
   /** URL override (edited subscription link); '' = use AppStore's ProfileItem.url. */
   url: string = '';
+  /** Age secret key (age-encrypted profiles); '' = none. */
+  ageSecretKey: string = '';
+  /** Script-library script bound to this profile ('' = none). */
+  scriptId: string = '';
 
   toJson(): ProfileMetaJson {
     const out: ProfileMetaJson = {
@@ -158,7 +166,9 @@ export class ProfileMeta {
       subscriptionInfo: this.subscriptionInfo !== null ? this.subscriptionInfo.toJson() : null,
       lastUpdateMs: this.lastUpdateMs,
       label: this.label,
-      url: this.url
+      url: this.url,
+      ageSecretKey: this.ageSecretKey,
+      scriptId: this.scriptId
     };
     return out;
   }
@@ -178,14 +188,220 @@ export class ProfileMeta {
     meta.lastUpdateMs = json.lastUpdateMs !== undefined ? json.lastUpdateMs : 0;
     meta.label = json.label !== undefined ? json.label : '';
     meta.url = json.url !== undefined ? json.url : '';
+    meta.ageSecretKey = json.ageSecretKey !== undefined ? json.ageSecretKey : '';
+    meta.scriptId = json.scriptId !== undefined ? json.scriptId : '';
     return meta;
   }
+}
+
+// ---- script library (T6 — FlClash `views/config/scripts.dart` + Script) ----
+
+export interface ScriptEntryJson {
+  id?: string;
+  name?: string;
+  url?: string;
+  path?: string;
+  lastUpdateMs?: number;
+}
+
+/** One entry of the global script library (local file or remote URL + cached file). */
+export class ScriptEntry {
+  id: string = '';
+  name: string = '';
+  /** Remote script URL ('' = local script). */
+  url: string = '';
+  /** Absolute path of the cached script file under `<filesDir>/scripts/`. */
+  path: string = '';
+  lastUpdateMs: number = 0;
+
+  isRemote(): boolean {
+    return this.url !== '';
+  }
+
+  toJson(): ScriptEntryJson {
+    const out: ScriptEntryJson = {
+      id: this.id,
+      name: this.name,
+      url: this.url,
+      path: this.path,
+      lastUpdateMs: this.lastUpdateMs
+    };
+    return out;
+  }
+
+  static fromJson(json: ScriptEntryJson | null | undefined): ScriptEntry {
+    const s: ScriptEntry = new ScriptEntry();
+    if (json === null || json === undefined) {
+      return s;
+    }
+    s.id = json.id !== undefined ? json.id : '';
+    s.name = json.name !== undefined ? json.name : '';
+    s.url = json.url !== undefined ? json.url : '';
+    s.path = json.path !== undefined ? json.path : '';
+    s.lastUpdateMs = json.lastUpdateMs !== undefined ? json.lastUpdateMs : 0;
+    return s;
+  }
+}
+
+// ---- icon sets (T4 — FlClash `views/config/icon_sets.dart`, App-local) ----
+
+export interface IconSetIconJson {
+  name?: string;
+  url?: string;
+}
+
+export interface IconSetJson {
+  id?: string;
+  name?: string;
+  url?: string;
+  icons?: IconSetIconJson[];
+  lastUpdateMs?: number;
+}
+
+export class IconSetIcon {
+  name: string = '';
+  url: string = '';
+
+  toJson(): IconSetIconJson {
+    const out: IconSetIconJson = { name: this.name, url: this.url };
+    return out;
+  }
+}
+
+/**
+ * An icon gallery (`{name, icons:[{name, url}]}`, Quantumult X / Loon format).
+ * FlClash keeps these in its local database for the UI — they are not part of
+ * the core config, so this is stored on device only.
+ */
+export class IconSet {
+  id: string = '';
+  name: string = '';
+  /** Remote gallery URL ('' = local). */
+  url: string = '';
+  icons: IconSetIcon[] = [];
+  lastUpdateMs: number = 0;
+
+  isRemote(): boolean {
+    return this.url !== '';
+  }
+
+  toJson(): IconSetJson {
+    const icons: IconSetIconJson[] = [];
+    for (let i = 0; i < this.icons.length; i++) {
+      icons.push(this.icons[i].toJson());
+    }
+    const out: IconSetJson = {
+      id: this.id,
+      name: this.name,
+      url: this.url,
+      icons: icons,
+      lastUpdateMs: this.lastUpdateMs
+    };
+    return out;
+  }
+
+  static fromJson(json: IconSetJson | null | undefined): IconSet {
+    const s: IconSet = new IconSet();
+    if (json === null || json === undefined) {
+      return s;
+    }
+    s.id = json.id !== undefined ? json.id : '';
+    s.name = json.name !== undefined ? json.name : '';
+    s.url = json.url !== undefined ? json.url : '';
+    s.lastUpdateMs = json.lastUpdateMs !== undefined ? json.lastUpdateMs : 0;
+    if (json.icons !== undefined && Array.isArray(json.icons)) {
+      const raw: IconSetIconJson[] = json.icons as IconSetIconJson[];
+      for (let i = 0; i < raw.length; i++) {
+        const it = raw[i];
+        if (it === null || it === undefined) {
+          continue;
+        }
+        const icon: IconSetIcon = new IconSetIcon();
+        icon.name = it.name !== undefined ? it.name : '';
+        icon.url = it.url !== undefined ? it.url : '';
+        if (icon.url !== '') {
+          s.icons.push(icon);
+        }
+      }
+    }
+    return s;
+  }
+}
+
+function isHttpIconUrl(url: string): boolean {
+  const lower: string = url.trim().toLowerCase();
+  return lower.startsWith('http://') || lower.startsWith('https://');
+}
+
+function iconNameFromUrl(url: string): string {
+  const slash: number = url.lastIndexOf('/');
+  const raw: string = slash >= 0 ? url.substring(slash + 1) : url;
+  const query: number = raw.indexOf('?');
+  const name: string = query >= 0 ? raw.substring(0, query) : raw;
+  return name !== '' ? name : url;
+}
+
+/**
+ * Parses an icon gallery JSON (`{name?, icons:[{name?, url}]}`) like FlClash
+ * `parseIconSet`. Returns null when the content is not a valid icon set.
+ */
+export function parseIconSet(content: string): IconSet | null {
+  let doc: Object | null = null;
+  try {
+    doc = JSON.parse(content) as Object;
+  } catch (err) {
+    return null;
+  }
+  const rec = asRecord(doc);
+  if (rec === null) {
+    return null;
+  }
+  const rawIcons = rec['icons'];
+  if (rawIcons === undefined || !Array.isArray(rawIcons)) {
+    return null;
+  }
+  const seen: Set<string> = new Set<string>();
+  const icons: IconSetIcon[] = [];
+  const list: Object[] = rawIcons as Object[];
+  for (let i = 0; i < list.length; i++) {
+    const item = asRecord(list[i]);
+    if (item === null) {
+      continue;
+    }
+    const urlVal = item['url'];
+    if (typeof urlVal !== 'string') {
+      continue;
+    }
+    const url: string = (urlVal as string).trim();
+    if (!isHttpIconUrl(url) || seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    const icon: IconSetIcon = new IconSetIcon();
+    const nameVal = item['name'];
+    const nm: string = typeof nameVal === 'string' ? (nameVal as string).trim() : '';
+    icon.name = nm !== '' ? nm : iconNameFromUrl(url);
+    icon.url = url;
+    icons.push(icon);
+  }
+  if (icons.length === 0) {
+    return null;
+  }
+  const set: IconSet = new IconSet();
+  const nameVal = rec['name'];
+  set.name = typeof nameVal === 'string' ? (nameVal as string).trim() : '';
+  set.icons = icons;
+  return set;
 }
 
 export class ProfilesMetaFile {
   selectedId: string = '';
   order: string[] = [];
   items: Record<string, ProfileMetaJson> = {};
+  /** Global script library (T6). */
+  scripts: ScriptEntryJson[] = [];
+  /** Global icon sets (T4). */
+  iconSets: IconSetJson[] = [];
 }
 
 // ---- profile.inspect --------------------------------------------------------
