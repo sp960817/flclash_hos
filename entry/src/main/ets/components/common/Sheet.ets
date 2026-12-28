@@ -1,17 +1,16 @@
 /**
- * Bottom sheet overlay. Rendered as the LAST child of a full-screen Stack:
+ * Bottom sheet backed by HarmonyOS bindSheet. Call sites stay unchanged:
  *
  *   Stack() {
  *     ...page content...
- *     Sheet({ visible: $$this.sheetVisible, title: 'Title' }) { ...content... }
+ *     BottomSheet({ visible: $sheetVisible, title: 'Title' }) { ...content... }
  *   }
  *
- * Tapping the scrim or the close button closes it. Content scrolls when tall.
- * Panel takes the page level in light and one level up in dark (FlClash
- * elevated sheets); rounded top corners 32.
+ * The system owns the modal layer, drag gesture, drag bar, close button,
+ * rounded sheet container, backdrop and safe-area insets. The content stays
+ * scrollable and keeps the ThemeSnapshot surface.
  */
-import { ThemeManager, ThemeSnapshot, ThemeRadius, ThemeType } from '../../services/ThemeManager';
-import { Glyph } from './Glyph';
+import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
 @Component
 export struct BottomSheet {
@@ -27,12 +26,6 @@ export struct BottomSheet {
   empty() {
   }
 
-  private close(): void {
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
-      this.visible = false;
-    });
-  }
-
   private ratio(): number {
     if (this.maxHeightRatio < 0.2) {
       return 0.2;
@@ -43,83 +36,53 @@ export struct BottomSheet {
     return this.maxHeightRatio;
   }
 
-  private maxHeightValue(): string {
-    return Math.round(this.ratio() * 100).toString() + '%';
+  /** Use the system detents instead of a raw percentage so compact sheets
+   * hug their content better and large sheets keep native drag behaviour. */
+  private sheetHeight(): SheetSize {
+    return this.ratio() <= 0.72 ? SheetSize.MEDIUM : SheetSize.LARGE;
+  }
+
+  @Builder
+  sheetContent() {
+    Column() {
+      Scroll() {
+        Column() {
+          this.content()
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 6, bottom: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .align(Alignment.Top)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.sheetColor())
   }
 
   build() {
-    if (this.visible) {
-      Stack({ alignContent: Alignment.Bottom }) {
-        // scrim
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor(this.theme.colors.scrim)
-          .onClick(() => {
-            this.close();
-          })
-
-        // sheet panel
-        Column() {
-          if (this.showHandle) {
-            Row()
-              .width(36)
-              .height(5)
-              .borderRadius(2.5)
-              .backgroundColor(this.theme.colors.outlineVariant)
-              .margin({ top: 8, bottom: 4 })
-          }
-          if (this.title !== '') {
-            Row() {
-              Row() {
-                Glyph({ icon: $r('app.media.ic_close'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
-              }
-              .width(36)
-              .height(36)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(18)
-              .onClick(() => {
-                this.close();
-              })
-              Text(this.title)
-                .fontSize(this.theme.scaled(ThemeType.HEADLINE))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
-                .textAlign(TextAlign.Center)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Row()
-                .width(36)
-                .height(36)
-            }
-            .width('100%')
-            .height(52)
-            .padding({ left: 10, right: 10 })
-            .alignItems(VerticalAlign.Center)
-          }
-          Scroll() {
-            Column() {
-              this.content()
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, bottom: 24 })
-          }
-          .scrollBar(BarState.Off)
-          .constraintSize({ maxHeight: '100%' })
+    // The sheet attaches to this invisible 1vp anchor; the overlay is rendered
+    // by the window in the system modal layer, above the page. The anchor
+    // ignores hit testing so it never competes with page content.
+    Row()
+      .width(1)
+      .height(1)
+      .opacity(0)
+      .hitTestBehavior(HitTestMode.None)
+      .bindSheet($$this.visible, this.sheetContent, {
+        height: this.sheetHeight(),
+        dragBar: this.showHandle,
+        showClose: this.title !== '',
+        title: this.title !== '' ? { title: this.title } : undefined,
+        preferType: SheetType.BOTTOM,
+        maskColor: this.theme.colors.scrim,
+        enableOutsideInteractive: true,
+        onDisappear: () => {
+          this.visible = false;
         }
-        .width('100%')
-        .constraintSize({ maxHeight: this.maxHeightValue() })
-        .borderRadius({ topLeft: ThemeRadius.SHEET, topRight: ThemeRadius.SHEET })
-        .backgroundColor(this.theme.sheetColor())
-        .shadow({ radius: 24, color: '#26000000', offsetY: -4 })
-        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 220, curve: Curve.EaseOut }))
-      }
-      .width('100%')
-      .height('100%')
-      .transition(TransitionEffect.OPACITY.animation({ duration: 160 }))
-    }
+      })
   }
 }

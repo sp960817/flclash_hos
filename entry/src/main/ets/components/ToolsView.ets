@@ -22,7 +22,6 @@ import { Strings, K } from '../services/Strings';
 import { Card } from './common/Card';
 import { SectionHeader } from './common/SectionHeader';
 import { ListRow } from './common/ListRow';
-import { Glyph } from './common/Glyph';
 import { ToolsNav } from './tools/ToolsNav';
 
 export class ToolsViewParams {
@@ -135,32 +134,41 @@ struct ToolsViewBody {
       // Fixed header — the title and the 更多 entry stay reachable while the list scrolls.
       Row() {
         Text(this.params.title !== '' ? this.params.title : Strings.t(K.tools))
-          .fontSize(this.theme.scaled(26))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.theme.colors.onBackground)
+          .fontSize(this.theme.scaled(30))
+          .fontWeight(700)
+          .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
+          .letterSpacing(-0.5)
           .layoutWeight(1)
         if (this.params.moreTitle !== '') {
-          Row({ space: 4 }) {
-            Glyph({ icon: $r('app.media.ic_more'), iconSize: 20, tint: this.theme.colors.onPrimaryContainer })
-            Text(this.params.moreTitle)
-              .fontSize(this.theme.scaled(14))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onPrimaryContainer)
-              .fontFamily(this.theme.fontFamily)
+          Button({ type: ButtonType.Capsule, stateEffect: true }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.ellipsis_circle'))
+                .fontSize(20)
+                .fontColor([this.theme.colors.onPrimaryContainer])
+                .renderingStrategy(SymbolRenderingStrategy.MULTIPLE_OPACITY)
+              Text(this.params.moreTitle)
+                .fontSize(this.theme.scaled(14))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.theme.colors.onPrimaryContainer)
+                .fontFamily(this.theme.fontFamily)
+                .maxLines(1)
+            }
+            .padding({ left: 10, right: 14 })
+            .alignItems(VerticalAlign.Center)
           }
-          .height(36)
-          .padding({ left: 12, right: 14 })
-          .borderRadius(18)
+          .height(40)
+          .padding(0)
+          .borderRadius(20)
           .backgroundColor(this.theme.colors.primaryContainer)
-          .alignItems(VerticalAlign.Center)
+          .accessibilityText(this.params.moreTitle)
           .onClick(() => {
             this.params.onOpenMore();
           })
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 4 })
+      .padding({ left: 18, right: 14, top: 10, bottom: 6 })
       .alignItems(VerticalAlign.Center)
 
       Scroll() {
@@ -170,7 +178,7 @@ struct ToolsViewBody {
           this.section(Strings.t(K.other), this.otherRows())
         }
         .width('100%')
-        .padding({ bottom: 28 })
+        .padding({ bottom: this.theme.navFloating() ? 108 : 28 })
       }
       .width('100%')
       .layoutWeight(1)

@@ -1,7 +1,8 @@
 /**
- * Action button with FlClash-like variants: filled | tonal | outlined | text | destructive.
- * Filled: primary capsule with onPrimary label. Tonal: neutral gray capsule with primary label
- * (iOS gray button), never a tonal container fill. Outline only stays for outlined/destructive.
+ * Action button built on HarmonyOS Button. Variants: filled | tonal |
+ * outlined | text | destructive. The native Button supplies pressed-state
+ * feedback, capsule shape and accessibility semantics; colours stay mapped to
+ * the FlClash palette.
  */
 import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
@@ -59,28 +60,39 @@ export struct ActionButton {
 
   @Builder
   labelBox() {
-    Row({ space: 8 }) {
-      if (this.icon !== null) {
-        Image(this.icon)
-          .width(18)
-          .height(18)
-          .fillColor(this.fg())
-          .objectFit(ImageFit.Contain)
+    Button({ type: ButtonType.Capsule, stateEffect: true }) {
+      Row({ space: 8 }) {
+        if (this.icon !== null) {
+          Image(this.icon)
+            .width(18)
+            .height(18)
+            .fillColor(this.fg())
+            .objectFit(ImageFit.Contain)
+        }
+        Text(this.label)
+          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.fg())
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      Text(this.label)
-        .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.fg())
-        .fontFamily(this.theme.fontFamily)
-        .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
     }
+    .type(ButtonType.Capsule)
+    .controlSize(ControlSize.NORMAL)
+    .buttonStyle(ButtonStyleMode.NORMAL)
     .height(44)
-    .justifyContent(FlexAlign.Center)
-    .padding({ left: 20, right: 20 })
+    .constraintSize({ minWidth: 44 })
+    .padding({ left: 20, right: 20, top: 0, bottom: 0 })
     .borderRadius(22)
     .backgroundColor(this.bg())
     .border({ width: this.strokeWidth(), color: this.strokeColor() })
-    .opacity(this.isEnabled ? 1 : 0.4)
+    .enabled(this.isEnabled)
+    .opacity(this.isEnabled ? 1 : 0.38)
+    .accessibilityText(this.label)
     .onClick(() => {
       this.click();
     })

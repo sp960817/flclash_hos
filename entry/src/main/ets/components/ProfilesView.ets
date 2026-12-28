@@ -27,6 +27,7 @@ import { BottomSheet } from './common/Sheet';
 import { AppDialog } from './common/Dialog';
 import { Glyph } from './common/Glyph';
 import { ActionButton } from './common/ActionButton';
+import { HeaderAction } from './common/HeaderAction';
 
 @Component
 export struct ProfilesView {
@@ -254,50 +255,46 @@ export struct ProfilesView {
   }
 
   @Builder
-  iconButton(icon: Resource, tint: string, onTap: () => void) {
-    Row() {
-      Glyph({ icon: icon, iconSize: 22, tint: tint })
-    }
-    .width(40)
-    .height(40)
-    .borderRadius(20)
-    .justifyContent(FlexAlign.Center)
-    .onClick(() => {
-      onTap();
-    })
-  }
-
-  @Builder
   header() {
-    Row({ space: 4 }) {
+    Row({ space: 8 }) {
       Text(Strings.t(K.profiles))
-        .fontSize(this.theme.scaled(24))
-        .fontWeight(FontWeight.Bold)
+        .fontSize(this.theme.scaled(28))
+        .fontWeight(700)
         .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .letterSpacing(-0.4)
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.cards.length > 0) {
-        this.iconButton($r('app.media.ic_sort'), this.busy ? this.theme.colors.outline : this.theme.colors.onSurfaceVariant, () => {
-          if (!this.busy && this.cards.length > 0) {
+        HeaderAction({
+          symbol: $r('sys.symbol.arrow_up_and_down_square_portrait'),
+          label: Strings.t(K.profilesSort),
+          tone: 'tonal',
+          isEnabled: !this.busy,
+          buttonSize: 40,
+          onTap: () => {
             this.sortVisible = true;
           }
         })
       }
-      this.iconButton($r('app.media.ic_resources'), this.theme.colors.onSurfaceVariant, () => {
-        ProfileNav.open('profile_resources', '');
+      HeaderAction({
+        symbol: $r('sys.symbol.externaldrive'),
+        label: Strings.t(K.resources),
+        tone: 'tonal',
+        buttonSize: 40,
+        onTap: () => {
+          ProfileNav.open('profile_resources', '');
+        }
       })
-      Row() {
-        Glyph({ icon: $r('app.media.ic_add'), iconSize: 22, tint: this.theme.colors.onPrimary })
-      }
-      .width(40)
-      .height(40)
-      .borderRadius(20)
-      .justifyContent(FlexAlign.Center)
-      .backgroundColor(this.theme.colors.primary)
-      .onClick(() => {
-        this.addVisible = true;
+      HeaderAction({
+        symbol: $r('sys.symbol.plus'),
+        label: Strings.t(K.addProfile),
+        tone: 'primary',
+        buttonSize: 40,
+        onTap: () => {
+          this.addVisible = true;
+        }
       })
     }
     .width('100%')
@@ -454,7 +451,7 @@ export struct ProfilesView {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+      .padding({ left: 16, right: 16, top: 4, bottom: this.theme.navFloating() ? 108 : 28 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')

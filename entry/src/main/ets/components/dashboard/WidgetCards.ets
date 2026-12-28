@@ -221,17 +221,17 @@ export struct StatusCard {
           .alignItems(VerticalAlign.Center)
           Blank()
           if (!this.preview) {
-            Row() {
-              Image($r('app.media.ic_settings'))
-                .width(18)
-                .height(18)
-                .fillColor(this.theme.colors.onSurfaceVariant)
-                .objectFit(ImageFit.Contain)
+            Button({ type: ButtonType.Circle, stateEffect: true }) {
+              SymbolGlyph($r('sys.symbol.gearshape'))
+                .fontSize(20)
+                .fontWeight(FontWeight.Regular)
+                .fontColor([this.theme.colors.onSurfaceVariant])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
             }
-            .width(32)
-            .height(32)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(16)
+            .width(36)
+            .height(36)
+            .padding(0)
+            .backgroundColor('#00000000')
             .accessibilityText(Strings.t(K.statusCardSettings))
             .onClick(() => {
               this.onOpenStatusSettings();
@@ -354,10 +354,15 @@ export struct StatusCard {
                 .height(28)
                 .color(this.theme.colors.onPrimary)
             } else {
-              Text(this.canStop() ? '■' : '▶')
-                .fontSize(this.cardStyle === 'bloom' ? 28 : 26)
-                .fontColor(this.theme.colors.onPrimary)
-                .fontFamily(this.theme.fontFamily)
+              SymbolGlyph(this.canStop() ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                .fontSize(this.canStop() ? 34 : 38)
+                .fontWeight(FontWeight.Medium)
+                // A filled accent button reads best with the system-style white
+                // glyph; the palette's onPrimary can resolve to black for a
+                // bright red seed and makes the control look heavy.
+                .fontColor(['#FFFFFFFF'])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                .offset({ x: this.canStop() ? 0 : 2, y: 0 })
             }
           }
           .width(this.cardStyle === 'bloom' ? 100 : 88)

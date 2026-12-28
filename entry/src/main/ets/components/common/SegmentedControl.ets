@@ -1,11 +1,16 @@
 /**
  * Segmented control (single choice among 2-4 options) and wrapping choice
- * chips (single or multi select).
- *
- * Segmented control follows FlClash's prism_ui sizing: 44 high, 4 inset,
- * 15 pt labels, 36 high thumb (radius 18), capsule track (radius 22), thumb
- * solid primary with onPrimary labels.
+ * chips (single or multi select). The single-choice control uses the official
+ * CapsuleSegmentButtonV2 component and maps its system styling to the app
+ * palette; the wrapping multi-select chips remain a compact custom control.
  */
+import {
+  CapsuleSegmentButtonV2,
+  ColorMetrics,
+  LengthMetrics,
+  SegmentButtonV2ItemOptions,
+  SegmentButtonV2Items
+} from '@kit.ArkUI';
 import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
 /** options: display labels; values: stable keys sent back through onSelect. */
@@ -22,37 +27,52 @@ export struct SegmentedControl {
     return index < this.values.length ? this.values[index] : this.options[index];
   }
 
-  build() {
-    Row() {
-      ForEach(this.options, (label: string, index: number) => {
-        Row() {
-          Text(label)
-            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
-            .fontWeight(this.valueAt(index) === this.selected ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.valueAt(index) === this.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
-            .textAlign(TextAlign.Center)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .height(36)
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(18)
-        .backgroundColor(this.valueAt(index) === this.selected ? this.theme.colors.primary : '#00000000')
-        .onClick(() => {
-          this.onSelect(this.valueAt(index));
-        })
-      }, (label: string, index: number) => {
-        return this.valueAt(index) + ':' + index;
-      })
+  private selectedIndex(): number {
+    for (let i = 0; i < this.options.length; i++) {
+      if (this.valueAt(i) === this.selected) {
+        return i;
+      }
     }
-    .width('100%')
-    .height(44)
-    .padding(4)
-    .borderRadius(22)
-    .backgroundColor(this.theme.colors.surfaceContainer)
+    return 0;
+  }
+
+  private items(): SegmentButtonV2Items {
+    const list: SegmentButtonV2ItemOptions[] = [];
+    for (let i = 0; i < this.options.length; i++) {
+      const item: SegmentButtonV2ItemOptions = {
+        text: this.options[i]
+      };
+      list.push(item);
+    }
+    return new SegmentButtonV2Items(list);
+  }
+
+  build() {
+    CapsuleSegmentButtonV2({
+      items: this.items(),
+      selectedIndex: this.selectedIndex(),
+      $selectedIndex: (index: number) => {
+        if (index >= 0 && index < this.options.length) {
+          this.onSelect(this.valueAt(index));
+        }
+      },
+      itemSpace: LengthMetrics.vp(4),
+      itemMinHeight: LengthMetrics.vp(36),
+      buttonMinHeight: LengthMetrics.vp(44),
+      buttonBorderRadius: LengthMetrics.vp(22),
+      itemBorderRadius: LengthMetrics.vp(18),
+      buttonPadding: LengthMetrics.vp(4),
+      buttonBackgroundColor: ColorMetrics.resourceColor(this.theme.colors.surfaceContainer),
+      itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.theme.colors.primary),
+      itemFontColor: ColorMetrics.resourceColor(this.theme.colors.onSurface),
+      itemSelectedFontColor: ColorMetrics.resourceColor(this.theme.colors.onPrimary),
+      itemFontSize: LengthMetrics.fp(this.theme.scaled(ThemeType.SUBHEADLINE)),
+      itemSelectedFontSize: LengthMetrics.fp(this.theme.scaled(ThemeType.SUBHEADLINE)),
+      itemFontWeight: FontWeight.Normal,
+      itemSelectedFontWeight: FontWeight.Medium,
+      enableStateAnimation: true
+    })
+      .width('100%')
   }
 }
 

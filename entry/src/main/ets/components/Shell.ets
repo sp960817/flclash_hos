@@ -1,15 +1,16 @@
 /**
- * App shell (FlClash v0.9.7 mobile layout):
- *   bottom navigation: Dashboard / Proxies / Profiles / Tools
+ * HarmonyOS app shell for the FlClash v0.9.7 information architecture:
+ *   four primary destinations: Dashboard / Proxies / Profiles / Tools
  *   More sheet (from Tools): Requests / Resources / Logs / Usage
- *   sub-page stack: sub-pages push as full screens with a back bar
+ *   pushed sub-pages managed by Navigation / NavDestination
  *
- * Navigation style (floating pill / docked bar) and tab animation (slide /
- * fade) follow the ThemeSnapshot. Sub-page bodies come from
- * services/SubPageRegistry.ets (route id -> WrappedBuilder).
+ * UI plumbing uses official ArkUI components: Tabs (with the API 26 floating
+ * bar mode), SymbolGlyph, Navigation and NavDestination. The palette, text
+ * scale and navigation-style preferences still come from ThemeSnapshot.
  */
 import { common } from '@kit.AbilityKit';
-import { ThemeManager, ThemeSnapshot, ThemeType } from '../services/ThemeManager';
+import { uiMaterial, window } from '@kit.ArkUI';
+import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { SubPageArg, SubPageEntry, SubPageRegistry } from '../services/SubPageRegistry';
 import { registerBuiltInPages } from './SubPageBuilders';
@@ -23,8 +24,8 @@ import { DashboardView } from './DashboardView';
 import { ProxiesView } from './ProxiesView';
 import { ProfilesView } from './ProfilesView';
 import { RouteBack } from './profiles/RouteHost';
-import { Glyph } from './common/Glyph';
 import { EmptyState } from './common/EmptyState';
+import { applyWindowChrome, enableImmersiveWindow } from '../services/WindowChrome';
 
 /** Lets the @Entry page forward the system back gesture to the active shell. */
 export class ShellBack {
@@ -45,32 +46,40 @@ export class ShellBack {
 class TabItem {
   key: string = '';
   label: string = '';
-  icon: Resource;
+  symbol: Resource;
 
-  constructor(key: string, label: string, icon: Resource) {
+  constructor(key: string, label: string, symbol: Resource) {
     this.key = key;
     this.label = label;
-    this.icon = icon;
+    this.symbol = symbol;
   }
 }
 
 @Component
 export struct Shell {
-  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('theme') @Watch('onThemeChanged') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
-  @State activeTab: string = 'dashboard';
+  @State activeTabIndex: number = 0;
   @State moreVisible: boolean = false;
-  @State stack: SubPageArg[] = [];
+  /** Live system insets (vp): top offsets page content, bottom offsets only
+   * the floating dock while scroll content continues behind the indicator. */
+  @State topInsetVp: number = 0;
+  @State bottomInsetVp: number = 0;
   /** First-run disclaimer gate (FlClash `_handlerDisclaimer`): true until accepted. */
   @State needsConsent: boolean = false;
+  private tabsController: TabsController = new TabsController();
+  private navStack: NavPathStack = new NavPathStack();
   private bootAttempts: number = 0;
+  private mainWindow: window.Window | null = null;
+  private avoidCallback: ((options: window.AvoidAreaOptions) => void) | null = null;
 
   aboutToAppear(): void {
     this.bootTheme();
+    this.syncWindowChrome();
     registerBuiltInPages();
     registerAppSubPages();
     // WS9 pages push through ToolsNav (About → Check update, …): bind it to the
-    // shell stack so pushes from nested pages reach the real sub-page stack.
+    // shell's Navigation stack so nested pushes reach the real sub-page stack.
     ToolsNav.setHandler((route: string) => {
       this.push(route);
     });
@@ -80,11 +89,82 @@ export struct Shell {
   aboutToDisappear(): void {
     ToolsNav.setHandler(null);
     ShellBack.set(null);
+    if (this.mainWindow !== null && this.avoidCallback !== null) {
+      try {
+        this.mainWindow.off('avoidAreaChange', this.avoidCallback);
+      } catch (err) {
+        // window already gone
+      }
+    }
+    this.avoidCallback = null;
+    this.mainWindow = null;
+  }
+
+  onThemeChanged(): void {
+    this.syncWindowChrome();
+  }
+
+  private syncWindowChrome(): void {
+    const host: common.Context | undefined = this.getUIContext().getHostContext();
+    if (host === undefined) {
+      return;
+    }
+    window.getLastWindow(host).then((win: window.Window) => {
+      this.mainWindow = win;
+      enableImmersiveWindow(win).then(() => {
+        applyWindowChrome(win, this.theme.isDark);
+        this.updateWindowInsets(win);
+        this.watchAvoidArea(win);
+      });
+    }).catch(() => {
+      // The ability applies the initial chrome; preview windows may not have one.
+    });
+  }
+
+  private updateWindowInsets(win: window.Window): void {
+    try {
+      const system: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+      let bottomPx: number = system.bottomRect.height;
+      try {
+        const indicator: window.AvoidArea =
+          win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+        if (indicator.bottomRect.height > bottomPx) {
+          bottomPx = indicator.bottomRect.height;
+        }
+      } catch (err) {
+        // navigation-indicator query is unavailable on some form factors
+      }
+      const topVp: number = this.getUIContext().px2vp(system.topRect.height);
+      const bottomVp: number = this.getUIContext().px2vp(bottomPx);
+      if (Math.abs(this.topInsetVp - topVp) > 0.5) {
+        this.topInsetVp = topVp;
+      }
+      if (Math.abs(this.bottomInsetVp - bottomVp) > 0.5) {
+        this.bottomInsetVp = bottomVp;
+      }
+    } catch (err) {
+      // keep previous insets
+    }
+  }
+
+  private watchAvoidArea(win: window.Window): void {
+    if (this.avoidCallback !== null) {
+      return;
+    }
+    this.avoidCallback = (_options: window.AvoidAreaOptions) => {
+      this.updateWindowInsets(win);
+    };
+    try {
+      win.on('avoidAreaChange', this.avoidCallback);
+    } catch (err) {
+      this.avoidCallback = null;
+    }
   }
 
   private bootTheme(): void {
     if (ThemeManager.get().isInitialized()) {
       this.refreshConsent();
+      this.onThemeChanged();
       return;
     }
     try {
@@ -94,8 +174,9 @@ export struct Shell {
       }
       ThemeManager.get().init(host.filesDir, host.getApplicationContext());
       this.refreshConsent();
+      this.onThemeChanged();
     } catch (err) {
-      // UI context not ready yet: retry shortly, keep defaults until then
+      // UI context not ready yet: retry shortly, keep defaults until then.
       this.bootAttempts++;
       if (this.bootAttempts <= 5) {
         setTimeout(() => {
@@ -111,9 +192,8 @@ export struct Shell {
   }
 
   /**
-   * Declining the first-run gate exits the app, like FlClash's
-   * `handleExit()`: the shell is never revealed without consent. If the
-   * ability cannot be finished the gate simply stays up.
+   * Declining the first-run gate exits the app, like FlClash's `handleExit()`:
+   * the shell is never revealed without consent.
    */
   private declineConsent(): void {
     try {
@@ -127,7 +207,11 @@ export struct Shell {
     }
   }
 
-  /** System back: closes the More sheet, pops a sub-page, or returns to Dashboard. */
+  /**
+   * System back: closes the More sheet, pops a Navigation destination or
+   * returns to Dashboard. Navigation handles its own top destination first;
+   * Index.onBackPress reaches this for the root / overlay state.
+   */
   handleBack(): boolean {
     if (this.needsConsent) {
       return true;
@@ -136,18 +220,14 @@ export struct Shell {
       this.moreVisible = false;
       return true;
     }
-    // An embedded RouteHost (resources → rule_form / filter_form, scripts →
-    // editor, Profiles overlay …) closes first; editor pages call
-    // ShellBack.dispatch() on save/cancel and expect to land back on their
-    // host page, not to pop the whole shell sub-page.
     if (RouteBack.dispatch()) {
       return true;
     }
-    if (this.stack.length > 0) {
-      this.pop();
+    if (this.navStack.size() > 0) {
+      this.navStack.pop(true);
       return true;
     }
-    if (this.activeTab !== 'dashboard') {
+    if (this.activeTabIndex !== 0) {
       this.switchTab('dashboard');
       return true;
     }
@@ -156,10 +236,10 @@ export struct Shell {
 
   private tabs(): TabItem[] {
     return [
-      new TabItem('dashboard', Strings.t(K.dashboard), $r('app.media.ic_tab_dashboard')),
-      new TabItem('proxies', Strings.t(K.proxies), $r('app.media.ic_tab_proxies')),
-      new TabItem('profiles', Strings.t(K.profiles), $r('app.media.ic_tab_profiles')),
-      new TabItem('tools', Strings.t(K.tools), $r('app.media.ic_tab_tools'))
+      new TabItem('dashboard', Strings.t(K.dashboard), $r('sys.symbol.house')),
+      new TabItem('proxies', Strings.t(K.proxies), $r('sys.symbol.square_grid_2x2')),
+      new TabItem('profiles', Strings.t(K.profiles), $r('sys.symbol.doc_text')),
+      new TabItem('tools', Strings.t(K.tools), $r('sys.symbol.gearshape'))
     ];
   }
 
@@ -176,256 +256,279 @@ export struct Shell {
     return p;
   }
 
-  // ---- navigation ---------------------------------------------------------
+  private tabOrdinal(key: string): number {
+    if (key === 'proxies') {
+      return 1;
+    }
+    if (key === 'profiles') {
+      return 2;
+    }
+    if (key === 'tools') {
+      return 3;
+    }
+    return 0;
+  }
 
   private switchTab(key: string): void {
-    if (this.activeTab === key) {
+    const index: number = this.tabOrdinal(key);
+    if (index === this.activeTabIndex) {
       return;
     }
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
-      this.activeTab = key;
-    });
+    this.activeTabIndex = index;
+    this.tabsController.changeIndex(index);
   }
 
   private push(route: string, param: string = ''): void {
     if (route === '') {
       return;
     }
-    // Unknown ids still open a placeholder page (EmptyState "service coming
-    // soon", title = route id) instead of silently doing nothing — same
-    // degradation as WS3's RouteHost.missing().
-    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
-      this.stack.push(new SubPageArg(route, param));
+    // Unknown ids still open a placeholder NavDestination instead of failing.
+    this.navStack.pushPathByName(route, param, true);
+  }
+
+  private routeTitle(route: string): string {
+    const entry: SubPageEntry | null = SubPageRegistry.get().get(route);
+    return entry === null ? route : Strings.t(entry.titleKey);
+  }
+
+  /**
+   * API 26 immersive material is hardware-dependent. When unavailable (or
+   * when the user chooses "none"), the floating bar keeps a solid surface
+   * colour from the active palette instead of becoming transparent.
+   */
+  private glassOn(): boolean {
+    return this.theme.navFloating() && this.theme.liquidGlass !== 'none' &&
+      uiMaterial.isImmersiveMaterialSupported();
+  }
+
+  /** "none" (or a device without material support) keeps the floating
+   * geometry but paints a solid dock instead of API 26 system material. */
+  private solidFloating(): boolean {
+    return this.theme.navFloating() && !this.glassOn();
+  }
+
+  private floatingBarMaterial(): uiMaterial.ImmersiveMaterial {
+    return new uiMaterial.ImmersiveMaterial({
+      style: this.theme.liquidGlass === 'ultra'
+        ? uiMaterial.ImmersiveStyle.THICK
+        : uiMaterial.ImmersiveStyle.REGULAR,
+      materialColor: this.withAlpha(this.theme.colors.primaryContainer, '26'),
+      colorInvert: false,
+      applyShadow: true,
+      interactive: true,
+      lightEffect: {
+        color: this.withAlpha(this.theme.colors.primary, '66')
+      }
     });
   }
 
-  private pop(): void {
-    if (this.stack.length === 0) {
-      return;
+  /** Adds an ARGB alpha byte to a palette colour (#RRGGBB). */
+  private withAlpha(hex: string, alpha: string): string {
+    const clean: string = hex.charAt(0) === '#' ? hex.substring(1) : hex;
+    if (clean.length === 8) {
+      return '#' + alpha + clean.substring(2);
     }
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
-      this.stack = this.stack.slice(0, this.stack.length - 1);
-    });
-  }
-
-  private hasStack(): boolean {
-    return this.stack.length > 0;
-  }
-
-  private topArg(): SubPageArg {
-    return this.stack[this.stack.length - 1];
-  }
-
-  private topEntry(): SubPageEntry | null {
-    if (this.stack.length === 0) {
-      return null;
-    }
-    return SubPageRegistry.get().get(this.stack[this.stack.length - 1].route);
-  }
-
-  private topTitle(): string {
-    const entry: SubPageEntry | null = this.topEntry();
-    if (entry === null) {
-      return this.stack.length > 0 ? this.topArg().route : '';
-    }
-    return Strings.t(entry.titleKey);
-  }
-
-  private tabEffect(): TransitionEffect {
-    if (this.theme.tabAnimation === 'slide') {
-      return TransitionEffect.translate({ x: '6%', y: 0 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 180, curve: Curve.EaseOut });
-    }
-    return TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut });
+    return '#' + alpha + clean;
   }
 
   // ---- builders -----------------------------------------------------------
 
-  /** Neutral platter behind the selected destination, one step off the dock fill. */
-  private platterColor(): string {
-    return this.theme.colors.surfaceContainer;
+  @Builder
+  tabVisual(item: TabItem, index: number) {
+    // HarmonyOS system apps style bottom navigation as one material surface:
+    // the selected destination is expressed by accent colour + weight on the
+    // icon AND label together. There is no per-item colour block behind the
+    // icon, which would visually split the icon from its label.
+    Stack() {
+      SymbolGlyph(item.symbol)
+        .fontSize(20)
+        .fontWeight(this.activeTabIndex === index ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor([
+          this.activeTabIndex === index ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant
+        ])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.activeTabIndex === index)
+    }
+    .width(40)
+    .height(22)
+
+    Text(item.label)
+      .fontSize(this.theme.scaled(9))
+      .fontWeight(this.activeTabIndex === index ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.activeTabIndex === index ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .lineHeight(10)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
   }
 
   @Builder
-  tabItem(item: TabItem) {
-    Column({ space: 2 }) {
-      Glyph({
-        icon: item.icon,
-        iconSize: 22,
-        tint: this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant
-      })
-      Text(item.label)
-        .fontSize(10)
-        .fontWeight(this.activeTab === item.key ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.activeTab === item.key ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .lineHeight(12)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+  tabBarItem(item: TabItem, index: number) {
+    Column({ space: 1 }) {
+      this.tabVisual(item, index)
     }
-    .layoutWeight(1)
-    .height(54)
+    .width('100%')
+    .height(44)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .borderRadius(20)
-    .backgroundColor(this.activeTab === item.key ? this.platterColor() : '#00000000')
+    .accessibilityText(item.label)
+    .accessibilitySelected(this.activeTabIndex === index)
     .onClick(() => {
       this.switchTab(item.key);
     })
   }
 
   @Builder
-  tabBody() {
-    if (this.activeTab === 'dashboard') {
-      Stack() {
-        DashboardView()
-      }
-      .width('100%')
-      .height('100%')
-      .transition(this.tabEffect())
-    } else if (this.activeTab === 'proxies') {
-      Stack() {
-        ProxiesView()
-      }
-      .width('100%')
-      .height('100%')
-      .transition(this.tabEffect())
-    } else if (this.activeTab === 'profiles') {
-      Stack() {
-        ProfilesView()
-      }
-      .width('100%')
-      .height('100%')
-      .transition(this.tabEffect())
+  solidDockItem(item: TabItem, index: number) {
+    Column({ space: 1 }) {
+      this.tabVisual(item, index)
+    }
+    .layoutWeight(1)
+    .height(44)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .accessibilityText(item.label)
+    .accessibilitySelected(this.activeTabIndex === index)
+    .onClick(() => {
+      this.switchTab(item.key);
+    })
+  }
+
+  @Builder
+  tabBody(key: string) {
+    if (key === 'dashboard') {
+      DashboardView()
+    } else if (key === 'proxies') {
+      ProxiesView()
+    } else if (key === 'profiles') {
+      ProfilesView()
     } else {
-      Stack() {
-        ToolsView(this.toolsParams())
-      }
-      .width('100%')
-      .height('100%')
-      .transition(this.tabEffect())
+      ToolsView(this.toolsParams())
     }
   }
 
   @Builder
-  navBar() {
-    if (this.theme.navFloating()) {
-      Column() {
-        Row() {
-          ForEach(this.tabs(), (item: TabItem) => {
-            this.tabItem(item)
-          }, (item: TabItem) => item.key)
-        }
-        .width('100%')
-        .height(62)
-        .padding({ left: 4, right: 4 })
-        .borderRadius(31)
-        .backgroundColor(this.theme.floatingColor())
-        .shadow({
-          radius: 20,
-          color: this.theme.isDark ? '#33000000' : '#1F000000',
-          offsetY: 6
-        })
-        .alignItems(VerticalAlign.Center)
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 4, bottom: 10 })
-    } else {
-      Row() {
-        ForEach(this.tabs(), (item: TabItem) => {
-          this.tabItem(item)
+  mainTabs() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Tabs({
+        barPosition: BarPosition.End,
+        index: this.activeTabIndex,
+        controller: this.tabsController
+      }) {
+        ForEach(this.tabs(), (item: TabItem, index: number) => {
+          TabContent() {
+            this.tabBody(item.key)
+          }
+          .tabBar(this.tabBarItem(item, index))
         }, (item: TabItem) => item.key)
       }
       .width('100%')
-      .height(62)
-      .padding({ left: 6, right: 6 })
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(this.theme.floatingColor())
+      .height('100%')
+      .vertical(false)
+      .scrollable(false)
+      // API 26 floating style requires all three: End position, horizontal
+      // orientation and barOverlap(true). The material path uses the native
+      // floating bar; the solid fallback hides that bar and paints a custom
+      // rounded dock over the same content area.
+      .barOverlap(this.glassOn())
+      .barMode(BarMode.Fixed)
+      .barHeight(this.solidFloating() ? 0 : 50)
+      .barBackgroundColor(this.glassOn() ? '#00000000' : this.theme.floatingColor())
+      .barFloatingStyle(this.glassOn() ? {
+        barWidth: {
+          smallBarWidth: 288,
+          mediumBarWidth: 320,
+          largeBarWidth: 352
+        },
+        barSideMargin: 14,
+        // Full-screen layout ends at the physical screen edge. Keep the dock
+        // above the live gesture-indicator area; page content continues all
+        // the way down behind the indicator with no extra mask or strip.
+        barBottomMargin: this.bottomInsetVp + 10,
+        // Floating Tabs ships with a default white/black bottom gradient
+        // mask. It spans the whole width and reads as a separate strip over
+        // the page, so disable it explicitly (transparent + zero height).
+        maskColor: '#00000000',
+        maskHeight: 0,
+        adaptToHandedness: false,
+        systemMaterial: this.floatingBarMaterial()
+      } : undefined)
+      .animationDuration(this.theme.tabAnimation === 'slide' ? 240 : 180)
+      .onChange((index: number) => {
+        this.activeTabIndex = index;
+      })
+      .backgroundColor(this.theme.colors.background)
+
+      if (this.solidFloating()) {
+        this.solidDock()
+      }
     }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
-  subPageBody(entry: SubPageEntry) {
-    if (entry.builder !== null) {
-      entry.builder.builder(this.topArg())
+  solidDock() {
+    Column() {
+      Row() {
+        ForEach(this.tabs(), (item: TabItem, index: number) => {
+          this.solidDockItem(item, index)
+        }, (item: TabItem) => item.key)
+      }
+      .width('100%')
+      .height(50)
+      .padding({ left: 4, right: 4 })
+      .borderRadius(25)
+      .backgroundColor(this.theme.floatingColor())
+      .shadow({
+        radius: 18,
+        color: this.withAlpha(this.theme.colors.primary, this.theme.isDark ? '33' : '26'),
+        offsetY: 5
+      })
+      .clip(true)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('80%')
+    .padding({ bottom: this.bottomInsetVp + 10 })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  subPageBody(route: string, param: string) {
+    if (SubPageRegistry.get().get(route) !== null &&
+      (SubPageRegistry.get().get(route) as SubPageEntry).builder !== null) {
+      ((SubPageRegistry.get().get(route) as SubPageEntry).builder as WrappedBuilder<[SubPageArg]>)
+        .builder(new SubPageArg(route, param))
     } else {
       EmptyState({
-        title: Strings.t(entry.titleKey),
+        title: this.routeTitle(route),
         description: Strings.t(K.serviceComingSoon)
       })
     }
   }
 
   @Builder
-  subPage() {
-    Column() {
-      Row() {
-        Row() {
-          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
-        }
-        .width(44)
-        .height(44)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(22)
-        .backgroundColor(this.theme.floatingColor())
-        .shadow({
-          radius: 10,
-          color: this.theme.isDark ? '#26000000' : '#14000000',
-          offsetY: 2
-        })
-        .onClick(() => {
-          if (!RouteBack.dispatch()) {
-            this.pop();
-          }
-        })
-
-        Text(this.topTitle())
-          .fontSize(this.theme.scaled(ThemeType.HEADLINE))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 8, right: 8 })
-
-        Row()
-          .width(44)
-          .height(44)
-      }
-      .width('100%')
-      .height(54)
-      .padding({ left: 8, right: 8 })
-      .alignItems(VerticalAlign.Center)
-
-      Stack() {
-        if (this.topEntry() !== null) {
-          this.subPageBody(this.topEntry() as SubPageEntry)
-        } else if (this.stack.length > 0) {
-          EmptyState({
-            title: this.topArg().route,
-            description: Strings.t(K.serviceComingSoon)
-          })
-        }
-      }
-      .width('100%')
-      .layoutWeight(1)
+  destinationBuilder(route: string, param: Object) {
+    NavDestination() {
+      this.subPageBody(route, typeof param === 'string' ? param : '')
     }
-    .width('100%')
-    .height('100%')
+    .title(this.routeTitle(route), {
+      backgroundColor: this.theme.colors.background,
+      barStyle: BarStyle.STANDARD
+    })
+    .backButtonIcon($r('sys.symbol.chevron_backward'))
     .backgroundColor(this.theme.colors.background)
-    .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
+    .onBackPressed(() => {
+      // Embedded editors/resource hosts close first; returning false lets
+      // Navigation pop this destination normally.
+      return RouteBack.dispatch();
+    })
   }
 
   build() {
     if (this.needsConsent) {
       // First-run disclaimer gate (D-2, FlClash `_handlerDisclaimer`): nothing
-      // of the shell is mounted until the current DISCLAIMER_VERSION is
-      // accepted. Agree goes through the restatement dialog inside
-      // DisclaimerPage; Decline exits the app.
+      // of the shell is mounted until the current DISCLAIMER_VERSION is accepted.
       Stack() {
         DisclaimerPage({
           requireConsent: true,
@@ -441,35 +544,36 @@ export struct Shell {
       .width('100%')
       .height('100%')
       .backgroundColor(this.theme.colors.background)
+      .padding({ top: this.topInsetVp })
     } else {
       Stack() {
-        Column() {
+        Navigation(this.navStack) {
           Stack() {
-            this.tabBody()
+            this.mainTabs()
+
+            MoreSheet({
+              visible: $moreVisible,
+              onSelect: (route: string) => {
+                this.push(route);
+              }
+            })
           }
           .width('100%')
-          .layoutWeight(1)
-
-          this.navBar()
+          .height('100%')
         }
+        .mode(NavigationMode.Stack)
+        .hideTitleBar(true)
+        .hideBackButton(true)
+        .hideToolBar(true)
+        .navDestination(this.destinationBuilder)
         .width('100%')
         .height('100%')
         .backgroundColor(this.theme.colors.background)
-
-        if (this.hasStack()) {
-          this.subPage()
-        }
-
-        MoreSheet({
-          visible: $moreVisible,
-          onSelect: (route: string) => {
-            this.push(route);
-          }
-        })
       }
       .width('100%')
       .height('100%')
       .backgroundColor(this.theme.colors.background)
+      .padding({ top: this.topInsetVp })
     }
   }
 }

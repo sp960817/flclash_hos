@@ -24,8 +24,9 @@
  * $r('app.color.*') keep the static seed (#F44847) until rewritten on the kit.
  *
  * Honest notes on cosmetic-only FlClash knobs:
- *  - liquidGlass (none/standard/ultra), sidebarBlur: desktop-only in FlClash;
- *    stored and exposed, no runtime effect on HarmonyOS.
+ *  - liquidGlass (none/standard/ultra): drives the API 26 ImmersiveMaterial on
+ *    the floating tab bar in Shell; hardware without material support falls
+ *    back to the solid floating surface. sidebarBlur stays desktop-only.
  *  - filledPrefixIcons: stored and exposed; the kit ignores it unless a
  *    component opts in (no icon-font prefix set on HarmonyOS).
  *  - fontFamily: stored and applied by components/common/* via
@@ -64,7 +65,7 @@ export class ThemePrefs {
   colorStyle: string = 'vivid'; // vivid | tinted | soft | monochrome
   navigationBarStyle: string = 'floating'; // floating | docked
   tabAnimation: string = 'fade'; // slide | fade (FlClash default: fade)
-  liquidGlass: string = 'none'; // none | standard | ultra (stored only)
+  liquidGlass: string = 'none'; // none | standard | ultra (API 26 floating tab material)
   filledPrefixIcons: boolean = false;
   sidebarBlur: boolean = false; // stored only
   fontFamily: string = '';

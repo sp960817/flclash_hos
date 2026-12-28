@@ -48,7 +48,7 @@ export struct AppDialog {
 
   @Builder
   dialogButton(label: string, kind: string) {
-    Row() {
+    Button({ type: ButtonType.Capsule, stateEffect: true }) {
       Text(label)
         .fontSize(this.theme.scaled(ThemeType.BODY))
         .fontWeight(FontWeight.Medium)
@@ -62,9 +62,10 @@ export struct AppDialog {
     }
     .height(48)
     .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
+    .padding(0)
     .borderRadius(24)
     .backgroundColor(kind === 'confirm' && !this.destructive ? this.theme.colors.primary : this.grayFill())
+    .accessibilityText(label)
     .onClick(() => {
       if (kind === 'confirm') {
         this.confirm();

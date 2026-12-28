@@ -286,7 +286,7 @@ export struct ProxiesListView {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 14, right: 14, top: 6, bottom: 16 })
+    .padding({ left: 14, right: 14, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }

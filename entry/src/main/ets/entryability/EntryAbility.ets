@@ -2,6 +2,7 @@ import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { AppStore } from '../services/AppStore';
 import { installIntegrationHooks } from '../services/IntegrationHooks';
+import { applyWindowChrome, enableImmersiveWindow } from '../services/WindowChrome';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
@@ -34,6 +35,12 @@ export default class EntryAbility extends UIAbility {
       if (err.code) {
         return;
       }
+    });
+    windowStage.getMainWindow().then((mainWindow: window.Window) => {
+      enableImmersiveWindow(mainWindow);
+      applyWindowChrome(mainWindow, false);
+    }).catch(() => {
+      // The shell re-applies chrome once the UI context and theme are ready.
     });
   }
 }

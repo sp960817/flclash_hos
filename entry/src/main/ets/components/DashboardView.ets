@@ -56,6 +56,7 @@ import { IpQualityPage } from './dashboard/IpQualityPage';
 import { registerWs6Pages } from './dashboard/register';
 import { dashPage } from './dashboard/DashboardStyle';
 import { BottomSheet } from './common/Sheet';
+import { HeaderAction } from './common/HeaderAction';
 
 /**
  * Store notifications (traffic, logs, connections, engine events) arrive in
@@ -224,32 +225,26 @@ export struct DashboardView {
       Scroll() {
         Row() {
           Column({ space: 8 }) {
-            Row({ space: 4 }) {
+            Row({ space: 8 }) {
               Text(Strings.t(K.dashboard))
-                .fontSize(this.theme.scaled(26))
-                .fontWeight(FontWeight.Bold)
+                .fontSize(this.theme.scaled(30))
+                .fontWeight(700)
                 .fontColor(this.theme.colors.onBackground)
                 .fontFamily(this.theme.fontFamily)
+                .letterSpacing(-0.5)
                 .layoutWeight(1)
-              Row() {
-                Image($r('app.media.ic_edit'))
-                  .width(22)
-                  .height(22)
-                  .fillColor(this.theme.colors.onSurfaceVariant)
-                  .objectFit(ImageFit.Contain)
-              }
-              .width(40)
-              .height(40)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(20)
-              .accessibilityText(Strings.t(K.edit))
-              .onClick(() => {
+              HeaderAction({
+                symbol: $r('sys.symbol.square_and_pencil'),
+                label: Strings.t(K.edit),
+                tone: 'tonal',
+                onTap: () => {
                 this.editVisible = true;
+                }
               })
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
-            .padding({ top: 4, bottom: 4, right: 4 })
+            .padding({ top: 8, bottom: 6, left: 2, right: 2 })
 
             ForEach(this.slots, (id: string) => {
               Column() {
@@ -270,7 +265,9 @@ export struct DashboardView {
           }
           .width('100%')
           .constraintSize({ maxWidth: 560 })
-          .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+          // The floating Tabs bar overlaps scrolling content by design; keep
+          // enough tail padding so the final card can clear the dock.
+          .padding({ left: 16, right: 16, top: 6, bottom: this.theme.navFloating() ? 108 : 28 })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)

@@ -1,6 +1,7 @@
 /**
- * Search input: iOS 27 filled capsule — 44 high, 20 magnifier, body 17 text,
- * 20 clear glyph.
+ * Search input built on the HarmonyOS Search component. The native control
+ * provides the magnifier, editable text, keyboard submit/caret and the clear
+ * button; colours and typography remain tied to ThemeSnapshot.
  */
 import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
 
@@ -13,42 +14,42 @@ export struct SearchField {
   };
 
   build() {
-    Row({ space: 8 }) {
-      Image($r('app.media.ic_search'))
-        .width(20)
-        .height(20)
-        .fillColor(this.theme.colors.onSurfaceVariant)
-        .objectFit(ImageFit.Contain)
-      TextInput({ text: this.text, placeholder: this.placeholder })
-        .fontSize(this.theme.scaled(ThemeType.BODY))
-        .fontColor(this.theme.colors.onSurface)
-        .placeholderColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-        .backgroundColor('#00000000')
-        .padding({ left: 0, right: 0 })
-        .height(44)
-        .layoutWeight(1)
-        .onChange((value: string) => {
-          if (value !== this.text) {
-            this.onTextChange(value);
-          }
-        })
-      if (this.text !== '') {
-        Image($r('app.media.ic_close'))
-          .width(20)
-          .height(20)
-          .fillColor(this.theme.colors.onSurfaceVariant)
-          .objectFit(ImageFit.Contain)
-          .onClick(() => {
-            this.onTextChange('');
-          })
-      }
-    }
-    .width('100%')
-    .height(44)
-    .padding({ left: 12, right: 12 })
-    .borderRadius(22)
-    .backgroundColor(this.theme.colors.surfaceContainer)
-    .alignItems(VerticalAlign.Center)
+    Search({ value: this.text, placeholder: this.placeholder })
+      .width('100%')
+      .height(46)
+      .backgroundColor(this.theme.colors.surfaceContainer)
+      .borderRadius(23)
+      .fontColor(this.theme.colors.onSurface)
+      .textFont({
+        size: this.theme.scaled(ThemeType.BODY),
+        family: this.theme.fontFamily
+      })
+      .placeholderColor(this.theme.colors.onSurfaceVariant)
+      .placeholderFont({
+        size: this.theme.scaled(ThemeType.BODY),
+        family: this.theme.fontFamily
+      })
+      .searchIcon({
+        size: 20,
+        color: this.theme.colors.onSurfaceVariant
+      })
+      .cancelButton({
+        style: CancelButtonStyle.INPUT,
+        icon: {
+          size: 18,
+          color: this.theme.colors.onSurfaceVariant
+        }
+      })
+      .caretStyle({
+        width: 2,
+        color: this.theme.colors.primary
+      })
+      .enableKeyboardOnFocus(true)
+      .enableHapticFeedback(true)
+      .onChange((value: string) => {
+        if (value !== this.text) {
+          this.onTextChange(value);
+        }
+      })
   }
 }

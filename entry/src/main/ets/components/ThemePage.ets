@@ -9,8 +9,9 @@
  *   family, text scale (follow system / custom + preview + slider).
  *
  * HarmonyOS notes:
- *  - liquidGlass persists in ThemeManager prefs (same config key as FlClash)
- *    but has no ArkUI visual yet.
+ *  - liquidGlass now drives the API 26 immersive system material on the
+ *    floating bottom tab bar (standard → regular, ultra → ultra thick), with
+ *    a solid-surface fallback on devices without material support.
  *  - sidebarBlur is a desktop (macOS/Windows) item in FlClash: shown disabled
  *    with a platform hint; the pref stays in ThemeManager prefs.
  *  - filledPrefixIcons is live: ListRow's leading Glyph draws a filled 30 dp

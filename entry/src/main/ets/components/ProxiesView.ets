@@ -26,6 +26,7 @@ import {
 } from '../services/models/ProxyModels';
 import { EmptyState } from './common/EmptyState';
 import { SearchField } from './common/SearchField';
+import { HeaderAction } from './common/HeaderAction';
 import { ProxiesTabView } from './proxies/ProxiesTabView';
 import { ProxiesListView } from './proxies/ProxiesListView';
 import { ProxiesStyleSheet, ProxyDefinitionSheet, ProvidersSheet } from './proxies/ProxiesSheets';
@@ -108,91 +109,66 @@ export struct ProxiesView {
   }
 
   @Builder
-  headerIcon(icon: Resource, onTap: () => void) {
-    Row() {
-      Image(icon)
-        .width(20)
-        .height(20)
-        .fillColor(this.theme.colors.onSurfaceVariant)
-        .objectFit(ImageFit.Contain)
-    }
-    .width(40)
-    .height(40)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(20)
-    .backgroundColor(this.theme.colors.surfaceContainer)
-    .onClick(() => {
-      onTap();
-    })
-  }
-
-  /** Delay test action: compact tonal icon button (spinner while a batch runs). */
-  @Builder
-  delayButton() {
-    Row() {
-      if (this.delayRunning) {
-        LoadingProgress()
-          .width(18)
-          .height(18)
-          .color(this.theme.colors.primary)
-      } else {
-        Image($r('app.media.ic_bolt'))
-          .width(18)
-          .height(18)
-          .fillColor(this.theme.colors.primary)
-          .objectFit(ImageFit.Contain)
-      }
-    }
-    .width(40)
-    .height(40)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(20)
-    .backgroundColor(this.theme.colors.primaryContainer)
-    .accessibilityText(Strings.t(K.delayTest))
-    .onClick(() => {
-      if (this.delayRunning) {
-        return;
-      }
-      if (this.style.type === 'tab') {
-        this.ps.testGroup(this.ps.activeGroup);
-      } else {
-        this.ps.testAll();
-      }
-    })
-  }
-
-  @Builder
   header() {
     Row({ space: 8 }) {
       Text(Strings.t(K.proxies))
-        .fontSize(this.theme.scaled(26))
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.theme.colors.onBackground)
+        .fontSize(this.theme.scaled(28))
+        .fontWeight(700)
+        .fontColor(this.theme.colors.onSurface)
         .fontFamily(this.theme.fontFamily)
+        .letterSpacing(-0.4)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
 
-      this.headerIcon($r('app.media.ic_search'), () => {
-        this.toggleSearch();
+      HeaderAction({
+        symbol: this.searchOpen ? $r('sys.symbol.xmark') : $r('sys.symbol.magnifyingglass'),
+        label: Strings.t(K.search),
+        tone: this.searchOpen ? 'accent' : 'tonal',
+        buttonSize: 40,
+        onTap: () => {
+          this.toggleSearch();
+        }
       })
       // Official mobile app bar shows no delay action in list mode: each group
       // header owns its delay test there. In tab mode this tests the active
       // group (pull-to-refresh does the same).
       if (this.style.type === 'tab') {
-        this.delayButton()
+        HeaderAction({
+          symbol: $r('sys.symbol.bolt'),
+          label: Strings.t(K.delayTest),
+          tone: 'accent',
+          busy: this.delayRunning,
+          buttonSize: 40,
+          onTap: () => {
+            if (this.delayRunning) {
+              return;
+            }
+            this.ps.testGroup(this.ps.activeGroup);
+          }
+        })
       }
-      this.headerIcon($r('app.media.ic_resources'), () => {
-        this.providersVisible = true;
+      HeaderAction({
+        symbol: $r('sys.symbol.externaldrive'),
+        label: Strings.t(K.providers),
+        tone: 'tonal',
+        buttonSize: 40,
+        onTap: () => {
+          this.providersVisible = true;
+        }
       })
-      this.headerIcon($r('app.media.ic_more'), () => {
-        this.styleSheetVisible = true;
+      HeaderAction({
+        symbol: $r('sys.symbol.line_3_horizontal'),
+        label: Strings.t(K.style),
+        tone: 'tonal',
+        buttonSize: 40,
+        onTap: () => {
+          this.styleSheetVisible = true;
+        }
       })
     }
     .width('100%')
-    .padding({ left: 18, right: 12, top: 10, bottom: 6 })
+    .padding({ left: 18, right: 12, top: 10, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 
