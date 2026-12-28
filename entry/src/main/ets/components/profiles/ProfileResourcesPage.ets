@@ -47,6 +47,8 @@ export struct ProfileResourcesPage {
   @State subRoute: string = '';
   @State subParam: string = '';
   @State status: string = '';
+  @State ruleApplyError: string = '';
+  private ruleSaveVersion: number = 0;
   @State busy: string = '';
   @State providers: ProviderInfo[] = [];
   @State providersLoaded: boolean = false;
@@ -125,13 +127,25 @@ export struct ProfileResourcesPage {
           raw.push(rules[i].rawValue());
         }
         this.state.setAddedRules(profileId, raw);
-        this.status = Strings.t(K.addedRules) + ': ' + raw.length.toString();
-        // The added rules ride in the Recipe patch — re-apply the profile when it is the active one.
-        this.state.reapplyIfSelected(profileId).catch(() => {
-        });
+        this.ruleApplyError = '';
+        this.ruleSaveVersion++;
+        this.applyAddedRules(profileId, this.ruleSaveVersion);
       }
     });
     this.openRoute('rule_form', '');
+  }
+
+  private async applyAddedRules(profileId: string, version: number): Promise<void> {
+    try {
+      const ok: boolean = await this.state.reapplyIfSelected(profileId);
+      if (!ok && version === this.ruleSaveVersion) {
+        this.ruleApplyError = this.state.lastError();
+      }
+    } catch (err) {
+      if (version === this.ruleSaveVersion) {
+        this.ruleApplyError = errorText(err) || this.state.lastError();
+      }
+    }
   }
 
   /** Prime FilterFormSession with the profile's filters and push 'filter_form'. */
@@ -321,6 +335,14 @@ export struct ProfileResourcesPage {
             this.openRuleForm();
           }
         })
+        if (this.ruleApplyError !== '') {
+          Text(Strings.t(K.applyNow) + ' · ' + Strings.t(K.error) + ': ' + this.ruleApplyError)
+            .fontSize(this.theme.scaled(13))
+            .fontColor(this.theme.colors.error)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .padding({ left: 4, right: 4, bottom: 8 })
+        }
         ListRow({
           title: Strings.t(K.script),
           icon: $r('app.media.ic_edit'),

@@ -1,6 +1,6 @@
 /**
  * Per-profile Extend page (`profile_override`, FlClash v0.9.7 `ExtendView`):
- * bound script, providers override, trustInbounds, the override patch currently
+ * bound script, provider cache, trustInbounds, the override patch currently
  * contributed by WS2's OverrideState (via RecipeHooks), the resulting Recipe
  * and "Apply now" (config.apply source.compose).
  */
@@ -61,7 +61,6 @@ export struct ProfileExtendPage {
     this.scriptPath = meta.scriptPath;
     this.scriptId = meta.scriptId;
     this.scripts = this.state.scripts.slice();
-    this.providersPath = meta.providersPath;
     this.refreshRecipe();
   }
 
@@ -108,6 +107,7 @@ export struct ProfileExtendPage {
       this.patchJson = '';
     }
     const options: RecipeOptions = this.state.recipeOptionsFor(item);
+    this.providersPath = options.providersPath;
     const recipe: Recipe = buildRecipeForProfile(item, options);
     let text: string = JSON.stringify(recipe.toJson(), null, 1);
     if (text.length > 2000) {
@@ -135,25 +135,6 @@ export struct ProfileExtendPage {
       return;
     }
     this.state.setScriptPath(this.profileId, path);
-    this.status = picked.name;
-    this.reload();
-  }
-
-  private async pickProviders(): Promise<void> {
-    const ctx: common.Context | undefined = this.hostContext();
-    if (ctx === undefined) {
-      return;
-    }
-    const picked: PickedFile | null = await pickAnyTextFile(ctx, ['YAML|.yaml,.yml']);
-    if (picked === null) {
-      return;
-    }
-    const path: string = saveAuxFile(this.state.filesDir, 'providers', picked.name, picked.content);
-    if (path === '') {
-      this.status = 'save failed';
-      return;
-    }
-    this.state.setProvidersPath(this.profileId, path);
     this.status = picked.name;
     this.reload();
   }
@@ -276,13 +257,13 @@ export struct ProfileExtendPage {
           this.reload();
         })
 
-        SectionHeader({ title: Strings.t(K.providers), inset: 4 })
-        this.fileRow(Strings.t(K.ruleProviders) + ' / ' + Strings.t(K.proxies), this.providersPath, () => {
-          this.pickProviders();
-        }, () => {
-          this.state.setProvidersPath(this.profileId, '');
-          this.reload();
-        })
+        SectionHeader({ title: Strings.t(K.providers) + ' · ' + Strings.t(K.cache), inset: 4 })
+        Text(this.providersPath !== '' ? this.providersPath : Strings.t(K.none))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+          .padding({ left: 4, right: 4, bottom: 8 })
 
         if (this.isUrl) {
           SwitchRow({
