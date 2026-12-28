@@ -1249,6 +1249,14 @@ export struct MitmCard {
     return cert.notAfter.substring(0, 10);
   }
 
+  private certFileName(): string {
+    const cert: MitmCertificateInfo | null = this.cert();
+    if (cert === null || cert.subject === '') {
+      return 'FlClash CA.crt';
+    }
+    return cert.subject + '.crt';
+  }
+
   build() {
     Column({ space: 0 }) {
       Row({ space: 8 }) {
@@ -1289,7 +1297,8 @@ export struct MitmCard {
           .margin({ top: 10 })
       } else {
         Column({ space: 6 }) {
-          Text(this.cert() !== null ? Strings.t(K.mitmCertificateSavedTip) : Strings.t(K.mitmModulesTurnedOff))
+          Text(this.cert() !== null ? Strings.t(K.mitmCertificateSavedTip, [this.certFileName()])
+            : Strings.t(K.mitmModulesTurnedOff))
             .fontSize(this.theme.scaled(14))
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
@@ -1305,7 +1314,7 @@ export struct MitmCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(Strings.t(K.mitmModuleSystemTip) + ': ' + this.inForceCount().toString() + '/'
+          Text(Strings.t(K.mitmModules) + ': ' + this.inForceCount().toString() + '/'
             + this.modules().length.toString())
             .fontSize(this.theme.scaled(12))
             .fontColor(this.theme.colors.onSurfaceVariant)

@@ -7,9 +7,10 @@
  * follow the app palette. Kept as pure functions so every dashboard card
  * shares one definition.
  *
- *   light: page = surfaceContainer, card = surface, tone = surfaceContainer,
- *          tone2 = surfaceContainerHigh (gray page, paper card, gray block)
- *   dark:  page = surface, card = surfaceContainer, tone = surfaceContainerHigh
+ * Roles map straight onto the ThemeColors surface ladder (the palette already
+ * handles light/dark brightness inversion):
+ *   page = background, card = surface, tone = surfaceContainer,
+ *   tone2 = surfaceContainerHigh.
  *
  * Mirrors `DashboardColors.of` / `DashboardCorner` / `DashboardShadows`.
  */
@@ -84,22 +85,22 @@ export function dashOnColor(hex: string): string {
   return luma > 0.6 ? '#101418' : '#FFFFFF';
 }
 
-/** DashboardColors.page (scaffold body / sheets in light = surfaceContainer). */
+/** DashboardColors.page — scaffold body (ui-shell role: background). */
 export function dashPage(theme: ThemeSnapshot): string {
-  return theme.isDark ? theme.colors.surface : theme.colors.surfaceContainer;
+  return theme.colors.background;
 }
 
-/** DashboardColors.card (cards: paper in light, surfaceContainer in dark). */
+/** DashboardColors.card — cards / grouped runs (ui-shell role: surface). */
 export function dashCard(theme: ThemeSnapshot): string {
-  return theme.isDark ? theme.colors.surfaceContainer : theme.colors.surface;
+  return theme.colors.surface;
 }
 
-/** DashboardColors.tone (a block one step off the card). */
+/** DashboardColors.tone — blocks inside a card (ui-shell role: surfaceContainer). */
 export function dashTone(theme: ThemeSnapshot): string {
-  return theme.isDark ? theme.colors.surfaceContainerHigh : theme.colors.surfaceContainer;
+  return theme.colors.surfaceContainer;
 }
 
-/** DashboardColors.tone2 (inset wells inside a block). */
+/** DashboardColors.tone2 — inset wells inside a block (ui-shell: surfaceContainerHigh). */
 export function dashTone2(theme: ThemeSnapshot): string {
   return theme.colors.surfaceContainerHigh;
 }
