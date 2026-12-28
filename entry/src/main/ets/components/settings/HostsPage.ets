@@ -58,11 +58,12 @@ export struct HostsPage {
   build() {
     Column() {
       Text('Recipe patch: {op:"merge", path:"/hosts", value:{domain:["ip", ...]}} · profile: ' + this.pid())
-        .fontSize(this.theme.scaled(12))
+        .fontSize(this.theme.scaled(13))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(17))
         .width('100%')
-        .padding({ left: 20, right: 20, top: 4, bottom: 6 })
+        .padding({ left: 20, right: 20, top: 12, bottom: 6 })
       Column() {
         FormFields({
           fields: this.fields,

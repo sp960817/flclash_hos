@@ -9,11 +9,9 @@ import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { SettingsState } from '../../services/state/SettingsState';
 import { DEFAULT_MIXED_PORT } from '../../services/models/ConfigModels';
-import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
-import { ListRow } from '../common/ListRow';
-import { FormRow } from '../common/FormRow';
 import { ActionButton } from '../common/ActionButton';
+import { SettingsSection, SettingsDivider, SettingsInputRow, SettingsInfoRow, SettingsLinkRow }
+  from './SettingsKit';
 
 @Component
 export struct PortPage {
@@ -82,40 +80,25 @@ export struct PortPage {
     await this.state.patch(p, 'mixedPort ' + DEFAULT_MIXED_PORT);
   }
 
-  @Builder
-  infoRow(label: string, value: string) {
-    Row() {
-      Text(label)
-        .fontSize(this.theme.scaled(14))
-        .fontColor(this.theme.colors.onSurface)
-        .fontFamily(this.theme.fontFamily)
-        .layoutWeight(1)
-      Text(value)
-        .fontSize(this.theme.scaled(13))
-        .fontColor(this.theme.colors.onSurfaceVariant)
-        .fontFamily(this.theme.fontFamily)
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
-    .alignItems(VerticalAlign.Center)
-  }
-
   build() {
     Scroll() {
-      Column({ space: 4 }) {
+      Column() {
         if (this.statusText !== '') {
           Text(this.statusText)
-            .fontSize(this.theme.scaled(12))
+            .fontSize(this.theme.scaled(13))
             .fontColor(this.state.lastError !== '' ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
             .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(17))
             .width('100%')
-            .padding({ left: 4, right: 4, top: 2 })
+            .padding({ left: 16, right: 16, top: 2 })
         }
 
-        SectionHeader({ title: Strings.t(K.mixedPort), caption: 'config.patch {mixedPort} (u16, 1–65535)' })
-        Card({ inset: 12 }) {
+        SettingsSection({
+          title: Strings.t(K.mixedPort),
+          footer: 'config.patch {mixedPort} (u16, 1–65535)'
+        }) {
           Column() {
-            FormRow({
+            SettingsInputRow({
               label: Strings.t(K.mixedPort),
               text: this.mixedDraft,
               placeholder: '7890',
@@ -125,6 +108,7 @@ export struct PortPage {
                 this.mixedDraft = v;
               }
             })
+            SettingsDivider()
             Row({ space: 8 }) {
               ActionButton({
                 label: Strings.t(K.reset),
@@ -145,21 +129,28 @@ export struct PortPage {
             }
             .width('100%')
             .justifyContent(FlexAlign.End)
-            .padding({ top: 4, bottom: 6 })
+            .padding({ left: 16, right: 16, top: 4, bottom: 12 })
           }
           .width('100%')
         }
 
-        SectionHeader({ title: Strings.t(K.portValue), caption: 'config.general · read-only (not in ConfigPatchParams)' })
-        Card({ inset: 12 }) {
+        SettingsSection({
+          title: Strings.t(K.portValue),
+          footer: 'config.general · read-only (not in ConfigPatchParams)'
+        }) {
           Column() {
-            this.infoRow('mixedPort', this.connected ? this.mixedPort.toString() : '--')
-            this.infoRow('port (HTTP)', this.connected ? this.port.toString() : '--')
-            this.infoRow('socksPort', this.connected ? this.socksPort.toString() : '--')
-            this.infoRow('redirPort', this.connected ? this.redirPort.toString() : '--')
-            this.infoRow('tproxyPort', this.connected ? this.tproxyPort.toString() : '--')
+            SettingsInfoRow({ title: 'mixedPort', value: this.connected ? this.mixedPort.toString() : '--' })
+            SettingsDivider()
+            SettingsInfoRow({ title: 'port (HTTP)', value: this.connected ? this.port.toString() : '--' })
+            SettingsDivider()
+            SettingsInfoRow({ title: 'socksPort', value: this.connected ? this.socksPort.toString() : '--' })
+            SettingsDivider()
+            SettingsInfoRow({ title: 'redirPort', value: this.connected ? this.redirPort.toString() : '--' })
+            SettingsDivider()
+            SettingsInfoRow({ title: 'tproxyPort', value: this.connected ? this.tproxyPort.toString() : '--' })
             if (!this.connected) {
-              ListRow({
+              SettingsDivider()
+              SettingsLinkRow({
                 title: 'config.general unavailable — core not connected',
                 showChevron: false,
                 disabled: true
@@ -170,7 +161,7 @@ export struct PortPage {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 28 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')

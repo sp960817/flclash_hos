@@ -30,19 +30,15 @@ import { SettingsState } from '../../services/state/SettingsState';
 import { OverrideState, OVERRIDE_DEFAULT_PROFILE } from '../../services/state/OverrideState';
 import { OverrideKeySpec, generalOverrideSpecs, DELAY_TEST_TIMEOUT_OPTIONS, corsPatchOf }
   from '../../services/models/ConfigModels';
-import { FormField } from '../form/FormTypes';
-import { FormFieldsInline } from '../form/FormFieldsInline';
+import { FormField, FIELD_SWITCH } from '../form/FormTypes';
 import { overrideFormField, overrideSpecTitle, overrideSpecHint, overrideValueOf, overrideDefaultValue }
   from './OverridePage';
 import { Ws2Nav } from './Ws2Nav';
-import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
-import { SwitchRow } from '../common/SwitchRow';
-import { ListRow } from '../common/ListRow';
-import { FormRow } from '../common/FormRow';
-import { SegmentedControl } from '../common/SegmentedControl';
-import { ActionButton } from '../common/ActionButton';
 import { BottomSheet } from '../common/Sheet';
+import { AppDialog } from '../common/Dialog';
+import { Glyph } from '../common/Glyph';
+import { SettingsSection, SettingsDivider, SettingsToggleRow, SettingsLinkRow, SettingsOptionRow,
+  SettingsActionRow, SettingsCheckRow, withAlpha } from './SettingsKit';
 
 function randomToken(len: number): string {
   const chars: string = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -68,6 +64,10 @@ export struct GeneralPage {
   @State authUsers: string = '';
   @State statusText: string = '';
   @State overrideSheet: boolean = false;
+  @State delaySheet: boolean = false;
+  @State inputDialog: boolean = false;
+  @State inputTarget: string = '';
+  @State inputValue: string = '';
   @State secretDraft: string = '';
   @State userDraft: string = '';
   @State passDraft: string = '';
@@ -212,23 +212,115 @@ export struct GeneralPage {
     this.state.patch(p, 'findProcessMode ' + (v ? 'always' : 'strict'));
   }
 
+  // ---- inline input dialog --------------------------------------------------
+
+  private openInput(target: string, initial: string): void {
+    this.inputTarget = target;
+    this.inputValue = initial;
+    this.inputDialog = true;
+  }
+
+  private findGeneralSpec(key: string): OverrideKeySpec | null {
+    const specs: OverrideKeySpec[] = generalOverrideSpecs();
+    for (let i = 0; i < specs.length; i++) {
+      if (specs[i].key === key) {
+        return specs[i];
+      }
+    }
+    return null;
+  }
+
+  private inputTitle(): string {
+    if (this.inputTarget === 'secret') {
+      return Strings.t(K.externalControllerSecret);
+    }
+    if (this.inputTarget === 'user') {
+      return Strings.t(K.account);
+    }
+    if (this.inputTarget === 'pass') {
+      return Strings.t(K.password);
+    }
+    const spec: OverrideKeySpec | null = this.findGeneralSpec('general.test-url');
+    return spec !== null ? overrideSpecTitle(spec) : 'Test URL';
+  }
+
+  private inputPlaceholder(): string {
+    if (this.inputTarget === 'secret') {
+      return 'secret';
+    }
+    if (this.inputTarget === 'user') {
+      return Strings.t(K.account);
+    }
+    if (this.inputTarget === 'pass') {
+      return Strings.t(K.password);
+    }
+    return 'https://www.gstatic.com/generate_204';
+  }
+
+  private confirmInput(): void {
+    if (this.inputTarget === 'secret') {
+      this.secretDraft = this.inputValue;
+      if (this.connected) {
+        this.applySecret();
+      }
+    } else if (this.inputTarget === 'user') {
+      this.userDraft = this.inputValue;
+      if (this.connected) {
+        this.applyAccount();
+      }
+    } else if (this.inputTarget === 'pass') {
+      this.passDraft = this.inputValue;
+      if (this.connected) {
+        this.applyPassword();
+      }
+    } else if (this.inputTarget === 'testurl') {
+      const spec: OverrideKeySpec | null = this.findGeneralSpec('general.test-url');
+      if (spec !== null) {
+        const f: FormField = overrideFormField(spec, this.inputValue);
+        f.text = this.inputValue.trim();
+        this.onOverrideChange(f);
+      }
+    }
+  }
+
   // ---- general override keys (FlClash `_generalOverrideSpec`) --------------
 
-  private overrideFields(): FormField[] {
+  private overrideBool(key: string): boolean {
+    return this.overrides.get(this.pid(), key) === true;
+  }
+
+  private overrideText(key: string): string {
+    const v: Object | null = this.overrides.get(this.pid(), key);
+    return v !== null && v !== undefined ? String(v) : '';
+  }
+
+  private pickedOverrideSpecs(): OverrideKeySpec[] {
     const specs: OverrideKeySpec[] = generalOverrideSpecs();
-    const out: FormField[] = [];
-    const pid: string = this.pid();
+    const out: OverrideKeySpec[] = [];
     for (let i = 0; i < specs.length; i++) {
-      const v: Object | null = this.overrides.get(pid, specs[i].key);
-      if (v !== null) {
-        out.push(overrideFormField(specs[i], v));
+      if (this.overrides.has(this.pid(), specs[i].key)) {
+        out.push(specs[i]);
       }
     }
     return out;
   }
 
-  private overridePicked(key: string): boolean {
-    return this.overrides.has(this.pid(), key);
+  private remainingOverrideSpecs(): OverrideKeySpec[] {
+    const specs: OverrideKeySpec[] = generalOverrideSpecs();
+    const out: OverrideKeySpec[] = [];
+    for (let i = 0; i < specs.length; i++) {
+      if (!this.overrides.has(this.pid(), specs[i].key)) {
+        out.push(specs[i]);
+      }
+    }
+    return out;
+  }
+
+  private overrideRowKey(spec: OverrideKeySpec): string {
+    if (spec.kind === FIELD_SWITCH) {
+      return spec.key + ':' + (this.overrideBool(spec.key) ? '1' : '0');
+    }
+    return spec.key + ':' + this.overrideText(spec.key);
   }
 
   /**
@@ -268,6 +360,12 @@ export struct GeneralPage {
     this.rev = this.rev + 1;
   }
 
+  private flipOverrideSwitch(spec: OverrideKeySpec, current: boolean): void {
+    const f: FormField = overrideFormField(spec, current);
+    f.boolValue = !current;
+    this.onOverrideChange(f);
+  }
+
   private delayIndex(): number {
     const cur: number = this.state.delayTestTimeout;
     for (let i = 0; i < DELAY_TEST_TIMEOUT_OPTIONS.length; i++) {
@@ -284,37 +382,41 @@ export struct GeneralPage {
   statusLine() {
     if (this.statusText !== '') {
       Text(this.statusText)
-        .fontSize(this.theme.scaled(12))
+        .fontSize(this.theme.scaled(13))
         .fontColor(this.state.lastError !== '' ? this.theme.colors.error : this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(17))
         .width('100%')
-        .padding({ left: 4, right: 4, top: 2, bottom: 0 })
+        .padding({ left: 16, right: 16, top: 2 })
     } else if (!this.connected) {
       // Friendly state while the core has no applied config / is not connected
       // (instead of the raw RPC error `conflict: config.apply has not run`).
       Text(Strings.t(K.coreDisconnected))
-        .fontSize(this.theme.scaled(12))
+        .fontSize(this.theme.scaled(13))
         .fontColor(this.theme.colors.onSurfaceVariant)
         .fontFamily(this.theme.fontFamily)
+        .lineHeight(this.theme.scaled(17))
         .width('100%')
-        .padding({ left: 4, right: 4, top: 2, bottom: 0 })
+        .padding({ left: 16, right: 16, top: 2 })
     }
   }
 
   @Builder
   startupSection() {
-    SectionHeader({ title: Strings.t(K.startupAndBackground) })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: Strings.t(K.startupAndBackground),
+      footer: Strings.t(K.autoRunDesc) + ' · local'
+    }) {
       Column() {
-        SwitchRow({
+        SettingsToggleRow({
           title: Strings.t(K.autoRun),
-          subtitle: Strings.t(K.autoRunDesc) + ' · local',
           isOn: this.state.autoRun,
           onToggle: (v: boolean) => {
             this.state.setAutoRun(v);
           }
         })
-        ListRow({
+        SettingsDivider()
+        SettingsLinkRow({
           title: Strings.t(K.onDemand),
           onTap: () => {
             Ws2Nav.open('ondemand');
@@ -327,19 +429,21 @@ export struct GeneralPage {
 
   @Builder
   requestsSection() {
-    SectionHeader({ title: Strings.t(K.requests) })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: Strings.t(K.requests),
+      footer: Strings.t(K.checkCertificateDesc) + ' · local'
+    }) {
       Column() {
-        ListRow({
+        SettingsLinkRow({
           title: Strings.t(K.userAgent),
-          value: this.overrides.effectiveGlobalUa(),
+          subtitle: this.overrides.effectiveGlobalUa(),
           onTap: () => {
             Ws2Nav.open('user_agents');
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.checkCertificate),
-          subtitle: Strings.t(K.checkCertificateDesc) + ' · local',
           isOn: this.state.checkCertificate,
           onToggle: (v: boolean) => {
             this.state.setCheckCertificate(v);
@@ -350,22 +454,35 @@ export struct GeneralPage {
     }
   }
 
+  private inboundFooter(): string {
+    let out: string = Strings.t(K.externalControllerDesc);
+    if (this.state.extController) {
+      out += '\n' + Strings.t(K.externalControllerCorsDesc);
+      out += '\nconfig.patch secret (host-only; config.general does not report it)';
+    }
+    if (this.authUsers !== '') {
+      out += '\nconfig.patch authentication (user:password)';
+      out += '\npassword is write-only: config.general reports user names only';
+    }
+    return out;
+  }
+
   @Builder
   inboundSection() {
-    SectionHeader({
+    SettingsSection({
       title: Strings.t(K.inbound),
-      caption: Strings.t(K.externalControllerDesc) + '\n' + Strings.t(K.externalControllerCorsDesc)
-    })
-    Card({ inset: 12 }) {
+      footer: this.inboundFooter()
+    }) {
       Column() {
-        ListRow({
+        SettingsLinkRow({
           title: Strings.t(K.port),
-          value: this.connected ? this.mixedPort.toString() : '--',
+          subtitle: this.connected ? this.mixedPort.toString() : '--',
           onTap: () => {
             Ws2Nav.open('port');
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.allowLan),
           isOn: this.allowLan,
           interactive: this.connected,
@@ -373,7 +490,8 @@ export struct GeneralPage {
             this.patchAllowLan(v);
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.externalController),
           isOn: this.state.extController,
           interactive: this.connected,
@@ -382,30 +500,17 @@ export struct GeneralPage {
           }
         })
         if (this.state.extController) {
-          FormRow({
-            label: Strings.t(K.externalControllerSecret),
-            text: this.secretDraft,
-            placeholder: 'secret',
-            hint: 'config.patch secret (host-only; config.general does not report it)',
-            onTextChange: (v: string) => {
-              this.secretDraft = v;
+          SettingsDivider()
+          SettingsLinkRow({
+            title: Strings.t(K.externalControllerSecret),
+            subtitle: this.secretDraft,
+            showChevron: false,
+            onTap: () => {
+              this.openInput('secret', this.secretDraft);
             }
           })
-          Row() {
-            ActionButton({
-              label: Strings.t(K.save),
-              variant: 'tonal',
-              isEnabled: this.connected,
-              onTap: () => {
-                this.applySecret();
-              }
-            })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.End)
-          .padding({ bottom: 4 })
-
-          SwitchRow({
+          SettingsDivider()
+          SettingsToggleRow({
             title: Strings.t(K.externalControllerCors),
             subtitle: Strings.t(K.externalControllerCorsDesc),
             isOn: this.state.cors,
@@ -415,7 +520,8 @@ export struct GeneralPage {
             }
           })
         }
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.authentication),
           subtitle: this.authUsers !== '' ? (Strings.t(K.account) + ': ' + this.authUsers) : '',
           isOn: this.authUsers !== '',
@@ -425,44 +531,24 @@ export struct GeneralPage {
           }
         })
         if (this.authUsers !== '') {
-          FormRow({
-            label: Strings.t(K.account),
-            text: this.userDraft,
-            hint: 'config.patch authentication (user:password)',
-            onTextChange: (v: string) => {
-              this.userDraft = v;
+          SettingsDivider()
+          SettingsLinkRow({
+            title: Strings.t(K.account),
+            subtitle: this.userDraft !== '' ? this.userDraft : this.authUsers,
+            showChevron: false,
+            onTap: () => {
+              this.openInput('user', this.userDraft !== '' ? this.userDraft : this.authUsers);
             }
           })
-          FormRow({
-            label: Strings.t(K.password),
-            text: this.passDraft,
-            masked: false,
-            hint: 'password is write-only: config.general reports user names only',
-            onTextChange: (v: string) => {
-              this.passDraft = v;
+          SettingsDivider()
+          SettingsLinkRow({
+            title: Strings.t(K.password),
+            subtitle: this.passDraft,
+            showChevron: false,
+            onTap: () => {
+              this.openInput('pass', this.passDraft);
             }
           })
-          Row({ space: 8 }) {
-            ActionButton({
-              label: Strings.t(K.save) + ' ' + Strings.t(K.account),
-              variant: 'tonal',
-              isEnabled: this.connected,
-              onTap: () => {
-                this.applyAccount();
-              }
-            })
-            ActionButton({
-              label: Strings.t(K.save) + ' ' + Strings.t(K.password),
-              variant: 'tonal',
-              isEnabled: this.connected,
-              onTap: () => {
-                this.applyPassword();
-              }
-            })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.End)
-          .padding({ bottom: 4 })
         }
       }
       .width('100%')
@@ -471,34 +557,18 @@ export struct GeneralPage {
 
   @Builder
   connectionSection() {
-    SectionHeader({ title: Strings.t(K.connection) })
-    Card({ inset: 12 }) {
+    SettingsSection({ title: Strings.t(K.connection) }) {
       Column() {
-        Column({ space: 4 }) {
-          Text(Strings.t(K.delayTestTimeout))
-            .fontSize(this.theme.scaled(15))
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-          SegmentedControl({
-            options: ['500', '1000', '2000', '5000', '8000'],
-            values: ['500', '1000', '2000', '5000', '8000'],
-            selected: DELAY_TEST_TIMEOUT_OPTIONS[this.delayIndex()].toString(),
-            onSelect: (v: string) => {
-              this.state.setDelayTestTimeout(Number(v));
-              this.rev = this.rev + 1;
-            }
-          })
-          Text('local · ' + Strings.t(K.delayTestTimeout))
-            .fontSize(this.theme.scaled(12))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4, top: 8, bottom: 8 })
-
-        SwitchRow({
+        SettingsOptionRow({
+          title: Strings.t(K.delayTestTimeout),
+          subtitle: 'local',
+          value: DELAY_TEST_TIMEOUT_OPTIONS[this.delayIndex()].toString() + ' ms',
+          onTap: () => {
+            this.delaySheet = true;
+          }
+        })
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.trafficUsage),
           subtitle: 'local',
           isOn: this.state.trafficStatistics,
@@ -507,7 +577,8 @@ export struct GeneralPage {
             this.rev = this.rev + 1;
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.alwaysFindProcess),
           subtitle: this.state.trafficStatistics ? 'follows ' + Strings.t(K.trafficUsage) : 'config.patch findProcessMode',
           isOn: this.state.trafficStatistics ? true : this.findProcessAlways,
@@ -516,7 +587,8 @@ export struct GeneralPage {
             this.patchFindProcess(v);
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.autoCloseConnections),
           subtitle: 'local',
           isOn: this.state.closeConnections,
@@ -525,7 +597,8 @@ export struct GeneralPage {
             this.rev = this.rev + 1;
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.onlyStatisticsProxy),
           subtitle: 'local',
           isOn: this.state.onlyStatisticsProxy,
@@ -540,26 +613,113 @@ export struct GeneralPage {
   }
 
   @Builder
-  coreSection() {
-    SectionHeader({
-      title: Strings.t(K.core),
-      caption: Strings.t(K.generalOverrideDesc),
-      action: Strings.t(K.overrideEntries),
-      onAction: () => {
-        this.overrideSheet = true;
-      }
+  removeOverrideButton(spec: OverrideKeySpec) {
+    Row() {
+      Glyph({ icon: $r('app.media.ic_close'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+    }
+    .width(36)
+    .height(36)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(18)
+    .onClick(() => {
+      this.toggleOverride(spec);
     })
-    Card({ inset: 12 }) {
+  }
+
+  @Builder
+  overrideSwitchRow(spec: OverrideKeySpec, isOn: boolean) {
+    Row({ space: 4 }) {
+      this.removeOverrideButton(spec)
+      Column({ space: 2 }) {
+        Text(overrideSpecTitle(spec))
+          .fontSize(this.theme.scaled(17))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(22))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (overrideSpecHint(spec) !== '') {
+          Text(overrideSpecHint(spec))
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(20))
+            .maxLines(3)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .onClick(() => {
+        this.flipOverrideSwitch(spec, isOn);
+      })
+
+      Toggle({ type: ToggleType.Switch, isOn: isOn })
+        .selectedColor(this.theme.colors.primary)
+        .switchPointColor(this.theme.colors.onPrimary)
+        .onChange((v: boolean) => {
+          if (v !== isOn) {
+            this.flipOverrideSwitch(spec, isOn);
+          }
+        })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 8, right: 16, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  overrideTextRow(spec: OverrideKeySpec, value: string) {
+    Row({ space: 4 }) {
+      this.removeOverrideButton(spec)
+      Column({ space: 2 }) {
+        Text(overrideSpecTitle(spec))
+          .fontSize(this.theme.scaled(17))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(22))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (value !== '') {
+          Text(value)
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(20))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .onClick(() => {
+        this.openInput('testurl', value);
+      })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 8, right: 16, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  coreSection() {
+    SettingsSection({
+      title: Strings.t(K.core),
+      footer: Strings.t(K.generalOverrideDesc)
+    }) {
       Column() {
-        ListRow({
+        SettingsLinkRow({
           title: 'Hosts',
-          value: Object.keys(this.overrides.hosts(this.pid())).length === 0 ? Strings.t(K.none) :
+          subtitle: Object.keys(this.overrides.hosts(this.pid())).length === 0 ? Strings.t(K.none) :
             Strings.t(K.itemsCount, [Object.keys(this.overrides.hosts(this.pid())).length]),
           onTap: () => {
             Ws2Nav.open('hosts', this.profileId);
           }
         })
-        SwitchRow({
+        SettingsDivider()
+        SettingsToggleRow({
           title: Strings.t(K.appendSystemDns),
           subtitle: 'local · Recipe: append system:// to dns.nameserver',
           isOn: this.state.appendSystemDns,
@@ -568,26 +728,37 @@ export struct GeneralPage {
             this.rev = this.rev + 1;
           }
         })
-        if (this.overrideFields().length > 0) {
-          FormFieldsInline({
-            fields: this.overrideFields(),
-            onFieldChange: (next: FormField) => {
-              this.onOverrideChange(next);
+        ForEach(this.pickedOverrideSpecs(), (spec: OverrideKeySpec) => {
+          SettingsDivider()
+          if (spec.kind === FIELD_SWITCH) {
+            this.overrideSwitchRow(spec, this.overrideBool(spec.key))
+          } else {
+            this.overrideTextRow(spec, this.overrideText(spec.key))
+          }
+        }, (spec: OverrideKeySpec) => this.overrideRowKey(spec))
+        if (this.remainingOverrideSpecs().length > 0) {
+          SettingsDivider()
+          SettingsActionRow({
+            title: Strings.t(K.addOverrideEntry),
+            icon: $r('app.media.ic_add'),
+            onTap: () => {
+              this.overrideSheet = true;
             }
           })
         }
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
     }
   }
 
   @Builder
   logsSection() {
-    SectionHeader({ title: Strings.t(K.logsAndDiagnostics), caption: Strings.t(K.logcatDesc) })
-    Card({ inset: 12 }) {
+    SettingsSection({
+      title: Strings.t(K.logsAndDiagnostics),
+      footer: Strings.t(K.logcatDesc)
+    }) {
       Column() {
-        SwitchRow({
+        SettingsToggleRow({
           title: Strings.t(K.logcat),
           subtitle: 'local',
           isOn: this.state.openLogs,
@@ -602,19 +773,53 @@ export struct GeneralPage {
   }
 
   @Builder
+  delaySheetBody() {
+    Column() {
+      SettingsSection() {
+        Column() {
+          ForEach(DELAY_TEST_TIMEOUT_OPTIONS, (opt: number, index: number) => {
+            if (index > 0) {
+              SettingsDivider()
+            }
+            SettingsCheckRow({
+              title: opt.toString() + ' ms',
+              selected: DELAY_TEST_TIMEOUT_OPTIONS[this.delayIndex()] === opt,
+              onTap: () => {
+                this.state.setDelayTestTimeout(opt);
+                this.rev = this.rev + 1;
+                this.delaySheet = false;
+              }
+            })
+          }, (opt: number) => opt.toString() + ':' + (DELAY_TEST_TIMEOUT_OPTIONS[this.delayIndex()] === opt ? '1' : '0'))
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
   overrideSheetBody() {
     Column() {
-      ForEach(generalOverrideSpecs(), (spec: OverrideKeySpec) => {
-        ListRow({
-          title: overrideSpecTitle(spec),
-          subtitle: overrideSpecHint(spec),
-          value: this.overridePicked(spec.key) ? '✓' : '',
-          showChevron: false,
-          onTap: () => {
-            this.toggleOverride(spec);
-          }
-        })
-      }, (spec: OverrideKeySpec) => spec.key + ':' + (this.overridePicked(spec.key) ? '1' : '0'))
+      SettingsSection() {
+        Column() {
+          ForEach(this.remainingOverrideSpecs(), (spec: OverrideKeySpec, index: number) => {
+            if (index > 0) {
+              SettingsDivider()
+            }
+            SettingsLinkRow({
+              title: overrideSpecTitle(spec),
+              subtitle: overrideSpecHint(spec),
+              showChevron: false,
+              onTap: () => {
+                this.toggleOverride(spec);
+                this.overrideSheet = false;
+              }
+            })
+          }, (spec: OverrideKeySpec) => spec.key)
+        }
+        .width('100%')
+      }
     }
     .width('100%')
   }
@@ -622,7 +827,7 @@ export struct GeneralPage {
   build() {
     Stack() {
       Scroll() {
-        Column({ space: 4 }) {
+        Column() {
           this.statusLine()
           this.startupSection()
           this.requestsSection()
@@ -632,7 +837,7 @@ export struct GeneralPage {
           this.logsSection()
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+        .padding({ left: 16, right: 16, top: 2, bottom: 28 })
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
@@ -640,8 +845,33 @@ export struct GeneralPage {
       .scrollBar(BarState.Off)
       .align(Alignment.Top)
 
-      BottomSheet({ visible: $overrideSheet, title: Strings.t(K.overrideEntries), maxHeightRatio: 0.7 }) {
+      BottomSheet({ visible: $delaySheet, title: Strings.t(K.delayTestTimeout), maxHeightRatio: 0.6 }) {
+        this.delaySheetBody()
+      }
+
+      BottomSheet({ visible: $overrideSheet, title: Strings.t(K.addOverrideEntry), maxHeightRatio: 0.7 }) {
         this.overrideSheetBody()
+      }
+
+      AppDialog({
+        show: $inputDialog,
+        title: this.inputTitle(),
+        confirmText: Strings.t(K.save),
+        cancelText: Strings.t(K.cancel),
+        onConfirm: () => {
+          this.confirmInput();
+        }
+      }) {
+        TextInput({ text: this.inputValue, placeholder: this.inputPlaceholder() })
+          .fontSize(this.theme.scaled(17))
+          .fontColor(this.theme.colors.onSurface)
+          .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .borderRadius(16)
+          .width('100%')
+          .onChange((v: string) => {
+            this.inputValue = v;
+          })
       }
     }
     .width('100%')

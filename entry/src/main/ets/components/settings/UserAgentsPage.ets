@@ -14,12 +14,9 @@ import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { OverrideState } from '../../services/state/OverrideState';
 import { DEFAULT_GLOBAL_UA } from '../../services/models/ConfigModels';
-import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
-import { ListRow } from '../common/ListRow';
 import { Glyph } from '../common/Glyph';
-import { ActionButton } from '../common/ActionButton';
 import { AppDialog } from '../common/Dialog';
+import { SettingsSection, SettingsDivider, SettingsActionRow, withAlpha } from './SettingsKit';
 
 @Component
 export struct UserAgentsPage {
@@ -101,97 +98,130 @@ export struct UserAgentsPage {
   }
 
   @Builder
-  selectedMark(on: boolean) {
-    if (on) {
-      Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+  checkSlot(selected: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (selected) {
+        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+      }
     }
+    .width(24)
+    .height(24)
+  }
+
+  @Builder
+  defaultRow() {
+    Row({ space: 8 }) {
+      Row({ space: 8 }) {
+        this.checkSlot(this.ua() === '')
+        Column({ space: 2 }) {
+          Text(Strings.t(K.defaultText))
+            .fontSize(this.theme.scaled(17))
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(22))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(DEFAULT_GLOBAL_UA)
+            .fontSize(this.theme.scaled(15))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(20))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.store.setGlobalUa('');
+        this.rev = this.rev + 1;
+      })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  itemRow(item: string) {
+    Row({ space: 4 }) {
+      Row({ space: 8 }) {
+        this.checkSlot(this.ua() === item)
+        Text(item)
+          .fontSize(this.theme.scaled(17))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .lineHeight(this.theme.scaled(22))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.store.setGlobalUa(item);
+        this.rev = this.rev + 1;
+      })
+
+      Row() {
+        Glyph({ icon: $r('app.media.ic_edit'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+      }
+      .width(36)
+      .height(36)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(18)
+      .onClick(() => {
+        this.openEdit(item);
+      })
+
+      Row() {
+        Glyph({ icon: $r('app.media.ic_delete'), iconSize: 20, tint: this.theme.colors.error })
+      }
+      .width(36)
+      .height(36)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(18)
+      .onClick(() => {
+        this.askDelete(item);
+      })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 8, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Scroll() {
-        Column({ space: 4 }) {
-          SectionHeader({
+        Column() {
+          SettingsSection({
             title: Strings.t(K.userAgent),
-            caption: 'Recipe patch: /global-ua (FlClash patchClashConfig.globalUa) · config.patch has no globalUa field',
-            action: Strings.t(K.add),
-            onAction: () => {
-              this.openAdd();
-            }
-          })
-          Card({ inset: 8 }) {
+            footer: 'Recipe patch: /global-ua (FlClash patchClashConfig.globalUa) · config.patch has no globalUa field'
+          }) {
             Column() {
-              ListRow({
-                title: Strings.t(K.defaultText),
-                subtitle: DEFAULT_GLOBAL_UA,
-                value: this.ua() === '' ? '✓' : '',
-                showChevron: false,
+              this.defaultRow()
+              ForEach(this.list(), (item: string) => {
+                SettingsDivider()
+                this.itemRow(item)
+              }, (item: string) => item + ':' + (this.ua() === item ? '1' : '0'))
+              SettingsDivider()
+              SettingsActionRow({
+                title: Strings.t(K.add),
+                icon: $r('app.media.ic_add'),
                 onTap: () => {
-                  this.store.setGlobalUa('');
-                  this.rev = this.rev + 1;
+                  this.openAdd();
                 }
               })
-              ForEach(this.list(), (item: string) => {
-                Column() {
-                  Row({ space: 6 }) {
-                    Column() {
-                      ListRow({
-                        title: item,
-                        value: this.ua() === item ? '✓' : '',
-                        showChevron: false,
-                        compact: true,
-                        onTap: () => {
-                          this.store.setGlobalUa(item);
-                          this.rev = this.rev + 1;
-                        }
-                      })
-                    }
-                    .layoutWeight(1)
-
-                    Row() {
-                      Glyph({ icon: $r('app.media.ic_edit'), iconSize: 18, tint: this.theme.colors.onSurfaceVariant })
-                    }
-                    .width(36)
-                    .height(36)
-                    .justifyContent(FlexAlign.Center)
-                    .borderRadius(18)
-                    .onClick(() => {
-                      this.openEdit(item);
-                    })
-                    Row() {
-                      Glyph({ icon: $r('app.media.ic_delete'), iconSize: 18, tint: this.theme.colors.error })
-                    }
-                    .width(36)
-                    .height(36)
-                    .justifyContent(FlexAlign.Center)
-                    .borderRadius(18)
-                    .onClick(() => {
-                      this.askDelete(item);
-                    })
-                  }
-                  .width('100%')
-                  .alignItems(VerticalAlign.Center)
-                }
-                .width('100%')
-              }, (item: string) => item + ':' + (this.ua() === item ? '1' : '0'))
             }
             .width('100%')
           }
-          Row() {
-            ActionButton({
-              label: Strings.t(K.add),
-              variant: 'tonal',
-              onTap: () => {
-                this.openAdd();
-              }
-            })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.Center)
-          .padding({ top: 8, bottom: 12 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+        .padding({ left: 16, right: 16, top: 2, bottom: 28 })
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
@@ -209,11 +239,11 @@ export struct UserAgentsPage {
         }
       }) {
         TextInput({ text: this.draft, placeholder: Strings.t(K.userAgent) })
-          .fontSize(this.theme.scaled(15))
+          .fontSize(this.theme.scaled(17))
           .fontColor(this.theme.colors.onSurface)
-          .placeholderColor(this.theme.colors.outline)
+          .placeholderColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
           .backgroundColor(this.theme.colors.surfaceContainer)
-          .borderRadius(12)
+          .borderRadius(16)
           .width('100%')
           .onChange((v: string) => {
             this.draft = v;

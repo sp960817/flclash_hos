@@ -16,9 +16,9 @@ import { FormFields } from '../form/FormFields';
 import { OverrideState, OVERRIDE_DEFAULT_PROFILE } from '../../services/state/OverrideState';
 import { OverrideKeySpec, overrideSpecs, overrideDefaults, isTunNumericListKey }
   from '../../services/models/ConfigModels';
-import { ListRow } from '../common/ListRow';
 import { ActionButton } from '../common/ActionButton';
 import { BottomSheet } from '../common/Sheet';
+import { SettingsSection, SettingsDivider, SettingsCheckRow } from './SettingsKit';
 
 // ---- spec <-> FormField conversion (shared with GeneralPage / TunPage) -------
 
@@ -271,75 +271,101 @@ export struct OverridePage {
     return Strings.t(K.overrideEntries);
   }
 
-  @Builder
-  sheetRow(spec: OverrideKeySpec) {
-    ListRow({
-      title: overrideSpecTitle(spec),
-      subtitle: overrideSpecHint(spec),
-      value: this.isPicked(spec.key) ? '✓' : '',
-      showChevron: false,
-      onTap: () => {
-        this.toggleKey(spec);
-      }
-    })
-  }
-
   build() {
     Stack() {
       Column() {
-        if (overrideSectionDescription(this.section) !== '') {
-          Text(overrideSectionDescription(this.section))
-            .fontSize(this.theme.scaled(12))
-            .fontColor(this.theme.colors.onSurfaceVariant)
-            .fontFamily(this.theme.fontFamily)
-            .width('100%')
-            .padding({ left: 20, right: 20, top: 4, bottom: 6 })
-        }
         if (this.fields.length === 0) {
-          Column() {
+          Column({ space: 10 }) {
             Text(Strings.t(K.none))
-              .fontSize(this.theme.scaled(14))
-              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontSize(this.theme.scaled(17))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.onSurface)
               .fontFamily(this.theme.fontFamily)
-              .padding({ top: 24, bottom: 8 })
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Center)
-        } else {
-          Column() {
-            FormFields({
-              fields: this.fields,
-              keySalt: this.salt,
-              onFieldChange: (next: FormField) => {
-                this.onFieldChange(next);
+              .textAlign(TextAlign.Center)
+            if (overrideSectionDescription(this.section) !== '') {
+              Text(overrideSectionDescription(this.section))
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .lineHeight(this.theme.scaled(17))
+                .textAlign(TextAlign.Center)
+            }
+            ActionButton({
+              label: Strings.t(K.addOverrideEntry),
+              variant: 'tonal',
+              onTap: () => {
+                this.sheetVisible = true;
               }
             })
           }
           .width('100%')
           .layoutWeight(1)
-        }
-        Row() {
-          ActionButton({
-            label: Strings.t(K.overrideEntries) + ' (' + this.pickedKeys.length + '/' + this.allSpecs.length + ')',
-            variant: 'tonal',
-            onTap: () => {
-              this.sheetVisible = true;
+          .padding({ left: 32, right: 32, top: 24 })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Column() {
+            if (overrideSectionDescription(this.section) !== '') {
+              Text(overrideSectionDescription(this.section))
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .lineHeight(this.theme.scaled(17))
+                .width('100%')
+                .padding({ left: 20, right: 20, top: 12, bottom: 6 })
             }
-          })
+            Column() {
+              FormFields({
+                fields: this.fields,
+                keySalt: this.salt,
+                onFieldChange: (next: FormField) => {
+                  this.onFieldChange(next);
+                }
+              })
+            }
+            .width('100%')
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .layoutWeight(1)
+
+          Row() {
+            ActionButton({
+              label: Strings.t(K.overrideEntries) + ' (' + this.pickedKeys.length + '/' + this.allSpecs.length + ')',
+              variant: 'tonal',
+              onTap: () => {
+                this.sheetVisible = true;
+              }
+            })
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding({ top: 8, bottom: 12 })
         }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ top: 8, bottom: 12 })
       }
       .width('100%')
       .height('100%')
 
       BottomSheet({ visible: $sheetVisible, title: this.title(), maxHeightRatio: 0.85 }) {
         Column() {
-          ForEach(this.allSpecs, (spec: OverrideKeySpec) => {
-            this.sheetRow(spec)
-          }, (spec: OverrideKeySpec) => spec.key + ':' + (this.isPicked(spec.key) ? '1' : '0'))
+          SettingsSection() {
+            Column() {
+              ForEach(this.allSpecs, (spec: OverrideKeySpec, index: number) => {
+                if (index > 0) {
+                  SettingsDivider()
+                }
+                SettingsCheckRow({
+                  title: overrideSpecTitle(spec),
+                  subtitle: overrideSpecHint(spec),
+                  selected: this.isPicked(spec.key),
+                  onTap: () => {
+                    this.toggleKey(spec);
+                  }
+                })
+              }, (spec: OverrideKeySpec) => spec.key + ':' + (this.isPicked(spec.key) ? '1' : '0'))
+            }
+            .width('100%')
+          }
         }
         .width('100%')
       }
