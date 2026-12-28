@@ -359,10 +359,12 @@ export function overrideKeyPatchPath(key: string): string {
   }
   const section: string = key.substring(0, dot);
   const rest: string = key.substring(dot + 1);
-  if (section === SECTION_GENERAL) {
-    return '/' + pointerOf(rest);
+  const segs: string[] = rest.split('.');
+  let out: string = section === SECTION_GENERAL ? '' : '/' + pointerOf(section);
+  for (let i = 0; i < segs.length; i++) {
+    out += '/' + pointerOf(segs[i]);
   }
-  return '/' + section + '/' + pointerOf(rest);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
