@@ -131,34 +131,65 @@ console.log('PASS static check of stable list identity and revision reads in all
 // Load the profile card's actual non-UI methods without an ArkUI runtime.
 const profile = source('components/dashboard/WidgetCards').split('export struct ProfilesCard')[1];
 const methods = profile.slice(profile.indexOf('@State applyingId'),profile.indexOf('  build()')).replaceAll('@State ', '');
+// Before integration, pass the subs worktree's ProfilesState.ets as argv[2].
+const subs = process.argv[2] ? readFileSync(process.argv[2],'utf8') : source('services/state/ProfilesState');
+const online = subs.slice(subs.indexOf('  private fail(reason:'),subs.indexOf('  async applySelectedForCore('));
+const select = subs.slice(subs.indexOf('  select(id:'),subs.indexOf('  recipeOptionsFor('));
+if (process.argv[2]) assert.match(online, /async applyProfile\(/);
 const {Card,app,profiles} = await import(moduleUrl(`
   import {isEngineRunning} from '${core}';
   export const app = {core:{isConnected:()=>app.online},online:false,selectedProfileId:'a',
     engineStatus:{state:'stopped'},lastApplyError:''};
-  export const profiles = {lastError:()=>app.lastApplyError};
+  app.profiles = [{id:'a',name:'A'},{id:'b',name:'B'}];
+  const applyProfileWithRecipe = async () => ({ok:profiles.ok,error:'bad script'});
+  class TestProfiles {
+    store=app; selections={}; ok=false;
+    lastError(){return app.lastApplyError}
+    find(id){return app.profiles.find(item=>item.id===id)}
+    tryLoad(){} touch(){} persist(){} recipeOptionsFor(){} currentSelection(){return {}}
+    async ensureDecrypted(){return ''}
+    ${select}
+    ${online}
+  }
+  export const profiles = new TestProfiles();
   const ProfilesState = {ensure:()=>profiles}, cardStore = ()=>app;
   const K = {running:'running',loading:'loading'}, Strings = {t:key=>key};
   export class Card { ${methods} }
 `));
 const card = new Card();
-profiles.applyProfile = async id => { app.selectedProfileId=id; return false; };
-await card.pick({id:'b'});
-assert.equal(card.selectionLabel(),'✓');
+const [a,b] = app.profiles;
+// A standalone dashboard branch may predate the transactional ProfilesState.
+// Simulate the same contract there, and run the actual methods after integration.
+if (!online.includes('async applyProfile(')) {
+  profiles.applyProfile = async id => {
+    if (!app.online) { app.selectedProfileId=id; return false; }
+    app.lastApplyError=profiles.ok?'':'bad script';
+    if (profiles.ok) app.selectedProfileId=id;
+    return profiles.ok;
+  };
+}
+await card.pick(b);
+assert.equal(app.selectedProfileId,'b');
+assert.equal(card.selectionLabel('b'),'✓');
 assert.equal(card.failureText(),'');
+await card.pick(a);
 app.online=true;
-assert.equal(card.selectionLabel(),'✓');
+assert.equal(card.selectionLabel('a'),'✓');
 app.engineStatus.state='running';
-app.lastApplyError='bad script';
-const applying = card.pick({id:'c'});
-assert.equal(card.selectionLabel(),'loading');
+const applying = card.pick(b);
+assert.equal(card.selectionLabel('b'),'loading');
 await applying;
-assert.equal(card.failureText(),'bad script');
-assert.equal(card.selectionLabel(),'✓');
+assert.equal(app.selectedProfileId,'a');
+assert.equal(card.selectionLabel('a'),'running');
+assert.equal(card.failureText(),'B · bad script');
 app.lastApplyError='';
 assert.equal(card.failureText(),'');
-app.lastApplyError='bad script';
-profiles.applyProfile = async () => { app.lastApplyError=''; return true; };
-await card.pick({id:'c'});
+await card.pick(b);
+assert.equal(card.failureText(),'B · bad script');
+profiles.ok=true;
+await card.pick(b);
+assert.equal(app.selectedProfileId,'b');
 assert.equal(card.failureText(),'');
-assert.equal(card.selectionLabel(),'running');
-console.log('PASS profile offline selection, stopped engine, pending, script failure and same-profile retry');
+assert.equal(card.selectionLabel('b'),'running');
+console.log('PASS offline, A → B failure retains A, shows B error, external clear and retry',
+  online.includes('async applyProfile(') ? '(real ProfilesState methods)' : '(mock apply)');
