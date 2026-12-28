@@ -80,6 +80,22 @@ export struct ProfileCard {
     return this.model.expireSoon ? this.theme.colors.error : this.theme.colors.primary;
   }
 
+  /** 15% alpha tint of a '#RRGGBB' theme color (official ExpireChip opacity15). */
+  private tint15(hex: string): string {
+    if (hex.length === 7 && hex.charAt(0) === '#') {
+      return '#26' + hex.substring(1);
+    }
+    return hex;
+  }
+
+  private titleColor(): string {
+    return this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface;
+  }
+
+  private subtitleColor(): string {
+    return this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant;
+  }
+
   private barColor(): string {
     if (this.model.usageRatio >= 0.9) {
       return this.theme.colors.error;
@@ -95,11 +111,13 @@ export struct ProfileCard {
     Text(label)
       .fontSize(this.theme.scaled(12))
       .fontWeight(FontWeight.Medium)
-      .fontColor(enabled ? this.theme.colors.primary : this.theme.colors.outline)
+      .fontColor(enabled ? (this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.primary)
+        : this.theme.colors.outline)
       .fontFamily(this.theme.fontFamily)
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
       .borderRadius(16)
-      .backgroundColor(enabled ? this.theme.colors.primaryContainer : this.theme.colors.surfaceContainer)
+      .backgroundColor(enabled ? (this.model.selected ? '#26000000' : this.theme.colors.primaryContainer)
+        : (this.model.selected ? '#1F000000' : this.theme.colors.surfaceContainer))
       .opacity(enabled ? 1 : 0.7)
       .onClick(() => {
         if (enabled) {
@@ -123,14 +141,14 @@ export struct ProfileCard {
   @Builder
   expireChip() {
     Text(this.model.expireText)
-      .fontSize(this.theme.scaled(11))
+      .fontSize(this.theme.scaled(12))
       .fontWeight(FontWeight.Medium)
       .fontColor(this.expireColor())
       .fontFamily(this.theme.fontFamily)
       .maxLines(1)
       .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-      .borderRadius(10)
-      .backgroundColor(this.model.expireSoon ? this.theme.colors.surfaceContainerHigh : this.theme.colors.primaryContainer)
+      .borderRadius(999)
+      .backgroundColor(this.tint15(this.expireColor()))
   }
 
   build() {
@@ -141,7 +159,7 @@ export struct ProfileCard {
             Text(this.model.label)
               .fontSize(this.theme.scaled(16))
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
+              .fontColor(this.titleColor())
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -155,7 +173,7 @@ export struct ProfileCard {
 
           Text(this.subtitleText())
             .fontSize(this.theme.scaled(12))
-            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontColor(this.subtitleColor())
             .fontFamily(this.theme.fontFamily)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -167,7 +185,7 @@ export struct ProfileCard {
                 .width('100%')
                 .height(4)
                 .borderRadius(2)
-                .backgroundColor(this.theme.colors.outlineVariant)
+                .backgroundColor(this.model.selected ? '#33000000' : this.theme.colors.outlineVariant)
               Row()
                 .width((this.model.usageRatio * 100).toFixed(1) + '%')
                 .height(4)
@@ -191,7 +209,7 @@ export struct ProfileCard {
           } else if (this.model.agoText !== '') {
             Text(this.model.agoText)
               .fontSize(this.theme.scaled(11))
-              .fontColor(this.theme.colors.outline)
+              .fontColor(this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.outline)
               .fontFamily(this.theme.fontFamily)
               .maxLines(1)
           }
@@ -222,11 +240,11 @@ export struct ProfileCard {
         Text(Strings.t(K.more))
           .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontColor(this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
           .padding({ left: 12, right: 12, top: 7, bottom: 7 })
           .borderRadius(16)
-          .backgroundColor(this.theme.colors.surfaceContainer)
+          .backgroundColor(this.model.selected ? '#26000000' : this.theme.colors.surfaceContainer)
           .onClick(() => {
             this.onMore();
           })
@@ -238,8 +256,11 @@ export struct ProfileCard {
     .alignItems(HorizontalAlign.Start)
     .padding(14)
     .borderRadius(PROFILE_CARD_RADIUS)
-    .backgroundColor(this.model.selected ? this.theme.colors.surfaceContainer : this.theme.colors.surface)
-    .border({ width: this.model.selected ? 1.5 : 0, color: this.theme.colors.primary })
+    .backgroundColor(this.model.selected ? this.theme.colors.primaryContainer : this.theme.colors.surface)
+    .border({
+      width: this.model.selected ? 1.5 : 1,
+      color: this.model.selected ? this.theme.colors.primary : this.theme.colors.outlineVariant
+    })
     .onClick(() => {
       if (!this.model.selected && !this.model.updating) {
         this.onApply();

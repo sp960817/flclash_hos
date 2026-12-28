@@ -279,7 +279,7 @@ export struct ProfilesView {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.cards.length > 0) {
-        this.iconButton($r('app.media.ic_logs'), this.busy ? this.theme.colors.outline : this.theme.colors.onSurfaceVariant, () => {
+        this.iconButton($r('app.media.ic_sort'), this.busy ? this.theme.colors.outline : this.theme.colors.onSurfaceVariant, () => {
           if (!this.busy && this.cards.length > 0) {
             this.sortVisible = true;
           }

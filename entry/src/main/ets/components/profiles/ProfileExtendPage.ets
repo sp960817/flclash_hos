@@ -26,6 +26,9 @@ import { Card } from '../common/Card';
 import { ProfileNav } from './RouteHost';
 import { PROFILE_CARD_RADIUS } from './ProfileTheme';
 
+/** Last applied recipe/inputs signature per profile (session-local; mirrors ExtendView._applied). */
+const appliedSignatures: Map<string, string> = new Map<string, string>();
+
 @Component
 export struct ProfileExtendPage {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
@@ -43,6 +46,7 @@ export struct ProfileExtendPage {
   @State recipeJson: string = '';
   @State status: string = '';
   @State busy: boolean = false;
+  @State hasChanges: boolean = false;
   private state: ProfilesState = ProfilesState.ensure();
 
   aboutToAppear(): void {
@@ -115,6 +119,17 @@ export struct ProfileExtendPage {
       text = text.substring(0, 2000) + '\n…';
     }
     this.recipeJson = text;
+    const sig: string = this.signature();
+    if (!appliedSignatures.has(this.profileId)) {
+      appliedSignatures.set(this.profileId, sig);
+    }
+    this.hasChanges = appliedSignatures.get(this.profileId) !== sig;
+  }
+
+  /** Fingerprint of the inputs ExtendView compares against the applied snapshot. */
+  private signature(): string {
+    return [this.scriptId, this.scriptPath, this.trustInbounds ? '1' : '0',
+      this.overrideCount.toString(), this.patchJson, this.recipeJson].join('|');
   }
 
   private hostContext(): common.Context | undefined {
@@ -149,6 +164,10 @@ export struct ProfileExtendPage {
     try {
       const ok: boolean = await this.state.applyProfile(this.profileId);
       this.status = ok ? Strings.t(K.applied) : this.state.lastError();
+      if (ok) {
+        appliedSignatures.set(this.profileId, this.signature());
+        this.hasChanges = false;
+      }
     } finally {
       this.busy = false;
     }
@@ -315,14 +334,16 @@ export struct ProfileExtendPage {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          ActionButton({
-            label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.applyNow),
-            variant: 'filled',
-            isEnabled: !this.busy,
-            onTap: () => {
-              this.applyNow();
-            }
-          })
+          if (this.hasChanges || this.busy) {
+            ActionButton({
+              label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.applyNow),
+              variant: 'filled',
+              isEnabled: !this.busy,
+              onTap: () => {
+                this.applyNow();
+              }
+            })
+          }
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)

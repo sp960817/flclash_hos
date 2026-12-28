@@ -40,25 +40,16 @@ export struct OptionsSheet {
   build() {
     BottomSheet({ visible: $visible, title: this.title, maxHeightRatio: 0.66 }) {
       Column() {
-        ForEach(this.items, (item: OptionItem, index: number) => {
-          Column() {
-            if (index > 0) {
-              Divider()
-                .color(this.theme.colors.outlineVariant)
-                .strokeWidth(0.5)
-                .opacity(0.6)
+        ForEach(this.items, (item: OptionItem) => {
+          ListRow({
+            title: item.label,
+            destructive: item.destructive,
+            showChevron: false,
+            icon: item.icon,
+            onTap: () => {
+              this.pick(item.key);
             }
-            ListRow({
-              title: item.label,
-              destructive: item.destructive,
-              showChevron: false,
-              icon: item.icon,
-              onTap: () => {
-                this.pick(item.key);
-              }
-            })
-          }
-          .width('100%')
+          })
         }, (item: OptionItem) => item.key)
       }
       .width('100%')
