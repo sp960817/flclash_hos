@@ -19,7 +19,11 @@ import { AppStore } from '../../services/AppStore';
 import { formatBytes } from '../../services/Models';
 import { DnsEntry } from '../../services/models/CoreModels';
 import {
+  CONN_CONDITION_FIELDS,
+  CONN_CONDITION_OPS,
+  ConnCondition,
   ConnFacets,
+  ConnFilterPreset,
   ConnRecord,
   ConnTotals,
   MitmExchangeSummary
@@ -61,6 +65,12 @@ export struct RequestsView {
   @State filterOpen: boolean = false;
   @State showMemory: boolean = false;
   @State manualDnsName: string = '';
+  // ---- condition editor sheet (FlClash connection_conditions.dart) ---------
+  @State condSheetOpen: boolean = false;
+  @State condField: string = 'host';
+  @State condOp: string = 'contains';
+  @State condValue: string = '';
+  @State presetName: string = '';
   private state: RequestsState = RequestsState.get();
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
@@ -247,8 +257,9 @@ export struct RequestsView {
       return '';
     }
     const t = this.totals();
+    const route = this.routeStatusText();
     return Strings.t(K.connectionsActive) + ' ' + t.active.toString() + ' · ↑ ' + formatBytes(t.upload) +
-      ' ↓ ' + formatBytes(t.download);
+      ' ↓ ' + formatBytes(t.download) + (route !== '' ? ' · ' + route : '');
   }
 
   private mitmHeaderText(): string {
@@ -286,7 +297,114 @@ export struct RequestsView {
       return false;
     }
     const f = this.state.connFilter;
-    return f.host !== '' || f.process !== '' || f.rule !== '' || f.chain !== '';
+    return f.host !== '' || f.process !== '' || f.rule !== '' || f.chain !== '' || f.conditions.length > 0;
+  }
+
+  // ---- condition helpers ---------------------------------------------------
+
+  private conditions(): ConnCondition[] {
+    if (this.rev < 0) {
+      return [];
+    }
+    return this.state.connConditions();
+  }
+
+  private presets(): ConnFilterPreset[] {
+    if (this.rev < 0) {
+      return [];
+    }
+    return this.state.presets();
+  }
+
+  private condFieldLabel(field: string): string {
+    if (field === 'host') {
+      return Strings.t(K.host);
+    }
+    if (field === 'app') {
+      return Strings.t(K.app);
+    }
+    if (field === 'exit') {
+      return Strings.t(K.outboundExit);
+    }
+    if (field === 'rule') {
+      return Strings.t(K.rule);
+    }
+    if (field === 'net') {
+      return Strings.t(K.network);
+    }
+    if (field === 'state') {
+      return Strings.t(K.status);
+    }
+    return 'IP';
+  }
+
+  private condFieldLabels(): string[] {
+    const out: string[] = [];
+    for (const f of CONN_CONDITION_FIELDS) {
+      out.push(this.condFieldLabel(f));
+    }
+    return out;
+  }
+
+  private condOpLabel(op: string): string {
+    if (op === 'contains') {
+      return Strings.t(K.conditionContains);
+    }
+    if (op === 'equals') {
+      return Strings.t(K.conditionEquals);
+    }
+    if (op === 'not_contains') {
+      return Strings.t(K.conditionNotContains);
+    }
+    if (op === 'not_equals') {
+      return Strings.t(K.conditionNotEquals);
+    }
+    return 'regex';
+  }
+
+  private condOpLabels(): string[] {
+    const out: string[] = [];
+    for (const op of CONN_CONDITION_OPS) {
+      out.push(this.condOpLabel(op));
+    }
+    return out;
+  }
+
+  private conditionText(c: ConnCondition): string {
+    return this.condFieldLabel(c.field) + ' · ' + this.condOpLabel(c.op) + ' · ' + c.value;
+  }
+
+  private addCondition(): void {
+    const v = this.condValue.trim();
+    if (v === '') {
+      return;
+    }
+    this.state.addConnCondition(this.condField, this.condOp, v);
+    this.condValue = '';
+  }
+
+  private conditionPreview(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    return Strings.t(K.conditionShows, [this.state.connRows().length]);
+  }
+
+  /** route.watch stamp + events.watch count, stored in AppStore (gap 14). */
+  private routeStatusText(): string {
+    if (this.rev < 0) {
+      return '';
+    }
+    const r = this.store.latestRoute();
+    const evs = this.store.recentCoreEvents().length;
+    let out = '';
+    if (r !== null) {
+      out = 'route e' + r.epoch.toString() + ' v' + r.version.toString() + (r.running ? ' · on' : ' · off');
+    }
+    if (evs > 0) {
+      out = out === '' ? ('events ' + evs.toString()) : (out + ' · events ' + evs.toString());
+    }
+    return out;
   }
 
   private dnsCountText(): string {
@@ -446,6 +564,47 @@ export struct RequestsView {
           }
         })
       }
+      Row({ space: 8 }) {
+        Text(Strings.t(K.condition) + (this.conditions().length > 0 ? ' (' + this.conditions().length.toString() + ')' : ''))
+          .fontSize(12)
+          .fontColor(this.theme.colors.primary)
+          .fontFamily(this.theme.fontFamily)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(14)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.condSheetOpen = true;
+          })
+        if (this.conditions().length > 0) {
+          Text(this.conditionPreview())
+            .fontSize(11)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+        }
+      }
+      .width('100%')
+      .padding({ top: 6, bottom: 2 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.conditions().length > 0) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.conditions(), (c: ConnCondition, index: number) => {
+            Text(this.conditionText(c) + '  ✕')
+              .fontSize(11)
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .margin({ right: 6, bottom: 6 })
+              .borderRadius(14)
+              .backgroundColor(this.theme.colors.surfaceContainer)
+              .onClick(() => {
+                this.state.removeConnCondition(index);
+              })
+          }, (c: ConnCondition, index: number) => 'f' + index.toString() + ':' + c.field + ':' + c.op + ':' + c.value)
+        }
+        .width('100%')
+      }
+
       if (this.hasConnConditions()) {
         Text(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
           .fontSize(12)
@@ -460,6 +619,223 @@ export struct RequestsView {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding({ left: 14, right: 14, bottom: 6 })
+  }
+
+  // ---- builders: condition editor sheet -----------------------------------
+
+  @Builder
+  conditionSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .onClick(() => {
+          this.condSheetOpen = false;
+        })
+      Column() {
+        Row() {
+          Text(Strings.t(K.condition))
+            .fontSize(this.theme.scaled(16))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .layoutWeight(1)
+          Text(Strings.t(K.close))
+            .fontSize(13)
+            .fontColor(this.theme.colors.primary)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+            .onClick(() => {
+              this.condSheetOpen = false;
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column() {
+            Text(Strings.t(K.conditionTip))
+              .fontSize(11)
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ top: 4, bottom: 8 })
+
+            Text(Strings.t(K.conditionField))
+              .fontSize(12)
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ bottom: 4 })
+            ChoiceChips({
+              options: this.condFieldLabels(),
+              values: CONN_CONDITION_FIELDS,
+              selected: this.condField,
+              onSelect: (v: string) => {
+                this.condField = v;
+              }
+            })
+            ChoiceChips({
+              options: this.condOpLabels(),
+              values: CONN_CONDITION_OPS,
+              selected: this.condOp,
+              onSelect: (v: string) => {
+                this.condOp = v;
+              }
+            })
+
+            Row({ space: 6 }) {
+              Row() {
+                SearchField({
+                  text: this.condValue,
+                  placeholder: Strings.t(K.value),
+                  onTextChange: (v: string) => {
+                    this.condValue = v;
+                  }
+                })
+              }
+              .layoutWeight(1)
+              Text(Strings.t(K.add))
+                .fontSize(13)
+                .fontColor(this.theme.colors.onPrimary)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+                .borderRadius(18)
+                .backgroundColor(this.theme.colors.primary)
+                .onClick(() => {
+                  this.addCondition();
+                })
+            }
+            .width('100%')
+            .padding({ top: 8, bottom: 4 })
+            .alignItems(VerticalAlign.Center)
+
+            Text(this.conditionPreview())
+              .fontSize(11)
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ bottom: 6 })
+
+            if (this.conditions().length > 0) {
+              Row() {
+                Text(Strings.t(K.conditionRows))
+                  .fontSize(11)
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                  .layoutWeight(1)
+                Text(Strings.t(K.clearAll))
+                  .fontSize(12)
+                  .fontColor(this.theme.colors.primary)
+                  .fontFamily(this.theme.fontFamily)
+                  .padding({ left: 10, right: 4, top: 4, bottom: 4 })
+                  .onClick(() => {
+                    this.state.clearConditionRows();
+                  })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(this.conditions(), (c: ConnCondition, index: number) => {
+                  Text(this.conditionText(c) + '  ✕')
+                    .fontSize(11)
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                    .margin({ right: 6, bottom: 6 })
+                    .borderRadius(14)
+                    .backgroundColor(this.theme.colors.surfaceContainer)
+                    .onClick(() => {
+                      this.state.removeConnCondition(index);
+                    })
+                }, (c: ConnCondition, index: number) => 's' + index.toString() + ':' + c.field + ':' + c.op + ':' + c.value)
+              }
+              .width('100%')
+            }
+
+            Text(Strings.t(K.filters))
+              .fontSize(12)
+              .fontColor(this.theme.colors.onSurfaceVariant)
+              .fontFamily(this.theme.fontFamily)
+              .width('100%')
+              .padding({ top: 12, bottom: 4 })
+
+            Row({ space: 6 }) {
+              Row() {
+                SearchField({
+                  text: this.presetName,
+                  placeholder: Strings.t(K.nameKey),
+                  onTextChange: (v: string) => {
+                    this.presetName = v;
+                  }
+                })
+              }
+              .layoutWeight(1)
+              Text(Strings.t(K.save))
+                .fontSize(13)
+                .fontColor(this.theme.colors.primary)
+                .fontFamily(this.theme.fontFamily)
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                .borderRadius(18)
+                .backgroundColor(this.theme.colors.surfaceContainer)
+                .onClick(() => {
+                  const n = this.presetName.trim();
+                  if (n !== '') {
+                    this.state.saveConnPreset(n);
+                    this.presetName = '';
+                  }
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.presets().length > 0) {
+              ForEach(this.presets(), (p: ConnFilterPreset, index: number) => {
+                Row({ space: 8 }) {
+                  Text(p.name)
+                    .fontSize(13)
+                    .fontColor(this.theme.colors.onSurface)
+                    .fontFamily(this.theme.fontFamily)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                    .padding({ top: 6, bottom: 6 })
+                    .onClick(() => {
+                      this.state.applyConnPreset(index);
+                    })
+                  Text(Strings.t(K.delete))
+                    .fontSize(11)
+                    .fontColor(this.theme.colors.error)
+                    .fontFamily(this.theme.fontFamily)
+                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                    .onClick(() => {
+                      this.state.deleteConnPreset(index);
+                    })
+                }
+                .width('100%')
+                .padding({ top: 4, bottom: 4 })
+                .alignItems(VerticalAlign.Center)
+              }, (p: ConnFilterPreset, index: number) => 'p' + index.toString() + ':' + p.name + ':' + this.rev.toString())
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Auto)
+        .padding({ top: 2 })
+      }
+      .width('100%')
+      .height('82%')
+      .backgroundColor(this.theme.colors.background)
+      .borderRadius({ topLeft: 20, topRight: 20 })
+      .padding({ left: 14, right: 14, top: 12, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -1078,6 +1454,9 @@ export struct RequestsView {
             this.showMemory = false;
           }
         })
+      }
+      if (this.condSheetOpen) {
+        this.conditionSheet()
       }
     }
     .width('100%')

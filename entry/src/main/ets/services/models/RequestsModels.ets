@@ -187,6 +187,19 @@ export function applyConnDelta(records: ConnRecord[], delta: ConnectionDelta): C
 // Connection filter / sort (client-side; FlClash connection_filter*.dart).
 // ---------------------------------------------------------------------------
 
+/**
+ * One condition row, mirroring FlClash `RecordCondition<TrackerInfo>`
+ * (connection_query.dart): a field, a match (contains / equals), whether it
+ * excludes, plus a regex op.
+ */
+export interface ConnCondition {
+  /** host | app | exit | rule | net | ip | state */
+  field: string;
+  /** contains | equals | not_contains | not_equals | regex */
+  op: string;
+  value: string;
+}
+
 export interface ConnFilter {
   /** all | active | closed | failed */
   status: string;
@@ -199,14 +212,170 @@ export interface ConnFilter {
   process: string;
   rule: string;
   chain: string;
+  /**
+   * Condition rows (FlClash conditionsMatcher): rows on the same field widen
+   * each other (OR), rows on different fields narrow (AND), a negated op
+   * (not_contains / not_equals) drops whatever it holds.
+   */
+  conditions: ConnCondition[];
 }
 
+/** A named, saved connection filter (conditions + facets + status + query). */
+export interface ConnFilterPreset {
+  name: string;
+  filter: ConnFilter;
+}
+
+export const CONN_CONDITION_FIELDS: string[] = ['host', 'app', 'exit', 'rule', 'net', 'ip', 'state'];
+export const CONN_CONDITION_OPS: string[] = ['contains', 'equals', 'not_contains', 'not_equals', 'regex'];
+export const MAX_CONN_PRESETS: number = 24;
+
 export function emptyConnFilter(): ConnFilter {
-  return { status: 'all', query: '', sort: 'time_desc', host: '', process: '', rule: '', chain: '' };
+  return {
+    status: 'all', query: '', sort: 'time_desc', host: '', process: '', rule: '', chain: '', conditions: []
+  };
 }
 
 export function connFilterActive(f: ConnFilter): boolean {
-  return f.status !== 'all' || f.query !== '' || f.host !== '' || f.process !== '' || f.rule !== '' || f.chain !== '';
+  return f.status !== 'all' || f.query !== '' || f.host !== '' || f.process !== '' || f.rule !== '' ||
+    f.chain !== '' || f.conditions.length > 0;
+}
+
+/** Deep copy of a filter (conditions array included). */
+export function cloneConnFilter(f: ConnFilter): ConnFilter {
+  const conds: ConnCondition[] = [];
+  for (const c of f.conditions) {
+    conds.push({ field: c.field, op: c.op, value: c.value });
+  }
+  return {
+    status: f.status, query: f.query, sort: f.sort, host: f.host, process: f.process, rule: f.rule,
+    chain: f.chain, conditions: conds
+  };
+}
+
+/** Values of a record a condition field reads (FlClash ConnectionField.valuesOf). */
+export function connFieldValues(rec: ConnRecord, field: string): string[] {
+  const info = rec.info;
+  if (field === 'host') {
+    return [
+      connHost(info),
+      info.sniffHost !== undefined ? info.sniffHost : '',
+      info.host !== undefined ? info.host : ''
+    ];
+  }
+  if (field === 'app' || field === 'process') {
+    return [info.process !== undefined ? info.process : '', info.processPath !== undefined ? info.processPath : ''];
+  }
+  if (field === 'exit' || field === 'chain') {
+    return info.chains.slice();
+  }
+  if (field === 'rule') {
+    return [info.rule, info.rulePayload];
+  }
+  if (field === 'net' || field === 'network') {
+    return [info.network, info.inboundType];
+  }
+  if (field === 'ip') {
+    return [
+      info.destinationIp !== undefined ? info.destinationIp : '',
+      info.sourceIp !== undefined ? info.sourceIp : '',
+      info.remoteDestination !== undefined ? info.remoteDestination : ''
+    ];
+  }
+  if (field === 'state' || field === 'status') {
+    return connIsFailed(rec) ? [rec.status, 'failed'] : [rec.status];
+  }
+  return [];
+}
+
+export function connConditionExcludes(op: string): boolean {
+  return op === 'not_contains' || op === 'not_equals';
+}
+
+export function connConditionActive(c: ConnCondition): boolean {
+  return c.field !== '' && c.value.trim() !== '';
+}
+
+/** Positive match of one condition on a record (negation is handled by the caller). */
+export function connConditionHolds(rec: ConnRecord, c: ConnCondition): boolean {
+  const raw = c.value.trim();
+  if (raw === '') {
+    return false;
+  }
+  const values = connFieldValues(rec, c.field);
+  let op = c.op;
+  if (op === 'not_contains') {
+    op = 'contains';
+  } else if (op === 'not_equals') {
+    op = 'equals';
+  }
+  if (op === 'regex') {
+    try {
+      const re = new RegExp(raw, 'i');
+      for (const v of values) {
+        if (re.test(v)) {
+          return true;
+        }
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
+  const needle = raw.toLowerCase();
+  for (const v of values) {
+    const lv = v.toLowerCase();
+    if (op === 'equals') {
+      if (lv === needle) {
+        return true;
+      }
+    } else if (lv.indexOf(needle) >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * FlClash conditionsMatcher: excluding conditions drop what they hold; the
+ * rest are grouped by field — one row holds when any of its conditions holds,
+ * every row must hold.
+ */
+export function connConditionsPass(rec: ConnRecord, conditions: ConnCondition[]): boolean {
+  const fields: string[] = [];
+  const rows: boolean[][] = [];
+  for (const c of conditions) {
+    if (!connConditionActive(c)) {
+      continue;
+    }
+    const holds = connConditionHolds(rec, c);
+    if (connConditionExcludes(c.op)) {
+      if (holds) {
+        return false;
+      }
+      continue;
+    }
+    const at = fields.indexOf(c.field);
+    if (at < 0) {
+      fields.push(c.field);
+      rows.push([holds]);
+    } else {
+      rows[at].push(holds);
+    }
+  }
+  for (const row of rows) {
+    let any = false;
+    for (const h of row) {
+      if (h) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function connMatchesQuery(rec: ConnRecord, query: string): boolean {
@@ -266,7 +435,100 @@ export function connMatches(rec: ConnRecord, f: ConnFilter): boolean {
       return false;
     }
   }
+  if (f.conditions.length > 0 && !connConditionsPass(rec, f.conditions)) {
+    return false;
+  }
   return connMatchesQuery(rec, f.query);
+}
+
+// ---------------------------------------------------------------------------
+// Saved connection filter presets (filesDir/requests_filters.json).
+// ---------------------------------------------------------------------------
+
+/** Parses the persisted preset list; malformed rows and unknown fields/ops are dropped. */
+export function parseConnPresets(text: string): ConnFilterPreset[] {
+  const out: ConnFilterPreset[] = [];
+  if (text.trim() === '') {
+    return out;
+  }
+  try {
+    const raw = JSON.parse(text) as Object;
+    for (const item of asObjectArray(raw)) {
+      const r = asRecord(item);
+      if (r === null) {
+        continue;
+      }
+      const name = recStr(r, 'name', '').trim();
+      if (name === '') {
+        continue;
+      }
+      const f: ConnFilter = emptyConnFilter();
+      f.status = recStr(r, 'status', 'all');
+      f.query = recStr(r, 'query', '');
+      f.host = recStr(r, 'host', '');
+      f.process = recStr(r, 'process', '');
+      f.rule = recStr(r, 'rule', '');
+      f.chain = recStr(r, 'chain', '');
+      const conds: ConnCondition[] = [];
+      for (const craw of asObjectArray(r['conditions'])) {
+        const cr = asRecord(craw);
+        if (cr === null) {
+          continue;
+        }
+        const field = recStr(cr, 'field', '');
+        const op = recStr(cr, 'op', 'contains');
+        const value = recStr(cr, 'value', '');
+        if (CONN_CONDITION_FIELDS.indexOf(field) < 0 || CONN_CONDITION_OPS.indexOf(op) < 0 || value.trim() === '') {
+          continue;
+        }
+        conds.push({ field: field, op: op, value: value });
+      }
+      f.conditions = conds;
+      out.push({ name: name, filter: f });
+    }
+  } catch (err) {
+    return [];
+  }
+  return out;
+}
+
+/** JSON shapes written to filesDir/requests_filters.json. */
+interface ConnConditionJson {
+  field: string;
+  op: string;
+  value: string;
+}
+
+interface ConnPresetJson {
+  name: string;
+  status: string;
+  query: string;
+  host: string;
+  process: string;
+  rule: string;
+  chain: string;
+  conditions: ConnConditionJson[];
+}
+
+export function serializeConnPresets(presets: ConnFilterPreset[]): string {
+  const rows: ConnPresetJson[] = [];
+  for (const p of presets) {
+    const conds: ConnConditionJson[] = [];
+    for (const c of p.filter.conditions) {
+      conds.push({ field: c.field, op: c.op, value: c.value });
+    }
+    rows.push({
+      name: p.name,
+      status: p.filter.status,
+      query: p.filter.query,
+      host: p.filter.host,
+      process: p.filter.process,
+      rule: p.filter.rule,
+      chain: p.filter.chain,
+      conditions: conds
+    });
+  }
+  return JSON.stringify(rows);
 }
 
 export function sortConnRecords(rows: ConnRecord[], sort: string): ConnRecord[] {

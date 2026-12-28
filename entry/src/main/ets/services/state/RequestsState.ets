@@ -12,14 +12,25 @@
  *
  * RPCs go through services/RequestsApi.ets.
  */
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { AppStore } from '../AppStore';
-import { ConnectionDelta, ConnectionInfo, ConnectionSnapshot, DnsEntry, RuleEntry } from '../models/CoreModels';
 import {
+  ConnectionDelta,
+  ConnectionInfo,
+  ConnectionSnapshot,
+  DnsEntry,
+  RouteStamp,
+  RuleEntry
+} from '../models/CoreModels';
+import {
+  ConnCondition,
   ConnFacets,
   ConnFilter,
+  ConnFilterPreset,
   ConnRecord,
   ConnTotals,
   DnsQueryResult,
+  MAX_CONN_PRESETS,
   MitmExchangeDetail,
   MitmExchangeSummary,
   MitmQueryAnswer,
@@ -27,10 +38,13 @@ import {
   applyConnDelta,
   applyConnSnapshot,
   buildConnFacets,
+  cloneConnFilter,
   connTotals,
   emptyConnFilter,
   emptyMitmFilter,
-  filterConnRecords
+  filterConnRecords,
+  parseConnPresets,
+  serializeConnPresets
 } from '../models/RequestsModels';
 import { RequestsApi, requestsErrorText } from '../RequestsApi';
 import { FeatureHost, FeatureState } from './FeatureState';
@@ -58,6 +72,9 @@ export class RequestsState extends FeatureState {
   records: ConnRecord[] = [];
   connFilter: ConnFilter = emptyConnFilter();
   selectedConnId: string = '';
+  /** Saved connection filter presets (filesDir/requests_filters.json). */
+  connPresets: ConnFilterPreset[] = [];
+  private presetsLoaded: boolean = false;
 
   // ---- rule lookup (connection detail) -----------------------------------
   rules: RuleEntry[] = [];
@@ -260,6 +277,137 @@ export class RequestsState extends FeatureState {
     this.renderNow();
   }
 
+  // ---- connection filter conditions (FlClash connection_conditions.dart) ---
+
+  /** Adds a condition row (field/op/value) to the active filter. */
+  addConnCondition(field: string, op: string, value: string): void {
+    const v = value.trim();
+    if (field === '' || v === '') {
+      return;
+    }
+    this.connFilter.conditions.push({ field: field, op: op, value: v });
+    this.renderNow();
+  }
+
+  removeConnCondition(index: number): void {
+    if (index < 0 || index >= this.connFilter.conditions.length) {
+      return;
+    }
+    this.connFilter.conditions.splice(index, 1);
+    this.renderNow();
+  }
+
+  /** Empties only the condition rows (facets and status stay). */
+  clearConditionRows(): void {
+    this.connFilter.conditions = [];
+    this.renderNow();
+  }
+
+  /** Current condition rows (copy-safe view for the sheet). */
+  connConditions(): ConnCondition[] {
+    return this.connFilter.conditions;
+  }
+
+  // ---- saved filter presets ------------------------------------------------
+
+  private presetsPath(): string {
+    return this.host !== null ? this.host.filesDir + '/requests_filters.json' : '';
+  }
+
+  private loadPresets(): void {
+    if (this.presetsLoaded) {
+      return;
+    }
+    const path = this.presetsPath();
+    if (path === '') {
+      return;
+    }
+    this.presetsLoaded = true;
+    try {
+      if (!fs.accessSync(path)) {
+        return;
+      }
+      this.connPresets = parseConnPresets(fs.readTextSync(path));
+    } catch (err) {
+      this.connPresets = [];
+    }
+  }
+
+  private persistPresets(): void {
+    const path = this.presetsPath();
+    if (path === '') {
+      return;
+    }
+    try {
+      const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
+      fs.writeSync(file.fd, serializeConnPresets(this.connPresets));
+      fs.closeSync(file);
+    } catch (err) {
+      // best effort: preset list stays in memory
+    }
+  }
+
+  /** Presets as currently loaded (lazy read from disk on first access). */
+  presets(): ConnFilterPreset[] {
+    this.loadPresets();
+    return this.connPresets;
+  }
+
+  /** Saves the whole current filter (facets + status + query + conditions) under `name`. */
+  saveConnPreset(name: string): void {
+    this.loadPresets();
+    const trimmed = name.trim();
+    if (trimmed === '') {
+      return;
+    }
+    const filter = cloneConnFilter(this.connFilter);
+    filter.sort = '';
+    let replaced = false;
+    for (const p of this.connPresets) {
+      if (p.name === trimmed) {
+        p.filter = filter;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      if (this.connPresets.length >= MAX_CONN_PRESETS) {
+        this.connPresets.shift();
+      }
+      this.connPresets.push({ name: trimmed, filter: filter });
+    }
+    this.persistPresets();
+    this.renderNow();
+  }
+
+  /** Applies a saved preset; the current sort (view preference) is kept. */
+  applyConnPreset(index: number): void {
+    this.loadPresets();
+    if (index < 0 || index >= this.connPresets.length) {
+      return;
+    }
+    const sort = this.connFilter.sort;
+    const next = cloneConnFilter(this.connPresets[index].filter);
+    next.sort = sort === '' ? 'time_desc' : sort;
+    this.connFilter = next;
+    this.renderNow();
+  }
+
+  deleteConnPreset(index: number): void {
+    this.loadPresets();
+    if (index < 0 || index >= this.connPresets.length) {
+      return;
+    }
+    this.connPresets.splice(index, 1);
+    this.persistPresets();
+    this.renderNow();
+  }
+
+  /** Latest route.watch stamp (AppStore stores it from ConcordCore.onRoute). */
+  routeStamp(): RouteStamp | null {
+    return AppStore.get().route;
+  }
+
   // ---- connection actions -------------------------------------------------
 
   selectConnection(id: string): void {
@@ -318,7 +466,7 @@ export class RequestsState extends FeatureState {
   async closeVisibleActive(): Promise<void> {
     const f = this.connFilter;
     const unfiltered = f.status === 'all' && f.query.trim() === '' && f.host === '' &&
-      f.process === '' && f.rule === '' && f.chain === '';
+      f.process === '' && f.rule === '' && f.chain === '' && f.conditions.length === 0;
     if (unfiltered) {
       await this.closeAllConnections();
       return;
