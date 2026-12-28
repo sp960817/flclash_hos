@@ -14,6 +14,7 @@ import { AppStore } from '../../services/AppStore';
 import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
 import { ProxyNodeCard } from './ProxyCard';
+import { GroupIcon } from './GroupIcon';
 
 @Component
 export struct ProxiesListView {
@@ -121,6 +122,14 @@ export struct ProxiesListView {
                 .fillColor(this.theme.colors.onSurfaceVariant)
                 .objectFit(ImageFit.Contain)
                 .rotate({ angle: this.isUnfolded(g.name) ? 90 : 0 })
+              if (this.iconStyle() !== 'hidden') {
+                GroupIcon({
+                  src: g.icon !== undefined ? g.icon : '',
+                  groupName: g.name,
+                  iconStyle: this.iconStyle(),
+                  boxSize: 34
+                })
+              }
               Column({ space: 2 }) {
                 Text(g.name)
                   .fontSize(this.theme.scaled(15))

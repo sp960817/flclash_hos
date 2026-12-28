@@ -18,6 +18,7 @@ import { flagEmoji, groupCount, speedText, trafficText } from '../../services/mo
 import { ProfileItem, ProxyGroup, ProxyNode } from '../../services/Models';
 import { isEngineRunning } from '../../services/models/CoreModels';
 import { VpnManager } from '../../services/VpnManager';
+import { GroupIcon } from '../proxies/GroupIcon';
 
 @Component
 export struct StatusCard {
@@ -719,6 +720,12 @@ export struct ProxyGroupsCard {
       } else {
         ForEach(this.shownGroups(), (group: ProxyGroup) => {
           Row({ space: 8 }) {
+            GroupIcon({
+              src: group.icon !== undefined ? group.icon : '',
+              groupName: group.name,
+              iconStyle: 'filled',
+              boxSize: 28
+            })
             Column({ space: 2 }) {
               Text(group.name)
                 .fontSize(this.theme.scaled(12))
