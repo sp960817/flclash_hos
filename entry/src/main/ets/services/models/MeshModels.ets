@@ -206,6 +206,15 @@ export function sortPeers(own: MeshPeerInfo | null, peers: MeshPeerInfo[]): Mesh
 }
 
 /**
+ * Built-in direct outbound. FlClash leaves `dialer-proxy` out for "Direct"; on
+ * HarmonyOS an empty value makes tsnet dial control/DERP on Go-created sockets,
+ * which the VPN's per-fd protect cannot keep out of the TUN (the control fetch
+ * then times out). Naming DIRECT keeps the same direct route while Concord
+ * carries those TCP streams through its own protected socket factory.
+ */
+export const DIRECT_DIALER: string = 'DIRECT';
+
+/**
  * Tailscale settings (FlClash `Tailscale` in lib/models/config.dart):
  *   enable, hostname, authKey, controlUrl, ephemeral, acceptRoutes,
  *   exitNode, exitNodeAllowLanAccess, inbound{tcp[], udp[]}
@@ -253,13 +262,13 @@ export class TailscaleSettings {
     }
   }
 
-  /** `Tailscale.coreJson()` of FlClash — the `mesh.tailscale` section of a profile. */
+  /** `Tailscale.coreJson()` of FlClash — the `mesh.tailscale` section of a profile.
+   * "Direct" names the built-in DIRECT outbound (see DIRECT_DIALER above): the
+   * control/DERP sockets stay direct but go through Concord's protected dialer. */
   toCoreParams(profileId: string = ''): Record<string, Object> {
     const out: Record<string, Object> = {};
     const dialer = TailscaleSettings.dialer(profileId);
-    if (dialer !== '') {
-      out['dialer-proxy'] = dialer;
-    }
+    out['dialer-proxy'] = dialer !== '' ? dialer : DIRECT_DIALER;
     out['enable'] = true;
     out['accept-routes'] = this.acceptRoutes;
     out['ephemeral'] = this.ephemeral;

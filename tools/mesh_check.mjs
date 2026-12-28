@@ -200,7 +200,7 @@ assert.equal(await mesh.setDialer('b', 'node'), true);
 assert.equal(calls.at(-1).compose['dialer-proxy'], 'node');
 assert.equal(TailscaleSettings.dialer('a'), 'A');
 assert.equal(await mesh.setDialer('b', ''), true);
-assert.ok(!('dialer-proxy' in calls.at(-1).compose));
+assert.equal(calls.at(-1).compose['dialer-proxy'], 'DIRECT');
 mesh.dispose();
 
 const page = read('components/mesh/TailscalePage');
