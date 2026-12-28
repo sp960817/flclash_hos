@@ -2,7 +2,7 @@
  * Proxies list view (FlClash v0.9.7 `views/proxies/list.dart`): every visible
  * group as a card whose header row folds / unfolds its node grid
  * (ProxiesState.unfold). The header carries the group type, the current pick
- * and a per-group delay test (delay.run over the group's leaf nodes).
+ * and a per-group delay test (delay.test over resolved nodes).
  *
  * Subscribes to AppStore and mirrors `ProxiesState.revision` into `@State rev`;
  * the getters read `rev` so the list, the unfold state, the group spinners and
@@ -46,7 +46,13 @@ export struct ProxiesListView {
   // ---- rev-bound getters (read `rev` so ArkUI tracks ProxiesState renders) --
 
   private groupsList(): ProxyGroup[] {
-    return this.rev >= 0 ? this.ps.groups : [];
+    if (this.rev < 0) {
+      return [];
+    }
+    if (this.ps.searchText.trim() === '') {
+      return this.ps.groups;
+    }
+    return this.ps.groups.filter((group: ProxyGroup) => this.ps.displayNodes(group).length > 0);
   }
 
   private headerLine(name: string): string {
@@ -61,6 +67,10 @@ export struct ProxiesListView {
     return g.type + ' · ' + now;
   }
 
+  private pinned(group: string, node: string): boolean {
+    return this.rev >= 0 && this.ps.groupInfo(group)?.fixed === node;
+  }
+
   private groupNow(name: string): string {
     if (this.rev < 0) {
       return '';
@@ -70,7 +80,7 @@ export struct ProxiesListView {
   }
 
   private isUnfolded(name: string): boolean {
-    return this.rev >= 0 ? this.ps.isUnfolded(name) : false;
+    return this.rev >= 0 && (this.ps.searchText.trim() !== '' || this.ps.isUnfolded(name));
   }
 
   private nodesOf(name: string): ProxyNode[] {
@@ -81,16 +91,16 @@ export struct ProxiesListView {
     return g !== null ? this.ps.displayNodes(g) : [];
   }
 
-  private delayOf(name: string): number {
-    return this.rev >= 0 ? this.ps.delayOf(name) : 0;
+  private delayOf(name: string, group: string): number {
+    return this.rev >= 0 ? this.ps.delayOf(name, group) : 0;
   }
 
-  private hasDelay(name: string): boolean {
-    return this.rev >= 0 ? this.ps.hasDelay(name) : false;
+  private hasDelay(name: string, group: string): boolean {
+    return this.rev >= 0 ? this.ps.hasDelay(name, group) : false;
   }
 
-  private isTesting(name: string): boolean {
-    return this.rev >= 0 ? this.ps.isTesting(name) : false;
+  private isTesting(name: string, group: string): boolean {
+    return this.rev >= 0 ? this.ps.isTesting(name, group) : false;
   }
 
   private isGroupTesting(name: string): boolean {
@@ -111,6 +121,15 @@ export struct ProxiesListView {
 
   build() {
     List({ space: 10 }) {
+      if (this.groupsList().length === 0) {
+        ListItem() {
+          Text(Strings.t(K.noData))
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .padding(16)
+        }
+      }
       ForEach(this.groupsList(), (g: ProxyGroup) => {
         ListItem() {
           Column() {
@@ -179,7 +198,9 @@ export struct ProxiesListView {
             .padding({ left: 12, right: 12, top: 12, bottom: 12 })
             .alignItems(VerticalAlign.Center)
             .onClick(() => {
-              this.ps.toggleUnfold(g.name);
+              if (this.ps.searchText.trim() === '') {
+                this.ps.toggleUnfold(g.name);
+              }
             })
 
             // ---- unfolded node grid ----
@@ -198,13 +219,14 @@ export struct ProxiesListView {
                       name: node.name,
                       nodeType: node.type,
                       groupName: g.name,
+                      pinned: this.pinned(g.name, node.name),
                       selected: this.groupNow(g.name) === node.name,
                       cardType: this.cardType(),
                       iconStyle: this.iconStyle(),
                       layout: this.layout(),
-                      delay: this.delayOf(node.name),
-                      hasDelay: this.hasDelay(node.name),
-                      testing: this.isTesting(node.name),
+                      delay: this.delayOf(node.name, g.name),
+                      hasDelay: this.hasDelay(node.name, g.name),
+                      testing: this.isTesting(node.name, g.name),
                       onSelect: (name: string) => {
                         this.ps.select(g.name, name);
                       },
@@ -215,7 +237,7 @@ export struct ProxiesListView {
                         this.onDefinition(name);
                       }
                     })
-                  }, (node: ProxyNode) => node.name)
+                  }, (node: ProxyNode) => JSON.stringify([node.name, node.type]))
                 }
                 .width('100%')
                 .padding({ left: 12, right: 12, bottom: 4 })

@@ -10,7 +10,7 @@
  *
  * Live state comes from ProxiesState (FeatureState 'proxies'): proxy.watch
  * snapshot + ProxyDelta via ConcordCore.onProxies, proxy.select, proxy.states,
- * delay.test, delay.run stream (onDelayRun). Providers use `provider.*`.
+ * delay.test. Providers use `provider.*`.
  */
 import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
@@ -169,7 +169,11 @@ export struct ProxiesView {
       .borderRadius(16)
       .backgroundColor(this.theme.colors.primaryContainer)
       .onClick(() => {
-        this.ps.testAll();
+        if (this.style.type === 'tab') {
+          this.ps.testGroup(this.ps.activeGroup);
+        } else {
+          this.ps.testAll();
+        }
       })
     }
     .width('100%')

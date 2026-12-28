@@ -25,8 +25,34 @@ const proxySource = readFileSync(join(modelsDir, 'ProxyModels.ets'), 'utf8')
   .replace("from './CoreModels'", "from './CoreModels.ts'");
 writeFileSync(join(tempDir, 'ProxyModels.ts'), proxySource);
 
-let M;
+// Run the real state and RPC adapter against a fake transport. ArkUI, host
+// services and type-only imports are unavailable under Node.
+const service = name => readFileSync(join(modelsDir, '..', name + '.ets'), 'utf8');
+const body = name => service(name).replace(/^import [^;]+;$/gm, '');
+writeFileSync(join(tempDir, 'Session.ts'), `
+import { asRecord, emptyProxyGroups, parseProxyGroups, parseProxyStates, parseDelayResult,
+  proxyGroupsToUi, RpcError } from './CoreModels.ts';
+import { defaultProxiesStyle, normalizeProxiesStyle, cloneProxiesStyle, latestHistoryDelay,
+  normalizeTimeoutMs, DEFAULT_DELAY_URL, DEFAULT_DELAY_TIMEOUT, parseProviderInfo, parseProviderList }
+  from './ProxyModels.ts';
+class FeatureState {}
+const SettingsStore = { get: () => ({ getNumber: () => 0 }) };
+const AppStore = { get: () => ({ selectedProfileId: '', general: null }) };
+const Strings = { t: key => key };
+const K = { notSelectedTip: 'unsupported' };
+export const transport = {};
+const ConcordCore = { get: () => transport };
+class Params {
+  values = {};
+  set(k, v) { this.values[k] = v; return this; }
+  build() { return this.values; }
+}
+${body('ProxyApi')}
+${body('state/ProxiesState')}
+`);
+let M, session;
 try {
+  session = await import(pathToFileURL(join(tempDir, 'Session.ts')).href);
   M = await import(pathToFileURL(join(tempDir, 'ProxyModels.ts')).href);
 } catch (err) {
   console.error('FAIL: cannot load ProxyModels.ets as TypeScript:', err);
@@ -244,6 +270,106 @@ check('emptyProviderInfo has neutral defaults', () => {
   eq(e.type, 'proxy');
   eq(e.count, 0);
   eq(e.hasSubscriptionInfo, false);
+});
+
+// Transport-level regressions. Use actual wire groups, including a hidden
+// subgroup, a cyclic group and two different probe URLs for the same node.
+const { ProxiesState, ProxyApi, transport } = session;
+const state = new ProxiesState();
+const groups = [
+  { name: 'main', type: 'Selector', now: 'auto', all: ['auto', 'A', 'loop'], testUrl: 'https://main' },
+  { name: 'auto', type: 'URLTest', now: 'A', all: ['A', 'B'], testUrl: 'https://auto', expectedStatus: '204' },
+  { name: 'loop', type: 'Fallback', hidden: true, now: 'loop', all: ['loop'], testUrl: '' },
+  { name: 'balance', type: 'LoadBalance', all: [], testUrl: '' }
+];
+const snapshot = { order: [], groups, nodes: ['A', 'B'].map(name => ({ name, type: 'Direct' })) };
+state.applyState(snapshot);
+state.connected = true;
+const calls = [];
+transport.request = async (method, params) => {
+  calls.push([method, params]);
+  if (method === 'provider.update' && params.name === 'bad') throw new Error('offline');
+  if (method === 'delay.test') return { name: params.proxy, url: params.url, value: params.url === 'https://auto' ? 40 : 93 };
+  return { changed: true };
+};
+await state.select('auto', 'A');
+groups[1].fixed = 'B';
+state.applyState(snapshot);
+await state.select('auto', 'B');
+await state.select('main', 'A');
+await state.select('balance', 'A');
+check('pin current, unpin fixed even when inactive, select, reject unsupported', () => {
+  eq(calls.splice(0), [
+    ['proxy.select', { group: 'auto', proxy: 'A' }],
+    ['proxy.select', { group: 'auto', proxy: '' }],
+    ['proxy.select', { group: 'main', proxy: 'A' }]
+  ]);
+  eq(state.lastMessage, 'unsupported');
+});
+await state.testAll();
+check('nested probes use effective URL, deduplicate, skip cycles and isolate results', () => {
+  eq(calls.splice(0), [
+    ['delay.test', { proxy: 'A', timeout: 8000, url: 'https://auto', expected: '204' }],
+    ['delay.test', { proxy: 'A', timeout: 8000, url: 'https://main' }],
+    ['delay.test', { proxy: 'B', timeout: 8000, url: 'https://auto', expected: '204' }]
+  ]);
+  eq(state.delayOf('auto', 'main'), 40);
+  eq(state.delayOf('A', 'main'), 93);
+  eq(state.delayOf('A', 'auto'), 40);
+});
+const errors = await ProxyApi.get().updateProviders([{ name: 'bad' }, { name: 'good' }]);
+check('update all attempts every provider and reports individual failures', () => {
+  eq(calls.splice(0), [['provider.update', { name: 'bad' }], ['provider.update', { name: 'good' }]]);
+  eq(errors, ['bad: offline']);
+});
+state.style.hideTimeoutProxies = true;
+state.searchText = 'b';
+transport.request = async () => ({ value: -1 });
+await state.testNode('B', 'auto');
+check('hidden timeout excluded from cards', () => eq(state.displayNodes(state.groups[1]), []));
+let finish;
+transport.request = (method, params) => {
+  calls.push(params.proxy);
+  return new Promise(resolve => { finish = resolve; });
+};
+const batch = state.testGroup('auto');
+await state.testGroup('auto');
+check('retest hidden timeouts, respect search and suppress duplicate batch', () => {
+  eq(calls.splice(0), ['B']);
+  ok(state.isTesting('B', 'auto'));
+});
+finish({ value: 32 });
+await batch;
+check('recovered node visible and idle', () => {
+  eq(state.displayNodes(state.groups[1]).map(n => n.name), ['B']);
+  eq(state.delayRunning, false);
+  eq(state.isTesting('B', 'auto'), false);
+});
+const old = state.testNode('A', 'auto');
+state.onCoreDisconnected();
+state.connected = true;
+finish({ value: 700 });
+await old;
+check('late results discarded after reconnect', () => eq(state.hasDelay('A', 'auto'), false));
+
+const early = new ProxiesState();
+early.connected = true;
+transport.request = async () => ({ proxies: [{ name: 'A', history: [{ time: 1, delay: 89 }] }] });
+await early.refreshStates(undefined, true);
+early.applyState(snapshot);
+check('history received before initial watch remains keyed by leaf', () => {
+  eq(early.delayOf('A'), 89);
+  eq(early.hasDelay('B'), false);
+  eq(early.hasDelay('A', 'main'), false);
+});
+transport.request = async () => { throw new Error('probe failed'); };
+await early.testGroup('main');
+check('RPC failure clears batch and node indicators', () => {
+  eq(early.delayRunning, false);
+  eq(early.isGroupTesting('main'), false);
+  eq(early.isTesting('A', 'main'), false);
+  eq(early.delayOf('A', 'main'), -2);
+  eq(early.lastMessage, 'probe failed');
 });
 
 if (failures.length > 0) {
