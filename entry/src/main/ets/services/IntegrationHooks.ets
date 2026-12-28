@@ -1,26 +1,12 @@
 /**
- * Integration bridges between workstreams (owned by the integration thread).
- *
- * WS2 × WS3 override contract (RecipeHooks.setOverrideProvider):
- *
- *   WS3's services/Recipe.ets defines
- *     type OverridePatchProvider = (profileId: string) => PatchEntry[]
- *     RecipeHooks.setOverrideProvider(provider)
- *   and services/ProfileApi.ets merges RecipeHooks.overridePatchOf(profile.id)
- *   into the Recipe patch before the host patch entries.
- *
- *   WS2's services/state/OverrideState.ets exposes
- *     OverrideState.get().getOverridePatch(profileId): OverrideRecipePatch | null
- *   whose `.entries` are PatchEntry WIRE JSON objects
- *     { op: 'replace' | 'merge', path: '/dns/fallback-filter/geoip', value }
- *   (JSON-pointer path, no conditions).
- *
- * This module converts WS2's wire entries into WS3 `PatchEntry` objects
- * (decoding the JSON pointer back into path segments) and installs the
- * provider with RecipeHooks.installIntegrationHooks() must be called once per
- * process AFTER AppStore.init(filesDir, ...) in BOTH processes that apply a
- * profile: EntryAbility (UI) and VpnExtension (extension process).
+ * Convert persisted overrides to Recipe entries for previews and applies.
+ * Apply-only providers add the device's Mesh and MITM settings in both processes.
  */
+import { AppStore } from './AppStore';
+import { SettingsStore } from './SettingsStore';
+import { TailscaleSettings } from './models/MeshModels';
+import { MitmApi, MitmStore } from './MitmApi';
+import { RpcParams } from './JsonRpc';
 import { OVERRIDE_DEFAULT_PROFILE, OverrideRecipePatch, OverrideState } from './state/OverrideState';
 import { PatchCondition, PatchEntry, RecipeHooks } from './Recipe';
 
@@ -147,7 +133,29 @@ export function overridePatchEntries(profileId: string): PatchEntry[] {
   return out;
 }
 
-/** Installs the WS2 → WS3 override provider on RecipeHooks (idempotent). */
+function devicePatch(): PatchEntry[] {
+  const prefs = MitmStore.loadPrefs(AppStore.get().filesDir);
+  const entries: PatchEntry[] = [PatchEntry.replace(['mitm'], MitmApi.mitmSectionOf(prefs))];
+  const mesh = TailscaleSettings.load();
+  if (mesh.enable) {
+    const section: RpcParams = {};
+    section['tailscale'] = mesh.toCoreParams();
+    entries.push(PatchEntry.replace(['mesh'], section));
+  } else {
+    entries.push(PatchEntry.delete(['mesh']));
+  }
+  return entries;
+}
+
+function applyOptions(): RpcParams {
+  const options: RpcParams = {};
+  options['mitmCapture'] = MitmStore.loadPrefs(AppStore.get().filesDir).capture;
+  return options;
+}
+
+/** Install after AppStore.init in both UI and VPN processes. */
 export function installIntegrationHooks(): void {
+  SettingsStore.get().init(AppStore.get().filesDir);
+  RecipeHooks.setApplyProviders(devicePatch, applyOptions, (): RpcParams => TailscaleSettings.load().toInboundParams());
   RecipeHooks.setOverrideProvider((profileId: string): PatchEntry[] => overridePatchEntries(profileId));
 }

@@ -16,12 +16,11 @@
  * config.apply field (source.whole/compose/fallback.tailscaleInbound; the
  * schema's ConfigPatchParams has no tailscale field, and a core a host drives
  * takes the inbound table from apply only). `applyTailscaleInbound` re-applies
- * the selected profile through config.apply with that table, the same way
- * ConcordCore.applyConfig builds source.whole plus the inbound field.
+ * the selected profile through the same compose recipe as a profile switch.
  */
 import { ConcordCore, Params } from './ConcordCore';
 import { RpcParams } from './JsonRpc';
-import { AppStore } from './AppStore';
+import { applyActiveRecipe } from './ActiveRecipe';
 import { MeshStatus, RpcError, parseMeshStatus } from './models/CoreModels';
 import { MeshPingResult, parseMeshPingResult } from './models/MeshModels';
 
@@ -69,42 +68,13 @@ export class MeshApi {
 
   /**
    * Re-applies the selected profile with the whole tailscaleInbound table
-   * (schema: config.apply source.whole {path, selection, options, tailscaleInbound}).
    * Returns false when no profile is selected (nothing to apply).
    * Note: the core takes the inbound table from this call only, so an
    * unchanged profile still needs this apply for the ports to take effect.
    */
   static async applyTailscaleInbound(tcp: number[], udp: number[]): Promise<boolean> {
-    const store: AppStore = AppStore.get();
-    let path: string = '';
-    for (let i = 0; i < store.profiles.length; i++) {
-      if (store.profiles[i].id === store.selectedProfileId) {
-        path = store.profiles[i].path;
-        break;
-      }
-    }
-    if (path === '') {
-      return false;
-    }
-    const selection: Record<string, Object> = {};
-    if (store.general !== null) {
-      const keys: string[] = Object.keys(store.general.selections);
-      for (let i = 0; i < keys.length; i++) {
-        selection[keys[i]] = store.general.selections[keys[i]];
-      }
-    }
     const inbound: RpcParams = new Params().set('tcp', tcp.slice()).set('udp', udp.slice()).build();
-    const options: RpcParams = new Params().build();
-    const whole: RpcParams = new Params()
-      .set('path', path)
-      .set('selection', selection)
-      .set('options', options)
-      .set('tailscaleInbound', inbound)
-      .build();
-    const source: RpcParams = new Params().set('whole', whole).build();
-    const params: RpcParams = new Params().set('source', source).build();
-    await ConcordCore.get().request('config.apply', params, 30000);
-    return true;
+    return await applyActiveRecipe(inbound);
   }
 
   /** User-facing error text for a failed mesh RPC (RpcError -> "message (kind)"). */

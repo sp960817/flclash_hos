@@ -265,6 +265,46 @@ export type OverridePatchProvider = (profileId: string) => PatchEntry[];
 export class RecipeHooks {
   private static overrideProvider: OverridePatchProvider | null = null;
 
+  // Installed in both processes. Keep device secrets out of preview/export recipes.
+  private static devicePatch: (() => PatchEntry[]) | null = null;
+  private static optionsProvider: (() => RpcParams) | null = null;
+  private static inboundProvider: (() => RpcParams) | null = null;
+
+  static setApplyProviders(patch: () => PatchEntry[], options: () => RpcParams, inbound: () => RpcParams): void {
+    RecipeHooks.devicePatch = patch;
+    RecipeHooks.optionsProvider = options;
+    RecipeHooks.inboundProvider = inbound;
+  }
+
+  static forApply(recipe: RpcParams, mitm: RpcParams | null = null): RpcParams {
+    const out: RpcParams = {};
+    for (const key of Object.keys(recipe)) {
+      out[key] = recipe[key];
+    }
+    const patch: Object[] = Array.isArray(recipe['patch']) ? (recipe['patch'] as Object[]).slice() : [];
+    const entries: PatchEntry[] = RecipeHooks.devicePatch === null ? [] : RecipeHooks.devicePatch();
+    for (const entry of entries) {
+      if (mitm === null || entry.path !== '/mitm') {
+        patch.push(entry.toJson());
+      }
+    }
+    if (mitm !== null) {
+      patch.push(PatchEntry.replace(['mitm'], mitm).toJson());
+    }
+    if (patch.length > 0) {
+      out['patch'] = patch;
+    }
+    return out;
+  }
+
+  static applyOptions(): RpcParams {
+    return RecipeHooks.optionsProvider === null ? {} : RecipeHooks.optionsProvider();
+  }
+
+  static tailscaleInbound(): RpcParams {
+    return RecipeHooks.inboundProvider === null ? {} : RecipeHooks.inboundProvider();
+  }
+
   static setOverrideProvider(provider: OverridePatchProvider | null): void {
     RecipeHooks.overrideProvider = provider;
   }

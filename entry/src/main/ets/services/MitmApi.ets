@@ -8,11 +8,11 @@
  * `hostname`, `modules` … live in the profile's `mitm` section
  * (crates/config/src/mitm/mod.rs MitmSection). The only host-side way to
  * write it without editing the user's profile file is a compose recipe
- * (`config.apply source.compose`) whose `patch` merges `/mitm`
+ * (`config.apply source.compose`) whose `patch` replaces `/mitm`
  * (docs/usage.md "Making A Profile From A Recipe"):
  *
  *   source: { path: <active profile file> }
- *   patch:  [{ op: merge, path: /mitm, value: { enable, hostname, ...,
+ *   patch:  [{ op: replace, path: /mitm, value: { enable, hostname, ...,
  *              modules: [{name, path, enabled}] } }]
  *
  * `options.mitmCapture` of the same apply turns the exchange capture on
@@ -24,6 +24,7 @@
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { ConcordCore, Params } from './ConcordCore';
+import { applyActiveRecipe } from './ActiveRecipe';
 import { AppStore } from './AppStore';
 import { RpcParams } from './JsonRpc';
 import {
@@ -336,49 +337,11 @@ export class MitmApi {
     return '';
   }
 
-  private static selectionRecord(): Record<string, Object> {
-    const out: Record<string, Object> = {};
-    const general = AppStore.get().general;
-    if (general !== null) {
-      const keys: string[] = Object.keys(general.selections);
-      for (const k of keys) {
-        out[k] = general.selections[k];
-      }
-    }
-    return out;
-  }
-
-  /**
-   * Applies `prefs` as a compose recipe over the active profile:
-   * config.apply {source: {compose: {compose: {source: {path}, patch: [{op:'merge', path:'/mitm', value: section}]},
-   * selection, options: {mitmCapture}}}}.
-   * Rejects (RpcError / Error('no profile selected')) — caller reverts its state.
-   */
+  /** Preserve the active profile recipe and Mesh settings. Caller reverts on rejection. */
   static async applyPrefs(prefs: MitmPrefs): Promise<void> {
-    const profilePath: string = MitmApi.activeProfilePath();
-    if (profilePath === '') {
+    if (!await applyActiveRecipe(null, MitmApi.mitmSectionOf(prefs), prefs.capture)) {
       throw new Error('no profile selected');
     }
-    const source: RpcParams = new Params().set('path', profilePath).build();
-    const patchEntry: RpcParams = new Params()
-      .set('op', 'merge')
-      .set('path', '/mitm')
-      .set('value', MitmApi.mitmSectionOf(prefs))
-      .build();
-    const recipe: RpcParams = new Params()
-      .set('source', source)
-      .set('patch', [patchEntry])
-      .build();
-    const options: RpcParams = new Params().set('mitmCapture', prefs.capture).build();
-    const setup: RpcParams = new Params()
-      .set('compose', recipe)
-      .set('selection', MitmApi.selectionRecord())
-      .set('options', options)
-      .build();
-    const params: RpcParams = new Params()
-      .set('source', new Params().set('compose', setup).build())
-      .build();
-    await MitmApi.core().request('config.apply', params, 30000);
   }
 
   /** Module enabled/disabled without touching its file. */
