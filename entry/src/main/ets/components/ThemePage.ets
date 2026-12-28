@@ -23,6 +23,7 @@ import {
   ThemeSnapshot,
   ThemeSpace,
   ThemeType,
+  contrastInk,
   normalizeHexColor
 } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
@@ -95,11 +96,7 @@ export struct ThemePage {
     if (norm === '') {
       return '#FFFFFF';
     }
-    const r: number = parseInt(norm.substring(1, 3), 16) / 255;
-    const g: number = parseInt(norm.substring(3, 5), 16) / 255;
-    const b: number = parseInt(norm.substring(5, 7), 16) / 255;
-    const lum: number = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    return lum > 0.62 ? '#1A1A1C' : '#FFFFFF';
+    return contrastInk(norm);
   }
 
   private pickChoice(group: string, value: string): void {

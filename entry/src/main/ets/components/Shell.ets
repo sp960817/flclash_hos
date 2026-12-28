@@ -242,9 +242,9 @@ export struct Shell {
 
   // ---- builders -----------------------------------------------------------
 
-  /** Neutral platter behind the selected destination, one level above the dock. */
+  /** Neutral platter behind the selected destination, one step off the dock fill. */
   private platterColor(): string {
-    return this.theme.isDark ? this.theme.colors.surfaceContainerHigh : this.theme.colors.surfaceContainer;
+    return this.theme.colors.surfaceContainer;
   }
 
   @Builder

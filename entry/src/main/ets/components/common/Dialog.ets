@@ -43,7 +43,7 @@ export struct AppDialog {
   }
 
   private grayFill(): string {
-    return this.theme.isDark ? this.theme.colors.surfaceContainerHigh : this.theme.colors.surfaceContainer;
+    return this.theme.colors.surfaceContainer;
   }
 
   @Builder

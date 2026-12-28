@@ -186,12 +186,12 @@ export class ThemeSnapshot {
 
   /** What floats over content: menus, dialogs, the mobile dock. */
   floatingColor(): string {
-    return this.isDark ? this.colors.surfaceContainer : this.colors.surface;
+    return this.isDark ? this.colors.surfaceContainerHigh : this.colors.surface;
   }
 
-  /** Sheet panel: page level in light, one level up in dark. */
+  /** Sheet panel: the page level in both modes, so cards stand apart from it. */
   sheetColor(): string {
-    return this.isDark ? this.colors.surface : this.colors.background;
+    return this.colors.background;
   }
 }
 
@@ -385,13 +385,19 @@ function softPrimary(seed: Lab, isDark: boolean): string {
   return labColor(isDark ? 0.80 : 0.40, Math.cos(hue) * c, Math.sin(hue) * c);
 }
 
-function relativeLuminance(hex: string): number {
+/** WCAG relative luminance of a #RRGGBB color. */
+export function relativeLuminance(hex: string): number {
   const c: Rgb = hexToRgb(hex);
   return 0.2126 * srgbToLinear(c.r) + 0.7152 * srgbToLinear(c.g) + 0.0722 * srgbToLinear(c.b);
 }
 
-function contrastInk(background: string): string {
-  return relativeLuminance(background) > 0.42 ? '#1A1A1C' : '#FFFFFF';
+/**
+ * Black or white ink with the higher WCAG contrast on `background`.
+ * The crossover at 0.179 is where black and white reach equal contrast
+ * (about 4.6:1), so every seed meets AA.
+ */
+export function contrastInk(background: string): string {
+  return relativeLuminance(background) > 0.179 ? '#000000' : '#FFFFFF';
 }
 
 function withAlpha(hex: string, alpha: number): string {
