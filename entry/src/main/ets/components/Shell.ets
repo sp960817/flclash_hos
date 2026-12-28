@@ -17,6 +17,8 @@ import { registerAppSubPages } from '../pages/SubPages';
 import { MoreSheet } from './MoreSheet';
 import { ToolsView, ToolsViewParams } from './ToolsView';
 import { ToolsNav } from './tools/ToolsNav';
+import { DisclaimerPage } from './tools/DisclaimerPage';
+import { DisclaimerStore } from '../services/DisclaimerStore';
 import { DashboardView } from './DashboardView';
 import { ProxiesView } from './ProxiesView';
 import { ProfilesView } from './ProfilesView';
@@ -58,6 +60,8 @@ export struct Shell {
   @State activeTab: string = 'dashboard';
   @State moreVisible: boolean = false;
   @State stack: SubPageArg[] = [];
+  /** First-run disclaimer gate (FlClash `_handlerDisclaimer`): true until accepted. */
+  @State needsConsent: boolean = false;
   private bootAttempts: number = 0;
 
   aboutToAppear(): void {
@@ -79,6 +83,7 @@ export struct Shell {
 
   private bootTheme(): void {
     if (ThemeManager.get().isInitialized()) {
+      this.refreshConsent();
       return;
     }
     try {
@@ -87,6 +92,7 @@ export struct Shell {
         throw new Error('no host context');
       }
       ThemeManager.get().init(host.filesDir, host.getApplicationContext());
+      this.refreshConsent();
     } catch (err) {
       // UI context not ready yet: retry shortly, keep defaults until then
       this.bootAttempts++;
@@ -98,8 +104,33 @@ export struct Shell {
     }
   }
 
+  /** Reads the disclaimer consent pref (SettingsStore is loaded by ThemeManager.init). */
+  private refreshConsent(): void {
+    this.needsConsent = DisclaimerStore.needsConsent();
+  }
+
+  /**
+   * Declining the first-run gate exits the app, like FlClash's
+   * `handleExit()`: the shell is never revealed without consent. If the
+   * ability cannot be finished the gate simply stays up.
+   */
+  private declineConsent(): void {
+    try {
+      const host: common.Context | undefined = this.getUIContext().getHostContext();
+      if (host !== undefined && host !== null) {
+        const ability: common.UIAbilityContext = host as common.UIAbilityContext;
+        ability.terminateSelf();
+      }
+    } catch (err) {
+      // stay on the gate
+    }
+  }
+
   /** System back: closes the More sheet, pops a sub-page, or returns to Dashboard. */
   handleBack(): boolean {
+    if (this.needsConsent) {
+      return true;
+    }
     if (this.moreVisible) {
       this.moreVisible = false;
       return true;
@@ -351,33 +382,55 @@ export struct Shell {
   }
 
   build() {
-    Stack() {
-      Column() {
-        Stack() {
-          this.tabBody()
-        }
-        .width('100%')
-        .layoutWeight(1)
-
-        this.navBar()
+    if (this.needsConsent) {
+      // First-run disclaimer gate (D-2, FlClash `_handlerDisclaimer`): nothing
+      // of the shell is mounted until the current DISCLAIMER_VERSION is
+      // accepted. Agree goes through the restatement dialog inside
+      // DisclaimerPage; Decline exits the app.
+      Stack() {
+        DisclaimerPage({
+          requireConsent: true,
+          onExit: () => {
+            this.declineConsent();
+          },
+          onAccepted: () => {
+            DisclaimerStore.accept();
+            this.needsConsent = false;
+          }
+        })
       }
       .width('100%')
       .height('100%')
       .backgroundColor(this.theme.colors.background)
+    } else {
+      Stack() {
+        Column() {
+          Stack() {
+            this.tabBody()
+          }
+          .width('100%')
+          .layoutWeight(1)
 
-      if (this.hasStack()) {
-        this.subPage()
-      }
-
-      MoreSheet({
-        visible: $moreVisible,
-        onSelect: (route: string) => {
-          this.push(route);
+          this.navBar()
         }
-      })
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.theme.colors.background)
+
+        if (this.hasStack()) {
+          this.subPage()
+        }
+
+        MoreSheet({
+          visible: $moreVisible,
+          onSelect: (route: string) => {
+            this.push(route);
+          }
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.theme.colors.background)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(this.theme.colors.background)
   }
 }

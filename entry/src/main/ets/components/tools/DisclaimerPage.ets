@@ -299,7 +299,9 @@ export struct DisclaimerPage {
         .scrollBar(BarState.Off)
         .align(Alignment.Top)
 
-        if (!this.accepted) {
+        // FlClash: only the requireConsent layout renders the Agree bar; the
+        // normal view is a read-only terms page.
+        if (this.requireConsent && !this.accepted) {
           this.consentBar()
         }
       }
