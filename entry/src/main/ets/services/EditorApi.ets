@@ -224,6 +224,9 @@ export class EditorApi {
 
   /** Safe YAML scalar for a string (single-quotes when needed). */
   static yamlString(value: string): string {
+    if (/[\r\n]/.test(value)) {
+      return JSON.stringify(value);
+    }
     if (value === '') {
       return "''";
     }
@@ -282,6 +285,16 @@ export class EditorApi {
     }
   }
 
+  private static extraLines(rec: Record<string, Object>, known: string[]): string[] {
+    const lines: string[] = [];
+    for (const key of Object.keys(rec)) {
+      if (known.indexOf(key) < 0) {
+        lines.push(EditorApi.yamlString(key) + ': ' + EditorApi.yamlScalar(rec[key]));
+      }
+    }
+    return lines;
+  }
+
   private static providerLines(items: CustomProviderDef[], isRule: boolean, lines: string[]): void {
     for (let i = 0; i < items.length; i++) {
       const p: CustomProviderDef = items[i];
@@ -295,8 +308,19 @@ export class EditorApi {
         lines.push('    format: ' + EditorApi.yamlString(p.format));
       }
       lines.push('    type: ' + EditorApi.yamlString(p.type));
+      for (const extra of p.extraYaml) {
+        lines.push('    ' + extra);
+      }
       if (p.type === 'inline') {
-        lines.push('    payload: ' + JSON.stringify(p.payload));
+        const payload: Object[] = [];
+        for (const item of p.payload) {
+          if (!isRule && item.startsWith('{')) {
+            payload.push(yamlFlowValue(item, 0).value);
+          } else {
+            payload.push(item);
+          }
+        }
+        lines.push('    payload: ' + JSON.stringify(payload));
       } else {
         if (p.url !== '') {
           lines.push('    url: ' + EditorApi.yamlString(p.url));
@@ -316,7 +340,7 @@ export class EditorApi {
 
   /** Builds a complete Clash/mihomo profile YAML from the builder draft. */
   static buildProfileYaml(draft: CustomProfileDraft): string {
-    const lines: string[] = [];
+    const lines: string[] = draft.extraYaml.slice();
 
     if (draft.proxies.length > 0) {
       lines.push('proxies:');
@@ -353,20 +377,29 @@ export class EditorApi {
         }
         lines.push('  - name: ' + EditorApi.yamlString(name));
         lines.push('    type: ' + EditorApi.yamlString(g.type));
+        if (g.icon.trim() !== '') {
+          lines.push('    icon: ' + EditorApi.yamlString(g.icon.trim()));
+        }
+        g.extraFields.forEach((value: Object, key: string) => {
+          lines.push('    ' + EditorApi.yamlString(key) + ': ' + EditorApi.yamlScalar(value));
+        });
         if (g.members.length > 0) {
           lines.push('    proxies: ' + JSON.stringify(g.members));
         }
         if (g.use.length > 0) {
           lines.push('    use: ' + JSON.stringify(g.use));
         }
-        if (g.type === 'url-test' || g.type === 'fallback' || g.type === 'load-balance') {
-          if (g.url !== '') {
-            lines.push('    url: ' + EditorApi.yamlString(g.url));
-          }
-          if (g.interval > 0) {
-            lines.push('    interval: ' + g.interval.toString());
-          }
+        const test: boolean = g.type === 'url-test' || g.type === 'fallback' || g.type === 'load-balance';
+        if ((test && g.url !== '') || g.healthKeys.indexOf('url') >= 0) {
+          lines.push('    url: ' + EditorApi.yamlString(g.url));
+        }
+        if ((test && g.interval > 0) || g.healthKeys.indexOf('interval') >= 0) {
+          lines.push('    interval: ' + g.interval.toString());
+        }
+        if (test || g.healthKeys.indexOf('timeout') >= 0) {
           lines.push('    timeout: ' + g.timeout.toString());
+        }
+        if (test || g.healthKeys.indexOf('lazy') >= 0) {
           lines.push('    lazy: ' + (g.lazy ? 'true' : 'false'));
         }
       }
@@ -393,8 +426,7 @@ export class EditorApi {
   /**
    * Parses a YAML profile (the subset `buildProfileYaml` emits, plus plain
    * hand-written Clash YAML) back into a builder draft: proxies (+ dialer
-   * fields), proxy/rule providers, proxy-groups, rules. Unknown top-level keys
-   * (dns, mixed-port, …) are ignored — the builder owns these five sections.
+   * fields), proxy/rule providers, proxy-groups, rules. Other parsed keys are retained on save.
    */
   static parseProfileYaml(yaml: string): CustomProfileDraft {
     const draft: CustomProfileDraft = new CustomProfileDraft();
@@ -403,6 +435,7 @@ export class EditorApi {
     if (root === null) {
       return draft;
     }
+    draft.extraYaml = EditorApi.extraLines(root, ['proxies', 'proxy-providers', 'rule-providers', 'proxy-groups', 'rules']);
     // proxies
     const rawProxies: Object | undefined = root['proxies'];
     if (rawProxies !== undefined && Array.isArray(rawProxies)) {
@@ -460,6 +493,14 @@ export class EditorApi {
           continue;
         }
         const g: CustomGroupDef = new CustomGroupDef();
+        g.icon = recStr(rec, 'icon', '');
+        for (const key of Object.keys(rec)) {
+          if (['url', 'interval', 'timeout', 'lazy'].indexOf(key) >= 0) {
+            g.healthKeys.push(key);
+          } else if (['name', 'type', 'icon', 'proxies', 'use'].indexOf(key) < 0) {
+            g.extraFields.set(key, rec[key]);
+          }
+        }
         g.name = recStr(rec, 'name', '');
         g.type = recStr(rec, 'type', 'select');
         g.members = recStrArray(rec, 'proxies');
@@ -512,7 +553,13 @@ export class EditorApi {
       p.path = recStr(body, 'path', '');
       p.interval = recNum(body, 'interval', 86400);
       p.proxy = recStr(body, 'proxy', '');
-      p.payload = recStrArray(body, 'payload');
+      p.extraYaml = EditorApi.extraLines(body, ['type', 'behavior', 'format', 'url', 'path', 'interval', 'proxy', 'payload']);
+      if (Array.isArray(body['payload'])) {
+        const items: Object[] = body['payload'] as Object[];
+        for (const item of items) {
+          p.payload.push(typeof item === 'string' ? item as string : JSON.stringify(item));
+        }
+      }
       out.push(p);
     }
   }
@@ -781,6 +828,9 @@ function yamlFlowValue(s: string, start: number): YamlFlowResult {
         p++;
       }
       const valRes: YamlFlowResult = yamlFlowValue(s, p);
+      if (valRes.next <= p) {
+        break;
+      }
       const key: string = String(keyRes.value);
       if (key !== '') {
         map[key] = valRes.value;
@@ -799,6 +849,9 @@ function yamlFlowValue(s: string, start: number): YamlFlowResult {
     p = yamlSkipSpaces(s, p + 1);
     while (p < s.length && s.charAt(p) !== ']') {
       const valRes: YamlFlowResult = yamlFlowValue(s, p);
+      if (valRes.next <= p) {
+        break;
+      }
       list.push(valRes.value);
       p = yamlSkipSpaces(s, valRes.next);
       if (p < s.length && s.charAt(p) === ',') {
@@ -880,7 +933,19 @@ function yamlPreprocess(text: string): YamlCursor {
       raw.charAt(end - 1) === '\t')) {
       end--;
     }
-    const body: string = raw.substring(indent, end);
+    // Only whitespace-delimited # starts a comment. URL fragments and quoted
+    // hashes belong to the icon (or another scalar).
+    for (let j = indent; j < end; j++) {
+      const ch: string = raw.charAt(j);
+      if (ch === '#' && (j === indent || /\s/.test(raw.charAt(j - 1)))) {
+        end = j;
+        break;
+      }
+      if ((ch === "'" || ch === '"') && (j === indent || /[\s,:{\[]/.test(raw.charAt(j - 1)))) {
+        j = yamlQuoteEnd(raw, j) - 1;
+      }
+    }
+    const body: string = raw.substring(indent, end).trimEnd();
     if (body === '' || body.charAt(0) === '#') {
       continue;
     }
@@ -970,7 +1035,9 @@ function yamlParseBlock(cur: YamlCursor, indent: number): Object {
       } else {
         map[pair.key] = yamlScalarText(pair.value);
       }
-    } else if (cur.pos < cur.lines.length && cur.lines[cur.pos].indent > line.indent) {
+    } else if (cur.pos < cur.lines.length && (cur.lines[cur.pos].indent > line.indent ||
+      (cur.lines[cur.pos].indent === line.indent &&
+        (cur.lines[cur.pos].text === '-' || cur.lines[cur.pos].text.startsWith('- '))))) {
       map[pair.key] = yamlParseBlock(cur, cur.lines[cur.pos].indent);
     } else {
       map[pair.key] = '';

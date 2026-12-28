@@ -498,6 +498,11 @@ export type ProxyGroupKind = 'select' | 'url-test' | 'fallback' | 'load-balance'
 export const PROXY_GROUP_KINDS: string[] = ['select', 'url-test', 'fallback', 'load-balance', 'relay'];
 
 export class CustomGroupDef {
+  icon: string = '';
+  extraFields: Map<string, Object> = new Map<string, Object>();
+  // Preserve explicit health settings even on select groups.
+  healthKeys: string[] = [];
+
   name: string = '';
   type: string = 'select';
   /** Proxies-list entries: proxy names, group names or built-in targets. */
@@ -511,6 +516,11 @@ export class CustomGroupDef {
 
   clone(): CustomGroupDef {
     const g: CustomGroupDef = new CustomGroupDef();
+    g.icon = this.icon;
+    g.healthKeys = this.healthKeys.slice();
+    this.extraFields.forEach((value: Object, key: string) => {
+      g.extraFields.set(key, value);
+    });
     g.name = this.name;
     g.type = this.type;
     g.members = this.members.slice();
@@ -524,6 +534,7 @@ export class CustomGroupDef {
 }
 
 export class CustomProviderDef {
+  extraYaml: string[] = [];
   /** 'proxy' | 'rule' */
   kind: string = 'proxy';
   name: string = '';
@@ -541,6 +552,7 @@ export class CustomProviderDef {
 
   clone(): CustomProviderDef {
     const p: CustomProviderDef = new CustomProviderDef();
+    p.extraYaml = this.extraYaml.slice();
     p.kind = this.kind;
     p.name = this.name;
     p.type = this.type;
@@ -580,6 +592,7 @@ export class CustomDialerDef {
 }
 
 export class CustomProfileDraft {
+  extraYaml: string[] = [];
   id: string = '';
   name: string = '';
   proxies: CustomProxyDef[] = [];
@@ -591,6 +604,7 @@ export class CustomProfileDraft {
 
   clone(): CustomProfileDraft {
     const d: CustomProfileDraft = new CustomProfileDraft();
+    d.extraYaml = this.extraYaml.slice();
     d.id = this.id;
     d.name = this.name;
     for (let i = 0; i < this.proxies.length; i++) {

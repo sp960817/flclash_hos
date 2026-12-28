@@ -16,7 +16,7 @@
  *    written straight into the proxy definition.
  *  - Preview: generated YAML + Save (`EditorApi.saveCustomProfile(name, yaml)`).
  *
- * Simplified vs FlClash: no icon/override editors, no per-field schema
+ * Simplified vs FlClash: no override editor, no per-field schema
  * completion, dialer loops are not detected, provider payload editing is a
  * plain text list; custom proxies added from links keep their decoded fields.
  */
@@ -35,6 +35,8 @@ import { CustomProfileSession, nextEditorId } from '../../services/state/EditorS
 import { EditorApi } from '../../services/EditorApi';
 import { ProfilesState } from '../../services/state/ProfilesState';
 import { ProfileItem } from '../../services/Models';
+import { GroupIcon } from '../proxies/GroupIcon';
+import { GroupIconPicker } from './GroupIconPicker';
 import { Card } from '../common/Card';
 import { ActionButton } from '../common/ActionButton';
 import { RuleEditor } from '../editor/RuleFormPage';
@@ -87,6 +89,8 @@ export struct CustomProfilePage {
   // group form
   @State groupEditing: boolean = false;
   @State groupIndex: number = -1;
+  @State pickingIcon: boolean = false;
+  @State gIcon: string = '';
   @State gName: string = '';
   @State gType: string = 'select';
   @State gMembers: string[] = [];
@@ -499,6 +503,7 @@ export struct CustomProfilePage {
 
   private startAddGroup(): void {
     this.groupIndex = -1;
+    this.gIcon = '';
     this.gName = '';
     this.gType = 'select';
     this.gMembers = [];
@@ -512,6 +517,7 @@ export struct CustomProfilePage {
   private startEditGroup(index: number): void {
     const g: CustomGroupDef = this.draft.groups[index];
     this.groupIndex = index;
+    this.gIcon = g.icon;
     this.gName = g.name;
     this.gType = g.type;
     this.gMembers = g.members.slice();
@@ -532,19 +538,23 @@ export struct CustomProfilePage {
       this.formError = Strings.t(K.existsTip, [Strings.t(K.nameKey)]);
       return;
     }
-    if (this.gMembers.length === 0 && this.gUse.length === 0) {
+    const existing: CustomGroupDef | null = this.groupIndex >= 0 ? this.draft.groups[this.groupIndex] : null;
+    const autoMembers: boolean = existing !== null && (existing.extraFields.get('include-all') === true ||
+      existing.extraFields.get('include-all-proxies') === true || existing.extraFields.get('include-all-providers') === true);
+    if (!autoMembers && this.gMembers.length === 0 && this.gUse.length === 0) {
       this.formError = Strings.t(K.emptyTip, [Strings.t(K.proxyGroup)]);
       return;
     }
     const interval: number = Number(this.gInterval.trim());
     const next: CustomProfileDraft = this.draftClone();
     const g: CustomGroupDef = this.groupIndex >= 0 ? next.groups[this.groupIndex].clone() : new CustomGroupDef();
+    g.icon = this.gIcon.trim();
     g.name = name;
     g.type = this.gType;
     g.members = this.gMembers.slice();
     g.use = this.gUse.slice();
     g.url = this.gUrl.trim();
-    g.interval = isFinite(interval) && interval > 0 ? Math.floor(interval) : 300;
+    g.interval = this.gInterval.trim() !== '' && isFinite(interval) && interval >= 0 ? Math.floor(interval) : 300;
     if (this.groupIndex >= 0 && this.groupIndex < next.groups.length) {
       next.groups[this.groupIndex] = g;
     } else {
@@ -1128,6 +1138,19 @@ export struct CustomProfilePage {
               this.textField(Strings.t(K.nameKey), this.gName, '', false, (v: string) => {
                 this.gName = v;
               })
+              Row({ space: 10 }) {
+                Text(Strings.t(K.icon))
+                  .fontSize(this.theme.scaled(14))
+                  .fontColor(this.theme.colors.onSurface)
+                  .layoutWeight(1)
+                GroupIcon({ src: this.gIcon, groupName: this.gName, boxSize: 36 })
+                Text('›').fontSize(22).fontColor(this.theme.colors.primary)
+              }
+              .width('100%')
+              .height(48)
+              .onClick(() => {
+                this.pickingIcon = true;
+              })
               this.choiceRow(Strings.t('Type'), PROXY_GROUP_KINDS, this.gType, (v: string) => {
                 this.gType = v;
               })
@@ -1517,6 +1540,7 @@ export struct CustomProfilePage {
       ForEach(this.draft.groups, (g: CustomGroupDef, i: number) => {
         Card({ inset: 12 }) {
           Row({ space: 8 }) {
+            GroupIcon({ src: g.icon, groupName: g.name })
             Column({ space: 2 }) {
               Text(g.name)
                 .fontSize(this.theme.scaled(15))
@@ -1547,7 +1571,7 @@ export struct CustomProfilePage {
           .width('100%')
           .alignItems(VerticalAlign.Center)
         }
-      }, (g: CustomGroupDef, i: number) => g.name + ':' + i.toString() + ':' + g.type)
+      }, (g: CustomGroupDef, i: number) => g.name + ':' + i.toString() + ':' + g.type + ':' + g.icon)
     }
     .width('100%')
   }
@@ -1759,6 +1783,18 @@ export struct CustomProfilePage {
         this.proxyFormView()
       } else if (this.linkOpen) {
         this.linkImportView()
+      } else if (this.pickingIcon) {
+        GroupIconPicker({
+          groupName: this.gName,
+          current: this.gIcon,
+          onClose: () => {
+            this.pickingIcon = false;
+          },
+          onPick: (value: string) => {
+            this.gIcon = value;
+            this.pickingIcon = false;
+          }
+        })
       } else if (this.groupEditing) {
         this.groupFormView()
       } else if (this.ruleEditing) {
