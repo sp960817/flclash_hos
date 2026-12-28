@@ -358,7 +358,7 @@ export struct AboutPage {
               .alignItems(VerticalAlign.Center)
 
               Row({ space: 12 }) {
-                this.leadingTile($r('app.media.ic_tools_tun'))
+                this.leadingTile($r('app.media.ic_update_channel'))
                 Column({ space: 8 }) {
                   Text(Strings.t(K.updateChannel))
                     .fontSize(this.theme.scaled(16))

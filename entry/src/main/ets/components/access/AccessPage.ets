@@ -27,7 +27,6 @@ import {
   parseBundleNames
 } from '../../services/models/ToolsModels';
 import { Card } from '../common/Card';
-import { SectionHeader } from '../common/SectionHeader';
 import { SwitchRow } from '../common/SwitchRow';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { SearchField } from '../common/SearchField';
@@ -35,6 +34,7 @@ import { LoadingRow } from '../common/LoadingRow';
 import { EmptyState } from '../common/EmptyState';
 import { ActionButton } from '../common/ActionButton';
 import { Glyph } from '../common/Glyph';
+import { BottomSheet } from '../common/Sheet';
 
 @Component
 export struct AccessPage {
@@ -45,7 +45,7 @@ export struct AccessPage {
   @State loading: boolean = true;
   @State permissionDenied: boolean = false;
   @State query: string = '';
-  @State showOptions: boolean = false;
+  @State menuVisible: boolean = false;
   @State manualText: string = '';
   @State notice: string = '';
   private policy: AccessPolicy = AccessPolicy.get();
@@ -251,130 +251,18 @@ export struct AccessPage {
   }
 
   @Builder
-  statusCard() {
-    Card({ inset: 12 }) {
-      Column({ space: 10 }) {
-        Row({ space: 12 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Glyph({ icon: $r('app.media.ic_tools_access'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
-          }
-          .width(40)
-          .height(40)
-          .borderRadius(12)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-
-          Text(Strings.t(K.accessControl))
-            .fontSize(this.theme.scaled(16))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .layoutWeight(1)
-
-          Toggle({ type: ToggleType.Switch, isOn: this.draft.enable })
-            .selectedColor(this.theme.colors.primary)
-            .switchPointColor(this.theme.colors.onPrimary)
-            .onChange((value: boolean) => {
-              if (value !== this.draft.enable) {
-                const next: AccessControlConfig = this.draft.clone();
-                next.enable = value;
-                this.commit(next);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4, top: 4, bottom: 2 })
-        .alignItems(VerticalAlign.Center)
-
-        SegmentedControl({
-          options: [Strings.t(K.whitelistMode), Strings.t(K.blacklistMode)],
-          values: ['acceptSelected', 'rejectSelected'],
-          selected: this.draft.mode,
-          onSelect: (value: string) => {
-            if (value !== this.draft.mode) {
-              const next: AccessControlConfig = this.draft.clone();
-              next.mode = value;
-              this.commit(next);
-              this.ensureSelectedPresent();
-            }
-          }
-        })
-
-        Row({ space: 4 }) {
-          Blank()
-
-          Text(this.allVisibleSelected() ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll))
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.primary)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-            .opacity(this.visibleApps().length > 0 ? 1 : 0.4)
-            .onClick(() => {
-              this.toggleSelectAll();
-            })
-
-          Text(Strings.t(K.options))
-            .fontSize(this.theme.scaled(13))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.theme.colors.primary)
-            .fontFamily(this.theme.fontFamily)
-            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-            .onClick(() => {
-              this.showOptions = !this.showOptions;
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        if (this.showOptions) {
-          Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-          Column({ space: 8 }) {
-            Text(Strings.t(K.sort))
-              .fontSize(this.theme.scaled(12))
-              .fontFamily(this.theme.fontFamily)
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .width('100%')
-            SegmentedControl({
-              options: ['A-Z', Strings.t(K.time)],
-              values: ['name', 'time'],
-              selected: this.draft.sort === 'name' ? 'name' : 'time',
-              onSelect: (value: string) => {
-                const next: AccessControlConfig = this.draft.clone();
-                next.sort = value;
-                this.commit(next);
-              }
-            })
-            SwitchRow({
-              title: Strings.t(K.systemApp),
-              subtitle: Strings.t(K.source),
-              isOn: !this.draft.filterSystemApp,
-              onToggle: (value: boolean) => {
-                const next: AccessControlConfig = this.draft.clone();
-                next.filterSystemApp = !value;
-                this.commit(next);
-              }
-            })
-          }
-          .width('100%')
-        }
-      }
-      .width('100%')
-    }
-  }
-
-  @Builder
   appRow(app: AppEntry) {
     Row({ space: 12 }) {
       // Initial avatar (app icons of other bundles are not readable on HarmonyOS NEXT)
       Stack({ alignContent: Alignment.Center }) {
         Text(app.initial())
-          .fontSize(this.theme.scaled(16))
+          .fontSize(this.theme.scaled(18))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
       }
-      .width(44)
-      .height(44)
+      .width(48)
+      .height(48)
       .borderRadius(12)
       .backgroundColor(this.avatarColor(app))
 
@@ -407,7 +295,7 @@ export struct AccessPage {
       .border({ width: 2, color: this.draft.hasInCurrent(app.bundleName) ? this.theme.colors.primary : this.theme.colors.outline })
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+    .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.toggleApp(app.bundleName);
@@ -517,28 +405,79 @@ export struct AccessPage {
     .border({ width: { top: 0.5 }, color: this.theme.colors.outlineVariant })
   }
 
-  build() {
-    Column() {
-      Scroll() {
-        Column() {
-          Column() {
-            this.statusCard()
-          }
+  @Builder
+  menuContent() {
+    Column({ space: 12 }) {
+      SwitchRow({
+        title: Strings.t(K.accessControl),
+        isOn: this.draft.enable,
+        onToggle: (value: boolean) => {
+          const next: AccessControlConfig = this.draft.clone();
+          next.enable = value;
+          this.commit(next);
+        }
+      })
+      Column({ space: 6 }) {
+        Text(Strings.t(K.mode))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
           .width('100%')
-          .padding({ left: 16, right: 16, top: 8 })
-
-          if (this.permissionDenied || this.apps.length === 0) {
-            Column() {
-              if (!this.loading) {
-                this.manualAddCard()
-              }
+        SegmentedControl({
+          options: [Strings.t(K.whitelistMode), Strings.t(K.blacklistMode)],
+          values: ['acceptSelected', 'rejectSelected'],
+          selected: this.draft.mode,
+          onSelect: (value: string) => {
+            if (value !== this.draft.mode) {
+              const next: AccessControlConfig = this.draft.clone();
+              next.mode = value;
+              this.commit(next);
+              this.ensureSelectedPresent();
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 12 })
           }
+        })
+      }
+      .width('100%')
 
-          Column() {
-            SectionHeader({ title: Strings.t(K.appAccessControl), inset: 4 })
+      Column({ space: 6 }) {
+        Text(Strings.t(K.sort))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
+          .width('100%')
+        SegmentedControl({
+          options: ['A-Z', Strings.t(K.time)],
+          values: ['name', 'time'],
+          selected: this.draft.sort === 'name' ? 'name' : 'time',
+          onSelect: (value: string) => {
+            const next: AccessControlConfig = this.draft.clone();
+            next.sort = value;
+            this.commit(next);
+          }
+        })
+      }
+      .width('100%')
+
+      SwitchRow({
+        title: Strings.t(K.systemApp),
+        subtitle: Strings.t(K.source),
+        isOn: !this.draft.filterSystemApp,
+        onToggle: (value: boolean) => {
+          const next: AccessControlConfig = this.draft.clone();
+          next.filterSystemApp = !value;
+          this.commit(next);
+        }
+      })
+    }
+    .width('100%')
+    .padding({ bottom: 8 })
+  }
+
+  build() {
+    Stack() {
+      Column() {
+        Row({ space: 8 }) {
+          Row() {
             SearchField({
               text: this.query,
               placeholder: Strings.t(K.search),
@@ -547,42 +486,86 @@ export struct AccessPage {
               }
             })
           }
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 8 })
+          .layoutWeight(1)
 
-          if (this.loading) {
-            LoadingRow({ label: Strings.t(K.loading) })
-          } else if (this.visibleApps().length === 0) {
-            EmptyState({
-              title: Strings.t(K.noData),
-              description: this.apps.length === 0 ? Strings.t(K.installedAppsPermissionRequired) : '',
-              icon: $r('app.media.ic_tools_access')
+          Text(this.allVisibleSelected() ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll))
+            .fontSize(this.theme.scaled(13))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.primary)
+            .fontFamily(this.theme.fontFamily)
+            .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+            .opacity(this.visibleApps().length > 0 ? 1 : 0.4)
+            .onClick(() => {
+              this.toggleSelectAll();
             })
-          } else {
-            Column() {
-              Card({ inset: 4 }) {
-                Column() {
-                  ForEach(this.visibleApps(), (app: AppEntry) => {
-                    this.appRow(app)
-                  }, (app: AppEntry) => app.bundleName + (this.draft.hasInCurrent(app.bundleName) ? ':1' : ':0'))
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16 })
-            .opacity(this.draft.enable ? 1 : 0.6)
+
+          Row() {
+            Glyph({ icon: $r('app.media.ic_more'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
           }
+          .width(40)
+          .height(40)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(20)
+          .backgroundColor(this.theme.colors.surfaceContainer)
+          .onClick(() => {
+            this.menuVisible = true;
+          })
         }
         .width('100%')
-        .padding({ bottom: 28 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column() {
+            if (this.permissionDenied || this.apps.length === 0) {
+              Column() {
+                if (!this.loading) {
+                  this.manualAddCard()
+                }
+              }
+              .width('100%')
+              .padding({ bottom: 12 })
+            }
+
+            if (this.loading) {
+              LoadingRow({ label: Strings.t(K.loading) })
+            } else if (this.visibleApps().length === 0) {
+              EmptyState({
+                title: Strings.t(K.noData),
+                description: this.apps.length === 0 ? Strings.t(K.installedAppsPermissionRequired) : '',
+                icon: $r('app.media.ic_tools_access')
+              })
+            } else {
+              Column() {
+                ForEach(this.visibleApps(), (app: AppEntry) => {
+                  this.appRow(app)
+                }, (app: AppEntry) => app.bundleName + (this.draft.hasInCurrent(app.bundleName) ? ':1' : ':0'))
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16 })
+              .opacity(this.draft.enable ? 1 : 0.6)
+            }
+          }
+          .width('100%')
+          .padding({ top: 4, bottom: 16 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Top)
+
+        this.footerBar()
       }
       .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .align(Alignment.Top)
+      .height('100%')
 
-      this.footerBar()
+      BottomSheet({
+        visible: $menuVisible,
+        title: Strings.t(K.options),
+        maxHeightRatio: 0.75
+      }) {
+        this.menuContent()
+      }
     }
     .width('100%')
     .height('100%')

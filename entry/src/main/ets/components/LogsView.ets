@@ -12,15 +12,13 @@
  * Leaving the page restores the default stream.
  */
 import { AppStore } from '../services/AppStore';
-import { LogItem } from '../services/Models';
+import { LogItem, pad2 } from '../services/Models';
 import { ThemeManager, ThemeSnapshot } from '../services/ThemeManager';
 import { Strings, K } from '../services/Strings';
 import { RequestsApi, requestsErrorText } from '../services/RequestsApi';
 import { SearchField } from './common/SearchField';
 import { EmptyState } from './common/EmptyState';
 import { Card } from './common/Card';
-import { ActionButton } from './common/ActionButton';
-import { BottomSheet } from './common/Sheet';
 import { clockHmsMs, copyText } from './requests/Format';
 
 const LEVEL_ALL: string = 'all';
@@ -159,7 +157,22 @@ export struct LogsView {
   }
 
   private copyLine(item: LogItem): string {
-    return clockHmsMs(item.time) + ' [' + item.level + '] ' + item.text;
+    return this.fullDateTime(item.time) + ' [' + item.level + '] ' + item.text;
+  }
+
+  /** FlClash `DateTime.showFull`: local `yyyy-MM-dd HH:mm:ss`. */
+  private fullDateTime(ms: number): string {
+    if (!isFinite(ms) || ms <= 0) {
+      return '-';
+    }
+    const d = new Date(ms);
+    return d.getFullYear().toString() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+      pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  private copyDetail(): void {
+    const ok = copyText(this.fullDateTime(this.detailTime) + ' [' + this.detailLevel + '] ' + this.detailText);
+    this.detailCopied = ok;
   }
 
   private openDetail(item: LogItem): void {
@@ -267,7 +280,7 @@ export struct LogsView {
         .width('100%')
       Card({ inset: 12 }) {
         Column({ space: 10 }) {
-          this.detailRow(Strings.t(K.time), clockHmsMs(this.detailTime))
+          this.detailRow(Strings.t(K.time), this.fullDateTime(this.detailTime))
           this.detailRow(Strings.t(K.logLevel), this.detailLevel.toLowerCase())
         }
         .width('100%')
@@ -289,19 +302,86 @@ export struct LogsView {
           .copyOption(CopyOptions.LocalDevice)
           .width('100%')
       }
-
-      ActionButton({
-        label: this.detailCopied ? Strings.t(K.copySuccess) : Strings.t(K.copy),
-        variant: 'tonal',
-        stretch: true,
-        onTap: () => {
-          const ok = copyText(clockHmsMs(this.detailTime) + ' [' + this.detailLevel + '] ' + this.detailText);
-          this.detailCopied = ok;
-        }
-      })
     }
     .width('100%')
     .padding({ top: 4 })
+  }
+
+  @Builder
+  detailHeaderAction(icon: Resource, onTap: () => void) {
+    Row() {
+      Image(icon)
+        .width(20)
+        .height(20)
+        .fillColor(this.theme.colors.onSurfaceVariant)
+        .objectFit(ImageFit.Contain)
+    }
+    .width(40)
+    .height(40)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(20)
+    .backgroundColor(this.theme.colors.surfaceContainer)
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  @Builder
+  detailSheet() {
+    if (this.detailVisible) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(this.theme.colors.scrim)
+          .onClick(() => {
+            this.detailVisible = false;
+          })
+
+        Column() {
+          Row() {
+            this.detailHeaderAction($r('app.media.ic_close'), () => {
+              this.detailVisible = false;
+            })
+            Text(Strings.t(K.details, [Strings.t(K.log)]))
+              .fontSize(this.theme.scaled(17))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.onSurface)
+              .fontFamily(this.theme.fontFamily)
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+            this.detailHeaderAction(this.detailCopied ? $r('app.media.ic_check') : $r('app.media.ic_copy'), () => {
+              this.copyDetail();
+            })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 8 })
+          .alignItems(VerticalAlign.Center)
+
+          Scroll() {
+            Column() {
+              this.detailContent()
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .align(Alignment.Top)
+        }
+        .width('100%')
+        .height('86%')
+        .borderRadius({ topLeft: 26, topRight: 26 })
+        .backgroundColor(this.theme.colors.surface)
+        .shadow({ radius: 24, color: '#33000000', offsetY: -4 })
+        .onClick(() => {
+          // swallow scrim clicks
+        })
+      }
+      .width('100%')
+      .height('100%')
+    }
   }
 
   build() {
@@ -399,13 +479,7 @@ export struct LogsView {
       .width('100%')
       .height('100%')
 
-      BottomSheet({
-        visible: $detailVisible,
-        title: Strings.t(K.details, [Strings.t(K.log)]),
-        maxHeightRatio: 0.8
-      }) {
-        this.detailContent()
-      }
+      this.detailSheet()
     }
     .width('100%')
     .height('100%')

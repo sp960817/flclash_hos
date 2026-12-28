@@ -365,7 +365,7 @@ export struct BackupPage {
   davBindRow() {
     Card({ inset: 12 }) {
       Row({ space: 12 }) {
-        Glyph({ icon: $r('app.media.ic_resources'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
+        Glyph({ icon: $r('app.media.ic_account'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
         Column({ space: 2 }) {
           Text(Strings.t(K.noInfo))
             .fontSize(this.theme.scaled(16))
@@ -398,7 +398,7 @@ export struct BackupPage {
     Card({ inset: 12 }) {
       Column() {
         Row({ space: 12 }) {
-          Glyph({ icon: $r('app.media.ic_resources'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
+          Glyph({ icon: $r('app.media.ic_account'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
           Column({ space: 4 }) {
             Text(this.dav.username)
               .fontSize(this.theme.scaled(16))
