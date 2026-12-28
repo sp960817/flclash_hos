@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.9.7",
+  "description": "FlClash HarmonyOS entry module (UI + VPN extension + Concord NAPI bridge)",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "libconcordbridge.so": "file:./src/main/cpp/types/libconcordbridge"
+  }
+}

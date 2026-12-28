@@ -1,0 +1,14 @@
+{
+  "string": [
+    {"name": "app_name", "value": "FlClash"},
+    {"name": "module_desc", "value": "FlClash native client for HarmonyOS"},
+    {"name": "vpn_reason", "value": "Used to establish the VPN connection and route device traffic"},
+    {"name": "nav_dashboard", "value": "Dashboard"},
+    {"name": "nav_proxies", "value": "Proxies"},
+    {"name": "nav_profiles", "value": "Profiles"},
+    {"name": "nav_rules", "value": "Rules"},
+    {"name": "nav_connections", "value": "Connections"},
+    {"name": "nav_logs", "value": "Logs"},
+    {"name": "nav_settings", "value": "Settings"}
+  ]
+}

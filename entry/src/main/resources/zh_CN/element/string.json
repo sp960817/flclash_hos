@@ -1,0 +1,14 @@
+{
+  "string": [
+    {"name": "app_name", "value": "FlClash"},
+    {"name": "module_desc", "value": "FlClash 鸿蒙原生客户端"},
+    {"name": "vpn_reason", "value": "用于建立 VPN 连接并接管设备流量"},
+    {"name": "nav_dashboard", "value": "概览"},
+    {"name": "nav_proxies", "value": "代理"},
+    {"name": "nav_profiles", "value": "配置"},
+    {"name": "nav_rules", "value": "规则"},
+    {"name": "nav_connections", "value": "连接"},
+    {"name": "nav_logs", "value": "日志"},
+    {"name": "nav_settings", "value": "设置"}
+  ]
+}

@@ -1,0 +1,63 @@
+   Compiling aws-lc-sys v0.47.0
+warning: use of deprecated type alias `libc::time_t`: This type is changed to 64-bit in musl 1.2.0, we'll follow that change in the future release. See #1848 for more info.
+  --> vendor/boring/src/asn1.rs:29:27
+   |
+29 | use libc::{c_int, c_long, time_t};
+   |                           ^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated type alias `libc::time_t`: This type is changed to 64-bit in musl 1.2.0, we'll follow that change in the future release. See #1848 for more info.
+   --> vendor/boring/src/asn1.rs:356:28
+    |
+356 |     pub fn from_unix(time: time_t) -> Result<Asn1Time, ErrorStack> {
+    |                            ^^^^^^
+
+warning: use of deprecated type alias `libc::time_t`: This type is changed to 64-bit in musl 1.2.0, we'll follow that change in the future release. See #1848 for more info.
+ --> vendor/boring/src/x509/verify.rs:3:36
+  |
+3 | use libc::{c_int, c_uint, c_ulong, time_t};
+  |                                    ^^^^^^
+
+warning: use of deprecated type alias `libc::time_t`: This type is changed to 64-bit in musl 1.2.0, we'll follow that change in the future release. See #1848 for more info.
+   --> vendor/boring/src/x509/verify.rs:177:38
+    |
+177 |     pub fn set_time(&mut self, time: time_t) {
+    |                                      ^^^^^^
+
+warning: `boring` (lib) generated 4 warnings
+   Compiling concord-tsnet v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tsnet)
+warning: concord-tsnet@0.1.0: the Tailscale library was not built: it is not built for aarch64-unknown-linux-ohos
+warning: concord-tsnet@0.1.0: once that is fixed, `touch crates/tsnet/build.rs`
+   Compiling aws-lc-rs v1.19.0
+   Compiling rustls v0.23.46 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/rustls)
+   Compiling rustls-webpki v0.103.16
+   Compiling x509-parser v0.18.1
+   Compiling shadowsocks-crypto v0.8.0
+   Compiling russh v0.65.1
+   Compiling shadowsocks v1.25.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/shadowsocks)
+   Compiling rcgen v0.14.10
+   Compiling gotatun v0.10.2 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/gotatun)
+   Compiling quinn-proto v0.11.19 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn-proto)
+   Compiling tokio-rustls v0.26.6
+   Compiling concord-tls v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tls)
+   Compiling quinn v0.11.12 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/quinn)
+   Compiling concord-download v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/download)
+   Compiling concord-mitm v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/mitm)
+   Compiling h3-quinn v0.0.10 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/vendor/h3-quinn)
+   Compiling concord-quic v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/quic)
+   Compiling concord-transport v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/transport)
+   Compiling concord-dns v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/dns)
+   Compiling concord-proxy v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/proxy)
+   Compiling concord-group v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/group)
+   Compiling concord-mesh v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/mesh)
+   Compiling concord-tunnel v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/tunnel)
+   Compiling concord-engine v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/engine)
+   Compiling concord-api v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/api)
+   Compiling concord-rpc v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/rpc)
+   Compiling concord-controller v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/controller)
+   Compiling concord-ipc v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/ipc)
+   Compiling concord-ffi v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/ffi)
+   Compiling concord-embed v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/crates/embed)
+   Compiling concord-ohos v0.1.0 (/Users/siiloo/Documents/flclash_hos-charlie/core/concord/bins/ohos)
+    Finished `release` profile [optimized] target(s) in 3m 08s

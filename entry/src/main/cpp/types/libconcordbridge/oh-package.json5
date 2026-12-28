@@ -1,0 +1,6 @@
+{
+  "name": "libconcordbridge.so",
+  "version": "0.9.7",
+  "description": "Concord core native bridge (NAPI)",
+  "types": "./Index.d.ts"
+}
