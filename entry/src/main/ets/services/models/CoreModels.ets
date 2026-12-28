@@ -1393,7 +1393,7 @@ export function parseRuleList(value: Object | null): RuleEntry[] {
   return out;
 }
 
-/** Legacy UI rule row (components/RulesView.ets reads index/type/payload/proxy). */
+/** Flat UI rule row (index/type/payload/proxy; resolves a connection's rule). */
 export interface RuleItem {
   index: number;
   type: string;
@@ -1593,13 +1593,33 @@ export function parseDelayRunEvent(value: Object | null): DelayRunEvent | null {
   };
 }
 
+/** Warning.subject (concord proto `WarningSubject`): the node or listener it is about. */
+export interface WarningSubject {
+  /** `node` or `listener`. */
+  kind: string;
+  name: string;
+}
+
 export interface WarningInfo {
   level: string;
   code: string;
   path: string;
   message: string;
   key: string;
-  subject: string;
+  /** Node/listener the warning is about, or null when the schema omits it. */
+  subject: WarningSubject | null;
+}
+
+/** Warning.subject: `{kind, name}` or null (never a stringified object). */
+export function parseWarningSubject(value: Object | null | undefined): WarningSubject | null {
+  const rec = asRecord(value);
+  if (rec === null) {
+    return null;
+  }
+  return {
+    kind: recStr(rec, 'kind', ''),
+    name: recStr(rec, 'name', '')
+  };
 }
 
 export function parseWarnings(value: Object | null): WarningInfo[] {
@@ -1615,7 +1635,7 @@ export function parseWarnings(value: Object | null): WarningInfo[] {
       path: recStr(raw, 'path', ''),
       message: recStr(raw, 'message', ''),
       key: recStr(raw, 'key', ''),
-      subject: raw['subject'] !== undefined && raw['subject'] !== null ? String(raw['subject']) : ''
+      subject: parseWarningSubject(raw['subject'])
     });
   }
   return out;
