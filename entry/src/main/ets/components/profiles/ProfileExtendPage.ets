@@ -1,0 +1,289 @@
+/**
+ * Per-profile Extend page (`profile_override`, FlClash v0.9.7 `ExtendView`):
+ * bound script, providers override, trustInbounds, the override patch currently
+ * contributed by WS2's OverrideState (via RecipeHooks), the resulting Recipe
+ * and "Apply now" (config.apply source.compose).
+ */
+import { common } from '@kit.AbilityKit';
+import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { Strings, K } from '../../services/Strings';
+import { ProfileItem } from '../../services/Models';
+import { ProfileMeta } from '../../services/models/ProfileModels';
+import { PatchEntry, Recipe, RecipeHooks } from '../../services/Recipe';
+import { ProfilesState } from '../../services/state/ProfilesState';
+import {
+  PickedFile,
+  RecipeOptions,
+  buildRecipeForProfile,
+  fileNameOf,
+  pickAnyTextFile,
+  saveAuxFile
+} from '../../services/ProfileApi';
+import { SectionHeader } from '../common/SectionHeader';
+import { SwitchRow } from '../common/SwitchRow';
+import { ActionButton } from '../common/ActionButton';
+import { Card } from '../common/Card';
+import { ProfileNav } from './RouteHost';
+
+@Component
+export struct ProfileExtendPage {
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @Prop profileId: string = '';
+  @State label: string = '';
+  @State isUrl: boolean = false;
+  @State trustInbounds: boolean = false;
+  @State scriptPath: string = '';
+  @State providersPath: string = '';
+  @State overrideCount: number = -1;
+  @State patchJson: string = '';
+  @State recipeJson: string = '';
+  @State status: string = '';
+  @State busy: boolean = false;
+  private state: ProfilesState = ProfilesState.ensure();
+
+  aboutToAppear(): void {
+    this.reload();
+  }
+
+  private reload(): void {
+    const item: ProfileItem | undefined = this.state.find(this.profileId);
+    if (item === undefined) {
+      this.status = 'profile not found';
+      return;
+    }
+    const meta: ProfileMeta = this.state.metaOf(this.profileId);
+    this.label = item.name;
+    this.isUrl = item.type === 'url';
+    this.trustInbounds = meta.trustInbounds;
+    this.scriptPath = meta.scriptPath;
+    this.providersPath = meta.providersPath;
+    this.refreshRecipe();
+  }
+
+  private refreshRecipe(): void {
+    const item: ProfileItem | undefined = this.state.find(this.profileId);
+    if (item === undefined) {
+      return;
+    }
+    if (RecipeHooks.hasOverrideProvider()) {
+      const patch: PatchEntry[] = RecipeHooks.overridePatchOf(this.profileId);
+      this.overrideCount = patch.length;
+      const entries: Object[] = [];
+      for (const entry of patch) {
+        entries.push(entry.toJson());
+      }
+      this.patchJson = JSON.stringify(entries, null, 1);
+      if (this.patchJson.length > 2000) {
+        this.patchJson = this.patchJson.substring(0, 2000) + '\n…';
+      }
+    } else {
+      this.overrideCount = -1;
+      this.patchJson = '';
+    }
+    const options: RecipeOptions = this.state.recipeOptionsFor(item);
+    const recipe: Recipe = buildRecipeForProfile(item, options);
+    let text: string = JSON.stringify(recipe.toJson(), null, 1);
+    if (text.length > 2000) {
+      text = text.substring(0, 2000) + '\n…';
+    }
+    this.recipeJson = text;
+  }
+
+  private hostContext(): common.Context | undefined {
+    return this.getUIContext().getHostContext();
+  }
+
+  private async pickScript(): Promise<void> {
+    const ctx: common.Context | undefined = this.hostContext();
+    if (ctx === undefined) {
+      return;
+    }
+    const picked: PickedFile | null = await pickAnyTextFile(ctx, ['Scripts|.js,.ts,.mjs']);
+    if (picked === null) {
+      return;
+    }
+    const path: string = saveAuxFile(this.state.filesDir, 'scripts', picked.name, picked.content);
+    if (path === '') {
+      this.status = 'save failed';
+      return;
+    }
+    this.state.setScriptPath(this.profileId, path);
+    this.status = picked.name;
+    this.reload();
+  }
+
+  private async pickProviders(): Promise<void> {
+    const ctx: common.Context | undefined = this.hostContext();
+    if (ctx === undefined) {
+      return;
+    }
+    const picked: PickedFile | null = await pickAnyTextFile(ctx, ['YAML|.yaml,.yml']);
+    if (picked === null) {
+      return;
+    }
+    const path: string = saveAuxFile(this.state.filesDir, 'providers', picked.name, picked.content);
+    if (path === '') {
+      this.status = 'save failed';
+      return;
+    }
+    this.state.setProvidersPath(this.profileId, path);
+    this.status = picked.name;
+    this.reload();
+  }
+
+  private async applyNow(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    this.busy = true;
+    this.status = '';
+    try {
+      const ok: boolean = await this.state.applyProfile(this.profileId);
+      this.status = ok ? Strings.t(K.applied) : this.state.lastError();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  @Builder
+  fileRow(title: string, path: string, onPick: () => void, onClear: () => void) {
+    Column({ space: 6 }) {
+      Text(title)
+        .fontSize(this.theme.scaled(14))
+        .fontColor(this.theme.colors.onSurface)
+        .fontFamily(this.theme.fontFamily)
+      Text(path !== '' ? fileNameOf(path) : Strings.t(K.none))
+        .fontSize(this.theme.scaled(12))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+      Row({ space: 10 }) {
+        ActionButton({ label: Strings.t(K.file), variant: 'tonal', onTap: onPick })
+        if (path !== '') {
+          ActionButton({ label: Strings.t(K.delete), variant: 'text', onTap: onClear })
+        }
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+  }
+
+  build() {
+    Scroll() {
+      Column({ space: 6 }) {
+        if (this.label !== '') {
+          Text(this.label)
+            .fontSize(this.theme.scaled(18))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .padding({ left: 4, top: 4, bottom: 4 })
+        }
+
+        SectionHeader({ title: Strings.t(K.script), inset: 4 })
+        this.fileRow(Strings.t(K.extendScript), this.scriptPath, () => {
+          this.pickScript();
+        }, () => {
+          this.state.setScriptPath(this.profileId, '');
+          this.reload();
+        })
+
+        SectionHeader({ title: Strings.t(K.providers), inset: 4 })
+        this.fileRow(Strings.t(K.ruleProviders) + ' / ' + Strings.t(K.proxies), this.providersPath, () => {
+          this.pickProviders();
+        }, () => {
+          this.state.setProvidersPath(this.profileId, '');
+          this.reload();
+        })
+
+        if (this.isUrl) {
+          SwitchRow({
+            title: Strings.t(K.trustSubscription),
+            subtitle: Strings.t(K.trustSubscriptionDesc),
+            isOn: this.trustInbounds,
+            onToggle: (value: boolean) => {
+              this.trustInbounds = value;
+              this.state.setTrustInbounds(this.profileId, value);
+              this.refreshRecipe();
+            }
+          })
+        }
+
+        SectionHeader({ title: Strings.t(K.overrideEntries), inset: 4 })
+        Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
+          Column({ space: 4 }) {
+            if (this.overrideCount >= 0) {
+              Text(this.overrideCount.toString() + ' ' + Strings.t(K.overrideEntries))
+                .fontSize(this.theme.scaled(13))
+                .fontColor(this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+              if (this.patchJson !== '') {
+                Text(this.patchJson)
+                  .fontSize(this.theme.scaled(11))
+                  .fontFamily(this.theme.fontFamily)
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .width('100%')
+              }
+            } else {
+              Text('OverrideState not wired yet (RecipeHooks.setOverrideProvider) — recipe has no override patch')
+                .fontSize(this.theme.scaled(12))
+                .fontColor(this.theme.colors.onSurfaceVariant)
+                .fontFamily(this.theme.fontFamily)
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+
+        SectionHeader({ title: Strings.t(K.preview), inset: 4 })
+        Card({ inset: 14, cornerRadius: 16, fill: 'container' }) {
+          Text(this.recipeJson)
+            .fontSize(this.theme.scaled(11))
+            .fontFamily(this.theme.fontFamily)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .width('100%')
+        }
+
+        if (this.status !== '') {
+          Text(this.status)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .width('100%')
+            .padding({ left: 4, top: 6 })
+        }
+
+        Row({ space: 10 }) {
+          ActionButton({
+            label: Strings.t(K.preview),
+            variant: 'tonal',
+            onTap: () => {
+              ProfileNav.open('profile_preview', this.profileId);
+            }
+          })
+          Blank()
+          ActionButton({
+            label: this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.applyNow),
+            variant: 'filled',
+            isEnabled: !this.busy,
+            onTap: () => {
+              this.applyNow();
+            }
+          })
+        }
+        .width('100%')
+        .margin({ top: 10 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 32 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.colors.background)
+    .align(Alignment.Top)
+  }
+}

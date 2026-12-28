@@ -1,0 +1,430 @@
+/**
+ * Profile resources hub (FlClash v0.9.7 `views/profiles/resources.dart`,
+ * also the shell's "resources" More entry):
+ *   basic:    added rules (→ 'rule_form'), script (→ 'editor')
+ *   advanced: proxies (→ 'custom_profile'), rule providers (inline provider.list +
+ *             update / inspect / dump / sideLoad), filters (→ 'filter_form'),
+ *             icon sets (→ 'icon_sets')
+ *   tools:    geo data update (geo.update MMDB / ASN / GEOSITE), validate selected
+ *             profile (config.validate), dump rule set (ruleSet.dump), convert
+ *             subscription check (convert.subscription)
+ *
+ * Routes owned by WS3b/other workstreams open through SubPageRegistry when they
+ * exist; otherwise the row shows the honest "coming soon" state.
+ */
+import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { Strings, K } from '../../services/Strings';
+import { ProfileItem } from '../../services/Models';
+import { ProviderInfo, RuleSetInfo } from '../../services/models/ProfileModels';
+import { ProfilesState } from '../../services/state/ProfilesState';
+import {
+  convertSubscription,
+  errorText,
+  geoUpdate,
+  providerList,
+  providerSideLoad,
+  providerUpdate,
+  ruleSetDump,
+  ruleSetInspect,
+  validateProfile
+} from '../../services/ProfileApi';
+import { SectionHeader } from '../common/SectionHeader';
+import { ListRow } from '../common/ListRow';
+import { ActionButton } from '../common/ActionButton';
+import { Card } from '../common/Card';
+import { RouteHost, routeAvailable } from './RouteHost';
+
+const GEO_KINDS: string[] = ['MMDB', 'ASN', 'GEOSITE'];
+
+@Component
+export struct ProfileResourcesPage {
+  @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
+  @StorageProp('l10nRevision') l10nRevision: number = 0;
+  @Prop param: string = '';
+  @State subRoute: string = '';
+  @State subParam: string = '';
+  @State status: string = '';
+  @State busy: string = '';
+  @State providers: ProviderInfo[] = [];
+  @State providersLoaded: boolean = false;
+  @State expandedProvider: string = '';
+  @State sideLoadText: string = '';
+  @State dumpText: string = '';
+  private state: ProfilesState = ProfilesState.ensure();
+
+  private selectedProfile(): ProfileItem | null {
+    const selected: ProfileItem | null = this.state.selected();
+    if (selected !== null) {
+      return selected;
+    }
+    const all: ProfileItem[] = this.state.orderedItems();
+    return all.length > 0 ? all[0] : null;
+  }
+
+  private openRoute(id: string, param: string = ''): void {
+    if (!routeAvailable(id)) {
+      this.status = Strings.t(K.serviceComingSoon) + ' (' + id + ')';
+      return;
+    }
+    this.status = '';
+    this.subRoute = id;
+    this.subParam = param;
+  }
+
+  private async loadProviders(): Promise<void> {
+    this.busy = 'providers';
+    this.status = '';
+    try {
+      this.providers = await providerList();
+      this.providersLoaded = true;
+    } catch (err) {
+      this.status = errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doGeo(kind: string): Promise<void> {
+    if (this.busy !== '') {
+      return;
+    }
+    this.busy = 'geo';
+    this.status = Strings.t(K.geoResources) + ': ' + kind + '…';
+    try {
+      await geoUpdate(kind);
+      this.status = Strings.t(K.geoUpdated, [kind]);
+    } catch (err) {
+      this.status = kind + ': ' + errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doValidate(): Promise<void> {
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      this.status = Strings.t(K.nullProfileDesc);
+      return;
+    }
+    this.busy = 'validate';
+    this.status = 'config.validate…';
+    try {
+      const issues = await validateProfile(item.path);
+      this.status = issues.length === 0 ? (item.name + ': OK')
+        : issues.map((issue) => '• ' + (issue.path !== '' ? issue.path + ': ' : '') + issue.message).join('\n');
+    } catch (err) {
+      this.status = errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doDump(): Promise<void> {
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      this.status = Strings.t(K.nullProfileDesc);
+      return;
+    }
+    this.busy = 'dump';
+    this.status = 'ruleSet.dump…';
+    try {
+      const text: string = await ruleSetDump(item.path);
+      this.dumpText = text.length > 4000 ? text.substring(0, 4000) + '\n…' : text;
+      this.status = this.dumpText === '' ? Strings.t(K.ruleSetEmptyTip) : (item.name + ': ' + text.length.toString() + ' chars');
+    } catch (err) {
+      this.status = errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doConvertSubscription(): Promise<void> {
+    const item: ProfileItem | null = this.selectedProfile();
+    if (item === null) {
+      this.status = Strings.t(K.nullProfileDesc);
+      return;
+    }
+    this.busy = 'convert';
+    try {
+      const proxies: Object[] = await convertSubscription(item.path);
+      this.status = 'convert.subscription: ' + proxies.length.toString() + ' ' + Strings.t(K.proxies);
+    } catch (err) {
+      this.status = errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doProviderUpdate(p: ProviderInfo): Promise<void> {
+    this.busy = p.name;
+    this.status = p.name + '…';
+    try {
+      await providerUpdate(p.name);
+      this.status = p.name + ': ' + Strings.t(K.update);
+      this.providers = await providerList();
+    } catch (err) {
+      this.status = p.name + ': ' + errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doProviderInspect(p: ProviderInfo): Promise<void> {
+    this.busy = p.name;
+    try {
+      const info: RuleSetInfo | null = await ruleSetInspect(p.name);
+      this.status = info === null ? p.name : (p.name + ': ' + info.behavior + ' / ' + info.format);
+    } catch (err) {
+      this.status = p.name + ': ' + errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async doProviderSideLoad(p: ProviderInfo): Promise<void> {
+    if (this.sideLoadText.trim() === '') {
+      return;
+    }
+    this.busy = p.name;
+    this.status = p.name + ': provider.sideLoad…';
+    try {
+      await providerSideLoad(p.name, this.sideLoadText);
+      this.sideLoadText = '';
+      this.status = p.name + ': OK';
+      this.providers = await providerList();
+    } catch (err) {
+      this.status = p.name + ': ' + errorText(err);
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  @Builder
+  hub() {
+    Scroll() {
+      Column({ space: 4 }) {
+        SectionHeader({ title: Strings.t(K.resourcesBasic), inset: 4 })
+        ListRow({
+          title: Strings.t(K.addedRules),
+          icon: $r('app.media.ic_logs'),
+          onTap: () => {
+            this.openRoute('rule_form', '');
+          }
+        })
+        ListRow({
+          title: Strings.t(K.script),
+          icon: $r('app.media.ic_edit'),
+          onTap: () => {
+            this.openRoute('editor', '');
+          }
+        })
+
+        SectionHeader({ title: Strings.t(K.resourcesAdvanced), inset: 4 })
+        ListRow({
+          title: Strings.t(K.proxies),
+          icon: $r('app.media.ic_tab_proxies'),
+          onTap: () => {
+            this.openRoute('custom_profile', '');
+          }
+        })
+        ListRow({
+          title: Strings.t(K.ruleProviders) + ' / ' + Strings.t(K.providers),
+          icon: $r('app.media.ic_resources'),
+          subtitle: this.providersLoaded ? this.providers.length.toString() : '',
+          showChevron: true,
+          onTap: () => {
+            this.loadProviders();
+          }
+        })
+        ListRow({
+          title: Strings.t(K.filters),
+          icon: $r('app.media.ic_settings'),
+          onTap: () => {
+            this.openRoute('filter_form', '');
+          }
+        })
+        ListRow({
+          title: Strings.t(K.iconSets),
+          icon: $r('app.media.ic_theme'),
+          onTap: () => {
+            this.openRoute('icon_sets', '');
+          }
+        })
+
+        if (this.providersLoaded) {
+          Column({ space: 8 }) {
+            ForEach(this.providers, (p: ProviderInfo) => {
+              Card({ inset: 12, cornerRadius: 16, fill: 'container' }) {
+                Column({ space: 6 }) {
+                  Row({ space: 8 }) {
+                    Column({ space: 2 }) {
+                      Text(p.name)
+                        .fontSize(this.theme.scaled(14))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.theme.colors.onSurface)
+                        .fontFamily(this.theme.fontFamily)
+                      Text(p.type + ' · ' + p.vehicleType + ' · ' + p.count.toString()
+                        + (p.behavior !== '' ? ' · ' + p.behavior : '')
+                        + (p.format !== '' ? ' / ' + p.format : ''))
+                        .fontSize(this.theme.scaled(11))
+                        .fontColor(this.theme.colors.onSurfaceVariant)
+                        .fontFamily(this.theme.fontFamily)
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    if (p.subscriptionInfo !== null) {
+                      Text(p.subscriptionInfo.total > 0 ? (p.subscriptionInfo.used() / p.subscriptionInfo.total * 100).toFixed(0) + '%' : '')
+                        .fontSize(this.theme.scaled(11))
+                        .fontColor(this.theme.colors.primary)
+                    }
+                  }
+                  .width('100%')
+
+                  if (this.expandedProvider === p.name) {
+                    Row({ space: 8 }) {
+                      ActionButton({
+                        label: Strings.t(K.update),
+                        variant: 'tonal',
+                        isEnabled: this.busy === '',
+                        onTap: () => {
+                          this.doProviderUpdate(p);
+                        }
+                      })
+                      if (p.type === 'rule') {
+                        ActionButton({
+                          label: 'inspect',
+                          variant: 'tonal',
+                          isEnabled: this.busy === '',
+                          onTap: () => {
+                            this.doProviderInspect(p);
+                          }
+                        })
+                      }
+                      ActionButton({
+                        label: Strings.t(K.close),
+                        variant: 'text',
+                        onTap: () => {
+                          this.expandedProvider = '';
+                        }
+                      })
+                    }
+                    TextArea({ text: this.sideLoadText, placeholder: Strings.t(K.paste) })
+                      .height(84)
+                      .fontSize(this.theme.scaled(12))
+                      .fontColor(this.theme.colors.onSurface)
+                      .placeholderColor(this.theme.colors.outline)
+                      .backgroundColor(this.theme.colors.surface)
+                      .borderRadius(10)
+                      .onChange((value: string) => {
+                        this.sideLoadText = value;
+                      })
+                    ActionButton({
+                      label: 'provider.sideLoad',
+                      variant: 'tonal',
+                      isEnabled: this.busy === '' && this.sideLoadText.trim() !== '',
+                      onTap: () => {
+                        this.doProviderSideLoad(p);
+                      }
+                    })
+                  }
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => {
+                  this.expandedProvider = this.expandedProvider === p.name ? '' : p.name;
+                })
+              }
+            }, (p: ProviderInfo) => p.name + '|' + (this.expandedProvider === p.name ? '1' : '0'))
+          }
+          .width('100%')
+        }
+
+        SectionHeader({ title: Strings.t(K.geoResources), inset: 4 })
+        Row({ space: 8 }) {
+          ForEach(GEO_KINDS, (kind: string) => {
+            ActionButton({
+              label: kind,
+              variant: 'tonal',
+              isEnabled: this.busy === '',
+              onTap: () => {
+                this.doGeo(kind);
+              }
+            })
+          }, (kind: string) => kind)
+        }
+        .width('100%')
+
+        SectionHeader({ title: Strings.t(K.tools), inset: 4 })
+        Row({ space: 8 }) {
+          ActionButton({
+            label: 'validate',
+            variant: 'tonal',
+            isEnabled: this.busy === '',
+            onTap: () => {
+              this.doValidate();
+            }
+          })
+          ActionButton({
+            label: 'ruleSet.dump',
+            variant: 'tonal',
+            isEnabled: this.busy === '',
+            onTap: () => {
+              this.doDump();
+            }
+          })
+          ActionButton({
+            label: 'convert',
+            variant: 'tonal',
+            isEnabled: this.busy === '',
+            onTap: () => {
+              this.doConvertSubscription();
+            }
+          })
+        }
+        .width('100%')
+
+        if (this.status !== '') {
+          Text(this.status)
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .width('100%')
+            .padding({ left: 4, top: 8 })
+        }
+        if (this.dumpText !== '') {
+          Text(this.dumpText)
+            .fontSize(this.theme.scaled(11))
+            .fontFamily(this.theme.fontFamily)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .width('100%')
+            .padding({ left: 4, top: 4 })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 32 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.Top)
+  }
+
+  build() {
+    Stack() {
+      if (this.subRoute !== '') {
+        RouteHost({
+          route: this.subRoute,
+          param: this.subParam,
+          onBack: () => {
+            this.subRoute = '';
+          }
+        })
+      } else {
+        this.hub()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.theme.colors.background)
+  }
+}
