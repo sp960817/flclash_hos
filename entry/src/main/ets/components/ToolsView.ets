@@ -130,49 +130,54 @@ struct ToolsViewBody {
   }
 
   build() {
-    Scroll() {
-      Column() {
-        Row() {
-          Text(this.params.title !== '' ? this.params.title : Strings.t(K.tools))
-            .fontSize(this.theme.scaled(26))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.theme.colors.onSurface)
-            .fontFamily(this.theme.fontFamily)
-            .layoutWeight(1)
-          if (this.params.moreTitle !== '') {
-            Row({ space: 4 }) {
-              Glyph({ icon: $r('app.media.ic_more'), iconSize: 20, tint: this.theme.colors.primary })
-              Text(this.params.moreTitle)
-                .fontSize(this.theme.scaled(14))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.theme.colors.primary)
-                .fontFamily(this.theme.fontFamily)
-            }
-            .height(36)
-            .padding({ left: 12, right: 14 })
-            .borderRadius(18)
-            .backgroundColor(this.theme.colors.primaryContainer)
-            .alignItems(VerticalAlign.Center)
-            .onClick(() => {
-              this.params.onOpenMore();
-            })
+    Column() {
+      // Fixed header — the title and the 更多 entry stay reachable while the list scrolls.
+      Row() {
+        Text(this.params.title !== '' ? this.params.title : Strings.t(K.tools))
+          .fontSize(this.theme.scaled(26))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .layoutWeight(1)
+        if (this.params.moreTitle !== '') {
+          Row({ space: 4 }) {
+            Glyph({ icon: $r('app.media.ic_more'), iconSize: 20, tint: this.theme.colors.primary })
+            Text(this.params.moreTitle)
+              .fontSize(this.theme.scaled(14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.primary)
+              .fontFamily(this.theme.fontFamily)
           }
+          .height(36)
+          .padding({ left: 12, right: 14 })
+          .borderRadius(18)
+          .backgroundColor(this.theme.colors.primaryContainer)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.params.onOpenMore();
+          })
         }
-        .width('100%')
-        .padding({ left: 18, right: 14, top: 14, bottom: 4 })
-        .alignItems(VerticalAlign.Center)
-
-        this.section(Strings.t(K.coreGroup), this.coreRows())
-        this.section(Strings.t(K.settings), this.appRows())
-        this.section(Strings.t(K.other), this.otherRows())
       }
       .width('100%')
-      .padding({ bottom: 24 })
+      .padding({ left: 18, right: 14, top: 14, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      Scroll() {
+        Column() {
+          this.section(Strings.t(K.coreGroup), this.coreRows())
+          this.section(Strings.t(K.settings), this.appRows())
+          this.section(Strings.t(K.other), this.otherRows())
+        }
+        .width('100%')
+        .padding({ bottom: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')
-    .scrollBar(BarState.Off)
-    .align(Alignment.Top)
     .backgroundColor(this.theme.colors.background)
   }
 }

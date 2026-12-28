@@ -367,4 +367,5 @@ export const KO_3: string[] = [
 "mitmNoCertificateTip\u0001HTTPS를 복호화하려면 FlClash가 이 기기에서 생성하는 루트 인증서가 필요합니다.",
 "generate\u0001생성",
 "mitmTrustNotGenerated\u0001생성되지 않음",
+"manualBundleNameHint\u0001이 시스템은 설치된 앱 목록을 제한합니다. 아래에 번들 이름을 쉼표 또는 줄바꿈으로 구분해 입력하세요.",
 ];

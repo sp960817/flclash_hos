@@ -27,7 +27,7 @@
  */
 import { AppStore } from '../AppStore';
 import { FeatureHost, FeatureState } from './FeatureState';
-import { GeneralState } from '../models/CoreModels';
+import { GeneralState, RpcError } from '../models/CoreModels';
 import { ConfigApi, ConfigIssue } from '../ConfigApi';
 import { SettingsStore } from '../SettingsStore';
 import { AppSettings } from '../Models';
@@ -132,7 +132,14 @@ export class SettingsState extends FeatureState {
         this.lastError = '';
       }
     } catch (err) {
-      this.lastError = ConfigApi.describeError(err);
+      // No config applied yet ('conflict: config.apply has not run') or the core is not
+      // connected yet is a normal startup state, not a settings error to show in red.
+      if (err instanceof RpcError && (err.kind === 'conflict' || err.kind === 'unavailable')) {
+        this.general = null;
+        this.lastError = '';
+      } else {
+        this.lastError = ConfigApi.describeError(err);
+      }
     }
     this.loading = false;
     this.revision++;

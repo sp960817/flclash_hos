@@ -714,6 +714,7 @@ export class K {
   static readonly logsTest: string = 'logsTest';
   static readonly loopback: string = 'loopback';
   static readonly loose: string = 'loose';
+  static readonly manualBundleNameHint: string = 'manualBundleNameHint';
   static readonly mapLocal: string = 'mapLocal';
   static readonly matchCase: string = 'matchCase';
   static readonly matchSourceIp: string = 'matchSourceIp';

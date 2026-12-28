@@ -289,6 +289,15 @@ export struct GeneralPage {
         .fontFamily(this.theme.fontFamily)
         .width('100%')
         .padding({ left: 4, right: 4, top: 2, bottom: 0 })
+    } else if (!this.connected) {
+      // Friendly state while the core has no applied config / is not connected
+      // (instead of the raw RPC error `conflict: config.apply has not run`).
+      Text(Strings.t(K.coreDisconnected))
+        .fontSize(this.theme.scaled(12))
+        .fontColor(this.theme.colors.onSurfaceVariant)
+        .fontFamily(this.theme.fontFamily)
+        .width('100%')
+        .padding({ left: 4, right: 4, top: 2, bottom: 0 })
     }
   }
 

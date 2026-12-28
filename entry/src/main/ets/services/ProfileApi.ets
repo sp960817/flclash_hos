@@ -31,7 +31,7 @@ import {
   parseProviderList,
   parseValidateIssues
 } from './models/ProfileModels';
-import { PatchEntry, Recipe, RecipeHooks, sourceRecipeOf } from './Recipe';
+import { PatchEntry, Recipe, RecipeHooks, addedRulesPatch, sourceRecipeOf } from './Recipe';
 
 // ---- errors -----------------------------------------------------------------
 
@@ -488,6 +488,8 @@ export class RecipeOptions {
   providersPath: string = '';
   /** Host patch entries (WS2 overrides/config); override-provider entries are merged first. */
   patch: PatchEntry[] = [];
+  /** Raw added-rule lines of the profile (ProfileMeta.addedRules) → `prepend /rules`. */
+  addedRules: string[] = [];
   hostEffects: boolean = true;
 }
 
@@ -500,8 +502,9 @@ export class ApplyResult {
 }
 
 /**
- * Recipe for `profile` = sourceRecipeOf(...) with the override provider's patch (if any)
- * followed by `options.patch`; `host-effects` false when `hostEffects` is false.
+ * Recipe for `profile` = sourceRecipeOf(...) with the override provider's patch (if any),
+ * `options.patch`, and the profile's added rules (`prepend /rules`); `host-effects` false
+ * when `hostEffects` is false.
  */
 export function buildRecipeForProfile(profile: ProfileItem, options: RecipeOptions): Recipe {
   const recipe: Recipe = sourceRecipeOf(profile.path, profile.type, options.trustInbounds,
@@ -512,6 +515,11 @@ export function buildRecipeForProfile(profile: ProfileItem, options: RecipeOptio
   }
   for (const entry of options.patch) {
     merged.push(entry);
+  }
+  // FlClash `_ruleEntries`: added rules go after the script, ahead of profile rules.
+  const addedPatch: PatchEntry | null = addedRulesPatch(options.addedRules);
+  if (addedPatch !== null) {
+    merged.push(addedPatch);
   }
   return recipe.withPatch(merged, options.hostEffects);
 }

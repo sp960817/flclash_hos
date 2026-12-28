@@ -15,7 +15,11 @@
  */
 import { bundleManager } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppEntry, AppListResult } from './models/ToolsModels';
+
+const DOMAIN: number = 0x0000;
+const TAG: string = 'AppList';
 
 const LIST_FLAGS: number = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION
   | bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT;
@@ -53,6 +57,8 @@ export class AppList {
       const e = err as BusinessError;
       result.permissionDenied = e.code === 201;
       result.message = e.code !== undefined ? `${e.code}: ${e.message}` : String(e.message);
+      // Raw system error stays in the log — the UI shows a friendly permission hint.
+      hilog.warn(DOMAIN, TAG, 'getInstalledBundleList failed: %{public}s', result.message);
     }
     AppList.cached = result;
     return result;

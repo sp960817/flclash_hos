@@ -367,4 +367,5 @@ export const JA_3: string[] = [
 "mitmNoCertificateTip\u0001HTTPS の復号には、FlClash がこの端末で生成するルート証明書が必要です。",
 "generate\u0001生成",
 "mitmTrustNotGenerated\u0001未生成",
+"manualBundleNameHint\u0001このシステムではインストール済みアプリの一覧が制限されています。下にバンドル名をカンマまたは改行で区切って入力してください。",
 ];

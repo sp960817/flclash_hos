@@ -44,7 +44,6 @@ export struct AccessPage {
   @State apps: AppEntry[] = [];
   @State loading: boolean = true;
   @State permissionDenied: boolean = false;
-  @State listMessage: string = '';
   @State query: string = '';
   @State showOptions: boolean = false;
   @State manualText: string = '';
@@ -86,7 +85,6 @@ export struct AccessPage {
     const res: AppListResult = await AppList.load();
     this.apps = res.apps;
     this.permissionDenied = res.permissionDenied;
-    this.listMessage = res.message;
     this.loading = false;
     this.ensureSelectedPresent();
   }
@@ -405,16 +403,14 @@ export struct AccessPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
-        Text(this.permissionDenied ? Strings.t(K.installedAppsPermissionDesc) : Strings.t(K.installedAppsPermissionRequired))
+        Text(Strings.t(K.installedAppsPermissionDesc))
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.onSurfaceVariant)
           .fontFamily(this.theme.fontFamily)
-        if (this.listMessage !== '') {
-          Text(this.listMessage)
-            .fontSize(this.theme.scaled(11))
-            .fontColor(this.theme.colors.outline)
-            .fontFamily(this.theme.fontFamily)
-        }
+        Text(Strings.t(K.manualBundleNameHint))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurfaceVariant)
+          .fontFamily(this.theme.fontFamily)
         TextInput({
           text: this.manualText,
           placeholder: 'com.example.app, com.example.two'

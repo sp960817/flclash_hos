@@ -335,6 +335,7 @@ export class ProfilesState extends FeatureState {
     options.trustInbounds = meta.trustInbounds;
     options.scriptPath = this.resolvedScriptPath(meta);
     options.providersPath = meta.providersPath;
+    options.addedRules = meta.addedRules.slice();
     return options;
   }
 

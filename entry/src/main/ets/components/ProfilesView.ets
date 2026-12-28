@@ -24,6 +24,7 @@ import { OptionsSheet, OptionItem } from './profiles/OptionsSheet';
 import { RouteHost, ProfileNav } from './profiles/RouteHost';
 import { EmptyState } from './common/EmptyState';
 import { BottomSheet } from './common/Sheet';
+import { AppDialog } from './common/Dialog';
 import { Glyph } from './common/Glyph';
 
 @Component
@@ -40,6 +41,8 @@ export struct ProfilesView {
   @State optionsVisible: boolean = false;
   @State optionsTitle: string = '';
   @State optionsItems: OptionItem[] = [];
+  @State confirmDeleteVisible: boolean = false;
+  private pendingDeleteId: string = '';
   @State overlayRoute: string = '';
   @State overlayParam: string = '';
   private store: AppStore = AppStore.get();
@@ -202,8 +205,8 @@ export struct ProfilesView {
     } else if (key === 'export') {
       await this.exportProfile(id);
     } else if (key === 'delete') {
-      this.state.removeProfile(id);
-      this.message = '';
+      this.pendingDeleteId = id;
+      this.confirmDeleteVisible = true;
     }
   }
 
@@ -382,7 +385,7 @@ export struct ProfilesView {
           })
         } else {
           Row({ space: 8 }) {
-            this.chip(Strings.t(K.updatingProfiles), !this.busy, () => {
+            this.chip(this.busy ? Strings.t(K.updatingProfiles) : Strings.t(K.update), !this.busy, () => {
               this.updateAll();
             })
           }
@@ -433,6 +436,27 @@ export struct ProfilesView {
         items: this.optionsItems,
         onPick: (key: string) => {
           this.onOptionPicked(key);
+        }
+      })
+
+      AppDialog({
+        show: $confirmDeleteVisible,
+        title: Strings.t(K.tip),
+        message: Strings.t(K.deleteTip, [Strings.t(K.profile)]),
+        confirmText: Strings.t(K.delete),
+        cancelText: Strings.t(K.cancel),
+        destructive: true,
+        onConfirm: () => {
+          const id: string = this.pendingDeleteId;
+          this.pendingDeleteId = '';
+          if (id !== '') {
+            this.state.removeProfile(id);
+          }
+          this.message = '';
+          this.sync();
+        },
+        onCancel: () => {
+          this.pendingDeleteId = '';
         }
       })
 

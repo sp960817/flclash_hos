@@ -367,4 +367,5 @@ export const ZH_3: string[] = [
 "mitmNoCertificateTip\u0001解密 HTTPS 需要 FlClash 在本机生成的根证书。",
 "generate\u0001生成",
 "mitmTrustNotGenerated\u0001未生成",
+"manualBundleNameHint\u0001当前系统限制了已安装应用列表的读取。请在下方输入包名，用逗号或换行分隔。",
 ];

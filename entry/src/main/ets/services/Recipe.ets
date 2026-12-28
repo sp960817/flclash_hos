@@ -165,6 +165,25 @@ export function inboundConfigOf(mixedPort: number, port: number, socksPort: numb
   return out;
 }
 
+/**
+ * `_ruleEntries` of recipe.dart: added rules are inserted after the script runs and
+ * ahead of the profile's own rules (`PatchEntry.prepend(['rules'], rules)`). The
+ * Core creates the `/rules` list when the profile has none. Empty list → no entry.
+ */
+export function addedRulesPatch(addedRules: string[]): PatchEntry | null {
+  const items: Object[] = [];
+  for (const rule of addedRules) {
+    const raw: string = rule.trim();
+    if (raw !== '') {
+      items.push(raw);
+    }
+  }
+  if (items.length === 0) {
+    return null;
+  }
+  return PatchEntry.prepend(['rules'], items);
+}
+
 /** The Recipe of a profile source (`sourceRecipeOf` in recipe.dart). */
 export class Recipe {
   /** Path of the profile file (`source.path`). */

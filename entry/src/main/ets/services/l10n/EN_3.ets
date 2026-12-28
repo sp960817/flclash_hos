@@ -367,4 +367,5 @@ export const EN_3: string[] = [
 "mitmNoCertificateTip\u0001Decrypting HTTPS needs a root certificate that FlClash generates on this device.",
 "generate\u0001Generate",
 "mitmTrustNotGenerated\u0001Not generated",
+"manualBundleNameHint\u0001This system restricts the installed-app list. Enter bundle names below, separated by commas or new lines.",
 ];

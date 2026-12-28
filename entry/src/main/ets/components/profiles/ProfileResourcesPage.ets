@@ -126,6 +126,9 @@ export struct ProfileResourcesPage {
         }
         this.state.setAddedRules(profileId, raw);
         this.status = Strings.t(K.addedRules) + ': ' + raw.length.toString();
+        // The added rules ride in the Recipe patch — re-apply the profile when it is the active one.
+        this.state.reapplyIfSelected(profileId).catch(() => {
+        });
       }
     });
     this.openRoute('rule_form', '');
