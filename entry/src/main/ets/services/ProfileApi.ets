@@ -140,11 +140,17 @@ export async function fetchSubscription(url: string, userAgent: string = ''): Pr
     }
     const response = await request.request(url, options);
     out.status = response.responseCode;
-    if (response.responseCode < 200 || response.responseCode >= 300) {
+    if (response.responseCode !== 200) {
       out.error = 'HTTP ' + response.responseCode.toString();
       return out;
     }
     out.content = typeof response.result === 'string' ? response.result as string : JSON.stringify(response.result);
+    const body: string = out.content.trim();
+    if (body === '' || body.startsWith('<') || body.indexOf('\u0000') >= 0 ||
+      headerValue(response.header, 'content-type').toLowerCase().startsWith('text/html')) {
+      out.error = 'Empty or invalid download';
+      return out;
+    }
     const infoHeader: string = headerValue(response.header, 'subscription-userinfo');
     if (infoHeader !== '') {
       out.userinfo = SubscriptionInfo.parse(infoHeader);
@@ -164,9 +170,12 @@ export async function fetchSubscription(url: string, userAgent: string = ''): Pr
 export function writeProfileFile(path: string, content: string): boolean {
   try {
     const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-    fs.writeSync(file.fd, content);
-    fs.closeSync(file);
-    return true;
+    try {
+      const bytes = new util.TextEncoder().encodeInto(content);
+      return fs.writeSync(file.fd, bytes.buffer) === bytes.byteLength;
+    } finally {
+      fs.closeSync(file);
+    }
   } catch (err) {
     return false;
   }
@@ -398,6 +407,47 @@ export async function convertSubscription(path: string): Promise<Object[]> {
     return [];
   }
   return asObjectArray(rec['proxies']);
+}
+
+/** Validate the isolated source before hooks and overrides, like CoreController.validateProfile. */
+export async function prepareSubscription(path: string, content: string, key: string): Promise<string> {
+  let text: string = isAgeArmored(content.trimStart()) ? content.trimStart() : content;
+  if (!writeProfileFile(path, text)) {
+    throw new Error('write failed');
+  }
+  if (isAgeArmored(text)) {
+    if (key === '') {
+      throw new Error('Missing age key');
+    }
+    text = await decryptProfileText(path, key);
+    if (text.trim() === '' || !writeProfileFile(path, text)) {
+      throw new Error('decrypt failed');
+    }
+  }
+  const recipe: Recipe = Recipe.ofSource(path);
+  let preview: ProfilePreview | null;
+  try {
+    preview = await previewProfile(recipe, true);
+  } catch (err) {
+    if (errorKind(err) !== 'rejected') {
+      throw err;
+    }
+    const converted: string = proxiesToYaml(await convertSubscription(path));
+    if (converted === '') {
+      throw err;
+    }
+    if (!writeProfileFile(path, converted)) {
+      throw new Error('write failed');
+    }
+    text = converted;
+    preview = await previewProfile(recipe, true);
+  }
+  // Unknown YAML keys (including JSON error envelopes) can parse as an empty config.
+  if (preview === null || (preview.proxies.length === 0 && preview.proxyGroups.length === 0 &&
+    preview.rules === 0 && !new RegExp('(?:^|[,{\\n])\\s*["\']?proxy-providers["\']?\\s*:').test(text))) {
+    throw new Error('No proxies, providers, groups or rules in subscription');
+  }
+  return text;
 }
 
 /** `convert.encodeLinks {proxies}` → share links. */
