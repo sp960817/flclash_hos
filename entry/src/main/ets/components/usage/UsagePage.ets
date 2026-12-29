@@ -481,7 +481,9 @@ export struct UsagePage {
 
   @Builder
   chip(label: string, selected: boolean, value: string) {
-    Text(label)
+    Button(label)
+      .accessibilitySelected(selected)
+      .height(36)
       .fontSize(this.theme.scaled(13))
       .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
@@ -656,14 +658,16 @@ export struct UsagePage {
         .layoutWeight(1)
 
         Row({ space: 4 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Text('‹')
-              .fontSize(this.theme.scaled(22))
-              .fontColor(this.canGoPrev() ? this.theme.colors.onSurface : this.theme.colors.outlineVariant)
-              .fontFamily(this.theme.fontFamily)
+          Button({ type: ButtonType.Normal }) {
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
+              .fontSize(18)
+              .fontColor([this.canGoPrev() ? this.theme.colors.onSurface : this.theme.colors.outlineVariant])
           }
-          .width(36)
-          .height(36)
+          .accessibilityText(Strings.t(K.usagePrevious))
+          .enabled(this.canGoPrev())
+          .padding(0)
+          .width(40)
+          .height(40)
           .borderRadius(12)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
@@ -672,14 +676,16 @@ export struct UsagePage {
               this.selectedBar = -1;
             }
           })
-          Stack({ alignContent: Alignment.Center }) {
-            Text('›')
-              .fontSize(this.theme.scaled(22))
-              .fontColor(this.canGoNext() ? this.theme.colors.onSurface : this.theme.colors.outlineVariant)
-              .fontFamily(this.theme.fontFamily)
+          Button({ type: ButtonType.Normal }) {
+            SymbolGlyph($r('sys.symbol.chevron_forward'))
+              .fontSize(18)
+              .fontColor([this.canGoNext() ? this.theme.colors.onSurface : this.theme.colors.outlineVariant])
           }
-          .width(36)
-          .height(36)
+          .accessibilityText(Strings.t(K.usageNext))
+          .enabled(this.canGoNext())
+          .padding(0)
+          .width(40)
+          .height(40)
           .borderRadius(12)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .onClick(() => {
@@ -811,24 +817,30 @@ export struct UsagePage {
             row.up.toString() + ':' + row.down.toString() + ':' + this.rankPeak.toString() + ':' + this.showAll.toString())
           if (!this.showAll && this.terms().length === 0 && this.nameCount() > this.topRows().length) {
             Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).margin({ left: 14, right: 14 })
-            Row({ space: 8 }) {
-              Text(this.allLabel())
-                .fontSize(this.theme.scaled(14))
-                .fontColor(this.theme.colors.onSurface)
-                .fontFamily(this.theme.fontFamily)
-                .layoutWeight(1)
-              Text(this.nameCount().toString())
-                .fontSize(this.theme.scaled(13))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .fontFamily(this.theme.fontFamily)
-              Text('›')
-                .fontSize(this.theme.scaled(18))
-                .fontColor(this.theme.colors.onSurfaceVariant)
-                .fontFamily(this.theme.fontFamily)
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 8 }) {
+                Text(this.allLabel())
+                  .fontSize(this.theme.scaled(14))
+                  .fontColor(this.theme.colors.onSurface)
+                  .fontFamily(this.theme.fontFamily)
+                  .layoutWeight(1)
+                Text(this.nameCount().toString())
+                  .fontSize(this.theme.scaled(13))
+                  .fontColor(this.theme.colors.onSurfaceVariant)
+                  .fontFamily(this.theme.fontFamily)
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(16)
+                  .fontColor([this.theme.colors.onSurfaceVariant])
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
             }
+            .accessibilityText(this.allLabel() + ' ' + this.nameCount().toString())
             .width('100%')
-            .padding({ left: 14, right: 14, top: 13, bottom: 13 })
-            .alignItems(VerticalAlign.Center)
+            .constraintSize({ minHeight: 44 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .backgroundColor(Color.Transparent)
+            .borderRadius(16)
             .onClick(() => {
               this.showAll = true;
             })

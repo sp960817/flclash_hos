@@ -37,7 +37,6 @@ import {
 import { RequestsState } from '../../services/state/RequestsState';
 import { SegmentedControl, ChoiceChips } from '../common/SegmentedControl';
 import { SearchField } from '../common/SearchField';
-import { Glyph } from '../common/Glyph';
 import { ConnectionDetail } from './ConnectionDetail';
 import { DnsDetail } from './DnsDetail';
 import { ExchangeDetail } from './ExchangeDetail';
@@ -833,28 +832,23 @@ export struct RequestsView {
     Scroll() {
       Row({ space: 8 }) {
         ForEach(options, (opt: FilterOption) => {
-          Row({ space: 5 }) {
-            Text(opt.label)
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(opt.selected ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-            Text(this.statusCount(kind, opt.value).toString())
-              .fontSize(this.theme.scaled(12))
-              .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-          }
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .borderRadius(18)
-          .backgroundColor(opt.selected ? this.theme.colors.primary : this.theme.colors.surface)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            if (kind === 'conn') {
-              this.state.setConnStatus(opt.value);
-            } else {
-              this.state.setDnsStatus(opt.value);
-            }
-          })
+          Button(opt.label + '  ' + this.statusCount(kind, opt.value).toString())
+            .fontSize(this.theme.scaled(13))
+            .fontWeight(opt.selected ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(opt.selected ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .height(36)
+            .padding({ left: 14, right: 14 })
+            .borderRadius(18)
+            .backgroundColor(opt.selected ? this.theme.colors.primary : this.theme.colors.surface)
+            .accessibilitySelected(opt.selected)
+            .onClick(() => {
+              if (kind === 'conn') {
+                this.state.setConnStatus(opt.value);
+              } else {
+                this.state.setDnsStatus(opt.value);
+              }
+            })
         }, (opt: FilterOption) => opt.value + ':' + (opt.selected ? '1' : '0') + ':' + this.rev.toString())
       }
       .padding({ left: 14, right: 14 })
@@ -877,9 +871,13 @@ export struct RequestsView {
 
   @Builder
   addConditionButton() {
-    Stack({ alignContent: Alignment.Center }) {
-      Glyph({ icon: $r('app.media.ic_add'), iconSize: 20, tint: this.theme.colors.primary })
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.plus'))
+        .fontSize(20)
+        .fontColor([this.theme.colors.primary])
     }
+    .accessibilityText(Strings.t(K.add) + ' ' + Strings.t(K.condition))
+    .padding(0)
     .width(40)
     .height(40)
     .borderRadius(20)
@@ -891,9 +889,13 @@ export struct RequestsView {
 
   @Builder
   refreshHttpButton() {
-    Stack({ alignContent: Alignment.Center }) {
-      Glyph({ icon: $r('app.media.ic_reset'), iconSize: 20, tint: this.theme.colors.primary })
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+        .fontSize(20)
+        .fontColor([this.theme.colors.primary])
     }
+    .accessibilityText(Strings.t(K.reset) + ' HTTP')
+    .padding(0)
     .width(40)
     .height(40)
     .borderRadius(20)
@@ -925,6 +927,34 @@ export struct RequestsView {
   }
 
   // ---- builders: connections segment --------------------------------------
+
+  @Builder
+  conditionChip(condition: ConnCondition, index: number) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        Text(this.conditionText(condition))
+          .fontSize(this.theme.scaled(12))
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(12)
+          .fontColor([this.theme.colors.onSurfaceVariant])
+          .flexShrink(0)
+      }
+      .constraintSize({ maxWidth: '100%' })
+    }
+    .accessibilityText(Strings.t(K.remove) + ' ' + this.conditionText(condition))
+    .constraintSize({ maxWidth: '100%', minHeight: 36 })
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .margin({ right: 6, bottom: 6 })
+    .backgroundColor(this.theme.colors.surfaceContainer)
+    .onClick(() => {
+      this.state.removeConnCondition(index);
+    })
+  }
 
   @Builder
   filterPanel() {
@@ -983,7 +1013,8 @@ export struct RequestsView {
         })
       }
       Row({ space: 8 }) {
-        Text(Strings.t(K.condition) + (this.conditions().length > 0 ? ' (' + this.conditions().length.toString() + ')' : ''))
+        Button(Strings.t(K.condition) + (this.conditions().length > 0 ? ' (' + this.conditions().length.toString() + ')' : ''))
+          .height(36)
           .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
@@ -1011,31 +1042,20 @@ export struct RequestsView {
       if (this.conditions().length > 0) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.conditions(), (c: ConnCondition, index: number) => {
-            Text(this.conditionText(c) + '  ✕')
-              .fontSize(this.theme.scaled(11))
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: '100%' })
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .margin({ right: 6, bottom: 6 })
-              .borderRadius(14)
-              .backgroundColor(this.theme.colors.surfaceContainer)
-              .onClick(() => {
-                this.state.removeConnCondition(index);
-              })
+            this.conditionChip(c, index)
           }, (c: ConnCondition, index: number) => 'f' + index.toString() + ':' + c.field + ':' + c.op + ':' + c.value)
         }
         .width('100%')
       }
 
       if (this.hasConnConditions()) {
-        Text(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
+        Button(Strings.t(K.clearText) + ' / ' + Strings.t(K.condition))
+          .height(36)
           .fontSize(this.theme.scaled(12))
           .fontColor(this.theme.colors.primary)
           .fontFamily(this.theme.fontFamily)
           .padding({ top: 6, bottom: 6 })
+          .backgroundColor(Color.Transparent)
           .onClick(() => {
             this.state.clearConnConditions();
           })
@@ -1077,7 +1097,8 @@ export struct RequestsView {
             .fontColor(this.theme.colors.onSurface)
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
-          Text(Strings.t(K.close))
+          Button(Strings.t(K.close))
+            .height(36)
             .fontSize(this.theme.scaled(13))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
@@ -1136,7 +1157,8 @@ export struct RequestsView {
                 })
               }
               .layoutWeight(1)
-              Text(Strings.t(K.add))
+              Button(Strings.t(K.add))
+                .height(40)
                 .fontSize(this.theme.scaled(14))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onPrimary)
@@ -1166,11 +1188,13 @@ export struct RequestsView {
                   .fontColor(this.theme.colors.onSurfaceVariant)
                   .fontFamily(this.theme.fontFamily)
                   .layoutWeight(1)
-                Text(Strings.t(K.clearAll))
+                Button(Strings.t(K.clearAll))
+                  .height(36)
                   .fontSize(this.theme.scaled(12))
                   .fontColor(this.theme.colors.primary)
                   .fontFamily(this.theme.fontFamily)
                   .padding({ left: 10, right: 8, top: 4, bottom: 4 })
+                  .backgroundColor(Color.Transparent)
                   .onClick(() => {
                     this.state.clearConditionRows();
                   })
@@ -1180,20 +1204,7 @@ export struct RequestsView {
 
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(this.conditions(), (c: ConnCondition, index: number) => {
-                  Text(this.conditionText(c) + '  ✕')
-                    .fontSize(this.theme.scaled(11))
-                    .fontColor(this.theme.colors.onSurface)
-                    .fontFamily(this.theme.fontFamily)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .constraintSize({ maxWidth: '100%' })
-                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                    .margin({ right: 6, bottom: 6 })
-                    .borderRadius(14)
-                    .backgroundColor(this.theme.colors.surfaceContainer)
-                    .onClick(() => {
-                      this.state.removeConnCondition(index);
-                    })
+                  this.conditionChip(c, index)
                 }, (c: ConnCondition, index: number) => 's' + index.toString() + ':' + c.field + ':' + c.op + ':' + c.value)
               }
               .width('100%')
@@ -1217,7 +1228,8 @@ export struct RequestsView {
                 })
               }
               .layoutWeight(1)
-              Text(Strings.t(K.save))
+              Button(Strings.t(K.save))
+                .height(40)
                 .fontSize(this.theme.scaled(13))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.primary)
@@ -1239,24 +1251,33 @@ export struct RequestsView {
             if (this.presets().length > 0) {
               ForEach(this.presets(), (p: ConnFilterPreset, index: number) => {
                 Row({ space: 8 }) {
-                  Text(p.name)
-                    .fontSize(this.theme.scaled(14))
-                    .fontColor(this.theme.colors.onSurface)
-                    .fontFamily(this.theme.fontFamily)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                    .padding({ top: 8, bottom: 8 })
-                    .onClick(() => {
+                  Button({ type: ButtonType.Normal }) {
+                    Text(p.name)
+                      .fontSize(this.theme.scaled(14))
+                      .fontColor(this.theme.colors.onSurface)
+                      .fontFamily(this.theme.fontFamily)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .textAlign(TextAlign.Start)
+                      .width('100%')
+                  }
+                  .accessibilityText(Strings.t(K.applyNow) + ' ' + p.name)
+                  .layoutWeight(1)
+                  .height(40)
+                  .padding(0)
+                  .backgroundColor(Color.Transparent)
+                  .onClick(() => {
                       this.state.applyConnPreset(index);
                     })
-                  Text(Strings.t(K.delete))
+                  Button(Strings.t(K.delete))
+                    .height(36)
                     .fontSize(this.theme.scaled(12))
                     .fontColor(this.theme.colors.error)
                     .fontFamily(this.theme.fontFamily)
                     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                     .borderRadius(12)
                     .backgroundColor(toneBg(this.theme, 'error'))
+                    .accessibilityText(Strings.t(K.delete) + ' ' + p.name)
                     .onClick(() => {
                       this.state.deleteConnPreset(index);
                     })
@@ -1401,7 +1422,8 @@ export struct RequestsView {
         }
         .layoutWeight(1)
         this.addConditionButton()
-        Text(Strings.t(K.filter))
+        Button(Strings.t(K.filter))
+          .height(40)
           .fontSize(this.theme.scaled(13))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.filterOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
@@ -1409,6 +1431,7 @@ export struct RequestsView {
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .borderRadius(20)
           .backgroundColor(this.filterOpen ? this.theme.colors.primary : this.theme.colors.surface)
+          .accessibilitySelected(this.filterOpen)
           .onClick(() => {
             this.filterOpen = !this.filterOpen;
           })
@@ -1419,7 +1442,8 @@ export struct RequestsView {
 
       if (this.totals().active > 0) {
         Row() {
-          Text(Strings.t(K.closeActiveConnections))
+          Button(Strings.t(K.closeActiveConnections))
+            .height(36)
             .fontSize(this.theme.scaled(12))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.error)
@@ -1581,7 +1605,8 @@ export struct RequestsView {
         Scroll() {
           Row({ space: 8 }) {
             ForEach(this.mitmFacetKeys(), (k: string) => {
-              Text(this.mitmFacetLabel(k))
+              Button(this.mitmFacetLabel(k))
+                .height(36)
                 .fontSize(this.theme.scaled(12))
                 .fontWeight(this.state.mitmStatus === k ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(this.state.mitmStatus === k ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
@@ -1589,6 +1614,7 @@ export struct RequestsView {
                 .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                 .borderRadius(16)
                 .backgroundColor(this.state.mitmStatus === k ? this.theme.colors.primary : this.theme.colors.surface)
+                .accessibilitySelected(this.state.mitmStatus === k)
                 .onClick(() => {
                   this.state.setMitmStatus(k);
                 })
@@ -1641,7 +1667,8 @@ export struct RequestsView {
           if (this.mitmHasMore()) {
             ListItem() {
               Row() {
-                Text(this.mitmMoreLabel())
+                Button(this.mitmMoreLabel())
+                  .height(40)
                   .fontSize(this.theme.scaled(13))
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.theme.colors.primary)
@@ -1760,12 +1787,12 @@ export struct RequestsView {
           })
         }
         .layoutWeight(1)
-        Text(Strings.t(K.dnsQueries))
+        Button(Strings.t(K.dnsQueries))
+          .height(40)
           .fontSize(this.theme.scaled(13))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onPrimary)
           .fontFamily(this.theme.fontFamily)
-          .maxLines(1)
           .padding({ left: 12, right: 12, top: 11, bottom: 11 })
           .borderRadius(20)
           .backgroundColor(this.theme.colors.primary)
@@ -1781,7 +1808,34 @@ export struct RequestsView {
       .alignItems(VerticalAlign.Center)
 
       Row({ space: 8 }) {
-        Text(Strings.t(K.fakeIpMapping) + ' ↺')
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 6 }) {
+            Text(Strings.t(K.fakeIpMapping))
+              .fontSize(this.theme.scaled(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.theme.colors.primary)
+              .fontFamily(this.theme.fontFamily)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
+            SymbolGlyph($r('sys.symbol.arrow_counterclockwise'))
+              .fontSize(14)
+              .fontColor([this.theme.colors.primary])
+              .flexShrink(0)
+          }
+        }
+        .accessibilityText(Strings.t(K.clearText) + ' ' + Strings.t(K.fakeIpMapping))
+        .padding({ left: 12, right: 12 })
+        .height(36)
+        .flexShrink(1)
+        .backgroundColor(this.theme.colors.surface)
+        .onClick(() => {
+          this.state.flushFakeIp().catch(() => {
+            // lastError is set by the state
+          });
+        })
+        Button(Strings.t(K.clearDnsCache))
+          .height(36)
           .fontSize(this.theme.scaled(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
@@ -1789,19 +1843,7 @@ export struct RequestsView {
           .padding({ left: 12, right: 12, top: 7, bottom: 7 })
           .borderRadius(16)
           .backgroundColor(this.theme.colors.surface)
-          .onClick(() => {
-            this.state.flushFakeIp().catch(() => {
-              // lastError is set by the state
-            });
-          })
-        Text(Strings.t(K.clearDnsCache))
-          .fontSize(this.theme.scaled(12))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.theme.colors.primary)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .borderRadius(16)
-          .backgroundColor(this.theme.colors.surface)
+          .flexShrink(1)
           .onClick(() => {
             this.state.clearDnsCache().catch(() => {
               // lastError is set by the state
