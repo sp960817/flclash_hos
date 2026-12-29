@@ -80,6 +80,7 @@ export function ensureProxiesState(): ProxiesState {
 
 export class ProxiesState extends FeatureState {
   readonly key: string = 'proxies';
+  private offProxies: (() => void) | null = null;
   private host: FeatureHost | null = null;
 
   /** Core session connected (proxy.watch stream live). */
@@ -122,7 +123,7 @@ export class ProxiesState extends FeatureState {
     this.loadStyle();
     this.applyState(host.core.getProxyState());
     this.connected = host.core.isConnected();
-    host.core.onProxies((state: ProxyGroups) => {
+    this.offProxies = host.core.onProxies((state: ProxyGroups) => {
       this.applyState(state);
       this.render();
     });
@@ -157,7 +158,11 @@ export class ProxiesState extends FeatureState {
   }
 
   dispose(): void {
+    this.offProxies?.();
+    this.offProxies = null;
     this.host = null;
+    this.connected = false;
+    this.resetProbes();
   }
 
   // ---- state reduction ----------------------------------------------------
@@ -270,6 +275,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setType(value: string): void {
+    if (this.style.type === value) {
+      return;
+    }
     this.style.type = value;
     SettingsStore.get().setString(PREF_TYPE, value);
     this.style = normalizeProxiesStyle(this.style);
@@ -277,6 +285,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setSortType(value: string): void {
+    if (this.style.sortType === value) {
+      return;
+    }
     this.style.sortType = value;
     SettingsStore.get().setString(PREF_SORT, value);
     this.style = normalizeProxiesStyle(this.style);
@@ -284,6 +295,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setLayout(value: string): void {
+    if (this.style.layout === value) {
+      return;
+    }
     this.style.layout = value;
     SettingsStore.get().setString(PREF_LAYOUT, value);
     this.style = normalizeProxiesStyle(this.style);
@@ -291,6 +305,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setIconStyle(value: string): void {
+    if (this.style.iconStyle === value) {
+      return;
+    }
     this.style.iconStyle = value;
     SettingsStore.get().setString(PREF_ICON_STYLE, value);
     this.style = normalizeProxiesStyle(this.style);
@@ -298,6 +315,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setCardType(value: string): void {
+    if (this.style.cardType === value) {
+      return;
+    }
     this.style.cardType = value;
     SettingsStore.get().setString(PREF_CARD_TYPE, value);
     this.style = normalizeProxiesStyle(this.style);
@@ -305,6 +325,9 @@ export class ProxiesState extends FeatureState {
   }
 
   setHideTimeoutProxies(value: boolean): void {
+    if (this.style.hideTimeoutProxies === value) {
+      return;
+    }
     this.style.hideTimeoutProxies = value;
     SettingsStore.get().setBoolean(PREF_HIDE_TIMEOUT, value);
     this.render();

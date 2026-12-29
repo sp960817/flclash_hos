@@ -91,7 +91,8 @@ export class ProfilesState extends FeatureState {
   private selections: Record<string, Record<string, Object>> = {};
   private autoTimer: number = -1;
   private autoRunning: boolean = false;
-  private firstAutoCheckDone: boolean = false;
+  private autoStart: number = -1;
+  private foreground: boolean = true;
   /** Selection mirror (kept in profiles_meta.json so it survives AppStore.applyProfile paths). */
   selectedId: string = '';
   order: string[] = [];
@@ -102,25 +103,43 @@ export class ProfilesState extends FeatureState {
     this.host = host;
     this.store = AppStore.get();
     this.tryLoad();
-    this.startAutoTimer();
   }
 
   onCoreConnected(): void {
     this.tryLoad();
-    if (!this.firstAutoCheckDone) {
-      this.firstAutoCheckDone = true;
-      setTimeout(() => {
-        this.autoTick().catch(() => {
-          // next tick retries
-        });
-      }, 3000);
+    this.startAutoTimer();
+  }
+
+  onForegroundChanged(active: boolean): void {
+    this.foreground = active;
+    if (!active) {
+      this.stopAutoTimer();
+    } else if (this.host !== null && this.store.coreState === 'connected') {
+      this.startAutoTimer();
+    }
+  }
+
+  onCoreDisconnected(): void {
+    this.stopAutoTimer();
+  }
+
+  private stopAutoTimer(): void {
+    if (this.autoStart !== -1) {
+      clearTimeout(this.autoStart);
+      this.autoStart = -1;
+    }
+    if (this.autoTimer !== -1) {
+      clearInterval(this.autoTimer);
+      this.autoTimer = -1;
     }
   }
 
   dispose(): void {
-    if (this.autoTimer !== -1) {
-      clearInterval(this.autoTimer);
-      this.autoTimer = -1;
+    this.stopAutoTimer();
+    this.foreground = false;
+    this.host = null;
+    if (ProfilesState.instance === this) {
+      ProfilesState.instance = null;
     }
   }
 
@@ -277,12 +296,17 @@ export class ProfilesState extends FeatureState {
   orderedItems(): ProfileItem[] {
     const out: ProfileItem[] = [];
     const seen: Set<string> = new Set<string>();
+    const byId = new Map<string, ProfileItem>();
+    for (const item of this.store.profiles) {
+      if (!byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
     for (const id of this.order) {
-      for (const item of this.store.profiles) {
-        if (item.id === id && !seen.has(id)) {
-          out.push(item);
-          seen.add(id);
-        }
+      const item = byId.get(id);
+      if (item !== undefined && !seen.has(id)) {
+        out.push(item);
+        seen.add(id);
       }
     }
     for (const item of this.store.profiles) {
@@ -1364,9 +1388,16 @@ export class ProfilesState extends FeatureState {
   // ---- auto-update scheduler (foreground only) -----------------------------
 
   private startAutoTimer(): void {
-    if (this.autoTimer !== -1) {
+    // The extension loads metadata and applies the selection, but only the UI updates subscriptions.
+    if (this.store.role === 'extension' || !this.foreground || this.autoTimer !== -1) {
       return;
     }
+    this.autoStart = setTimeout(() => {
+      this.autoStart = -1;
+      this.autoTick().catch(() => {
+        // retried next tick
+      });
+    }, 3000);
     this.autoTimer = setInterval(() => {
       this.autoTick().catch(() => {
         // retried next tick
@@ -1394,7 +1425,7 @@ export class ProfilesState extends FeatureState {
 
   /** Checks every profile for a due auto-update and refreshes them one by one. */
   async autoTick(): Promise<void> {
-    if (this.autoRunning || this.store.filesDir === '') {
+    if (this.store.role === 'extension' || !this.foreground || this.autoRunning || this.store.filesDir === '') {
       return;
     }
     this.tryLoad();
@@ -1411,6 +1442,9 @@ export class ProfilesState extends FeatureState {
     this.autoRunning = true;
     try {
       for (const id of due) {
+        if (!this.foreground || (this.host !== null && this.autoTimer === -1)) {
+          break;
+        }
         await this.refreshOne(id);
       }
     } finally {

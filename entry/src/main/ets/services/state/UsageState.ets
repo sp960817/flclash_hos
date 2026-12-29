@@ -225,30 +225,63 @@ export class UsageState extends FeatureState {
   private host: FeatureHost | null = null;
   private api: UsageApi | null = null;
   private loaded: boolean = false;
+  private foreground: boolean = true;
+  // take() repeats an unacknowledged batch. Only fold it once per live recording.
+  private pendingBatchId: number = 0;
+  private session: number = 0;
   private timerId: number = -1;
 
   attach(host: FeatureHost): void {
     this.host = host;
     this.api = new UsageApi(host.core);
     this.ensureLoaded();
-    // A new core session = a new (in-memory) usage recording: start it at once.
+  }
+
+  onCoreConnected(): void {
+    this.ensureLoaded();
+    // Even a background handover needs the first take to start recording.
+    this.syncTimer();
     this.collectNow();
-    if (this.timerId < 0) {
+  }
+
+  onForegroundChanged(active: boolean): void {
+    this.foreground = active;
+    this.syncTimer();
+    if (active) {
+      this.collectNow();
+    }
+  }
+
+  private syncTimer(): void {
+    if (!this.foreground || !this.statsOn || this.host === null || AppStore.get().coreState !== 'connected') {
+      this.stopTimer();
+    } else if (this.timerId < 0) {
       this.timerId = setInterval(() => {
         this.collectNow();
       }, COLLECT_INTERVAL_MS);
     }
   }
 
-  onCoreConnected(): void {
-    this.ensureLoaded();
-    this.collectNow();
-  }
-
-  dispose(): void {
+  private stopTimer(): void {
     if (this.timerId >= 0) {
       clearInterval(this.timerId);
       this.timerId = -1;
+    }
+  }
+
+  onCoreDisconnected(): void {
+    this.session++;
+    this.pendingBatchId = 0;
+    this.collecting = false;
+    this.stopTimer();
+  }
+
+  dispose(): void {
+    this.onCoreDisconnected();
+    this.host = null;
+    this.api = null;
+    if (UsageState.instance === this) {
+      UsageState.instance = null;
     }
   }
 
@@ -313,9 +346,13 @@ export class UsageState extends FeatureState {
 
   /** Persists the store (temp + rename so a kill mid-write cannot truncate it). */
   persist(): void {
+    this.writeStore();
+  }
+
+  private writeStore(): boolean {
     const path: string = this.storePath();
     if (path === '') {
-      return;
+      return false;
     }
     const file = new UsageFile();
     file.version = 1;
@@ -328,11 +365,15 @@ export class UsageState extends FeatureState {
     const tmp: string = path + '.tmp';
     try {
       const f = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-      fs.writeSync(f.fd, JSON.stringify(file));
-      fs.closeSync(f);
+      try {
+        fs.writeSync(f.fd, JSON.stringify(file));
+      } finally {
+        fs.closeSync(f);
+      }
       fs.renameSync(tmp, path);
+      return true;
     } catch (err) {
-      // keep memory state; next ingest retries the write
+      return false;
     }
   }
 
@@ -352,24 +393,48 @@ export class UsageState extends FeatureState {
       return;
     }
     this.ensureLoaded();
+    const session = this.session;
+    const api = this.api;
+    let changed = false;
     this.collecting = true;
     try {
       for (let i = 0; i < MAX_TAKES_PER_COLLECT; i++) {
-        const batch: UsageBatch = await this.api.take();
+        const batch: UsageBatch = await api.take();
+        if (session !== this.session) {
+          return;
+        }
         if (batch.id === 0) {
           break;
         }
-        this.ingestBatch(batch);
-        this.persist();
-        await this.api.ack(batch.id);
-        this.render();
+        if (this.pendingBatchId !== batch.id) {
+          this.ingestBatch(batch);
+          this.pendingBatchId = batch.id;
+          changed = true;
+        }
+        if (!this.writeStore()) {
+          throw new Error('usage persistence failed');
+        }
+        await api.ack(batch.id);
+        if (session !== this.session) {
+          return;
+        }
+        this.pendingBatchId = 0;
+        if (!this.foreground) {
+          break;
+        }
       }
       this.lastCollectAt = Date.now();
       this.lastCollectError = '';
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       this.lastCollectError = err instanceof Error ? err.message : 'collect failed';
     }
     this.collecting = false;
+    if (changed) {
+      this.render();
+    }
   }
 
   /** usage.stop — ends the core-side recording (next take starts a new one). */
@@ -389,8 +454,12 @@ export class UsageState extends FeatureState {
       return;
     }
     this.statsOn = value;
+    this.syncTimer();
     this.persist();
     if (!value) {
+      this.session++;
+      this.pendingBatchId = 0;
+      this.collecting = false;
       this.stopRecording();
     } else {
       this.collectNow();

@@ -1,0 +1,180 @@
+// Node 22.13+. Exercise the actual state classes with deterministic timers and RPCs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+
+const timers = new Map();
+let id = 0;
+function schedule(fn, ms) {
+  timers.set(++id, {fn, ms});
+  return id;
+}
+const cancel = key => timers.delete(key);
+const delays = () => [...timers.values()].map(t => t.ms).sort((a,b) => a-b);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const store = {role:'ui', coreState:'connected', filesDir:'', route:null, profiles:[]};
+let renders = 0, released = 0, closes = 0, diskFull = false;
+const sinks = {};
+const listen = name => fn => {
+  sinks[name] = fn;
+  return () => { delete sinks[name]; released++; };
+};
+const host = {
+  filesDir:'', requestRender: () => renders++,
+  core:{onConnections:listen('conn'), onDns:listen('dns'), isConnected:()=>true}
+};
+const fs = {
+  OpenMode:{}, accessSync:()=>false, mkdirSync(){}, openSync:()=>({fd:1}),
+  writeSync(){if (diskFull) throw Error('full');}, closeSync(){closes++;}, renameSync(){}
+};
+const rpc = {};
+const mocks = {
+  fs, setTimeout:schedule, setInterval:schedule, clearTimeout:cancel, clearInterval:cancel,
+  AppStore:{get:()=>store}, FeatureState:class {}, ProfilesMetaFile:class {},
+  ProbeApi:class {}, probeApi:()=>({}), isEngineRunning:()=>false,
+  DEFAULT_DASHBOARD_SLOTS:[], WIDGET_MEMORY_INFO:'memory', WIDGET_CONNECTION_STATS:'connections',
+  WIDGET_INTRANET_IP:'ip', WIDGET_MITM_STATUS:'mitm', WIDGET_SERVICE_STATUS:'services',
+  WIDGET_TAILNET_STATUS:'mesh', WIDGET_CURRENT_OUTBOUND:'outbound',
+  UsageApi:class {}, RequestsApi:rpc, emptyConnFilter:()=>({}), emptyMitmFilter:()=>({}),
+  applyConnSnapshot:(_, snapshot)=>snapshot.connections, connTotals:rows=>({active:rows.length}),
+  MitmPrefs:class {enable=true}, MitmApi:rpc, ConcordCore:{get:()=>host.core}
+};
+function state(name, start) {
+  const source = readFileSync(new URL('../entry/src/main/ets/services/state/' + name + '.ets', import.meta.url), 'utf8');
+  assert.ok(source.includes(start));
+  const code = source.slice(source.indexOf(start)).replace(/^export /gm, '');
+  const Type = Function(...Object.keys(mocks), stripTypeScriptTypes(code) + '\nreturn ' + name)(...Object.values(mocks));
+  return new Type();
+}
+
+const dash = state('DashboardState', 'const TICK_MS');
+dash.onForegroundChanged(false);
+dash.attach(host);
+let stats = 0;
+dash.api.stats = async () => { stats++; return {rss:10}; };
+dash.onCoreConnected();
+assert.deepEqual(delays(), []);
+assert.equal(stats, 0);
+dash.onForegroundChanged(true);
+await flush();
+assert.deepEqual(delays(), [2000]);
+dash.tick();
+assert.equal(stats, 1); // initial snapshot only when both cards are absent
+dash.slots = ['memory'];
+dash.tick();
+await flush();
+assert.equal(stats, 2);
+dash.setViewVisible(false);
+dash.onForegroundChanged(false);
+dash.onForegroundChanged(true);
+assert.deepEqual(delays(), []);
+dash.setViewVisible(true);
+dash.ensureTimer();
+assert.deepEqual(delays(), [2000]);
+dash.dispose();
+await flush();
+assert.equal(dash.stats, null);
+assert.deepEqual(delays(), []);
+
+for (const role of ['extension', 'ui']) {
+  store.role = role;
+  const profiles = state('ProfilesState', 'const AUTO_TICK_MS');
+  profiles.attach(host);
+  profiles.onCoreConnected();
+  const expected = role === 'ui' ? [3000, 60000] : [];
+  assert.deepEqual(delays(), expected);
+  profiles.onForegroundChanged(false);
+  assert.deepEqual(delays(), []);
+  profiles.onForegroundChanged(true);
+  assert.deepEqual(delays(), expected);
+  profiles.dispose();
+  assert.deepEqual(delays(), []);
+}
+
+store.filesDir = '/mock';
+const usage = state('UsageState', 'export const KEEP_DAYS');
+usage.attach(host);
+let takes = 0, acks = 0;
+const empty = {id:0, entries:[]};
+const batch = {id:1, entries:[{slot:Date.now(), up:7, down:0, direct:true, app:'app', domain:'', host:''}]};
+usage.api = {take:async()=>{ takes++; return acks ? empty : batch; }, ack:async()=>acks++, stop:async()=>{}};
+diskFull = true;
+usage.onCoreConnected();
+await flush();
+assert.deepEqual(delays(), [15000]);
+assert.equal(acks, 0);
+assert.equal(closes, 1);
+usage.onForegroundChanged(false);
+assert.deepEqual(delays(), []);
+diskFull = false;
+usage.onForegroundChanged(true);
+await flush();
+assert.equal(acks, 1);
+assert.equal([...usage.buckets.values()][0].up, 7);
+usage.setStatsOn(false);
+assert.deepEqual(delays(), []);
+const slow = Promise.withResolvers();
+usage.api.take = () => slow.promise;
+usage.setStatsOn(true);
+usage.onCoreDisconnected();
+slow.resolve(batch);
+await flush();
+assert.equal(acks, 1);
+assert.deepEqual(delays(), []);
+usage.onForegroundChanged(false);
+usage.api.take = async()=>{ takes++; return empty; };
+const before = takes;
+usage.onCoreConnected();
+await flush();
+assert.equal(takes, before + 1); // start recording after a background handover
+assert.deepEqual(delays(), []);
+usage.dispose();
+
+const requests = state('RequestsState', 'export const MAX_DNS_ENTRIES');
+requests.attach(host);
+sinks.conn([{}], null);
+const first = requests.connTotalsAll();
+assert.equal(requests.connTotalsAll(), first);
+sinks.conn([], null);
+assert.equal(requests.connTotalsAll().active, 0);
+sinks.dns({});
+assert.deepEqual(delays(), [60]);
+requests.onForegroundChanged(false);
+sinks.dns({});
+assert.deepEqual(delays(), []);
+const count = renders;
+requests.onForegroundChanged(true);
+assert.equal(renders, count + 1);
+const page = Promise.withResolvers();
+rpc.mitmQuery = () => page.promise;
+const pending = requests.refreshMitm();
+requests.setMitmText('new filter');
+page.resolve({exchanges:[{}], facets:null});
+await pending;
+assert.deepEqual(requests.mitmExchanges, []);
+const dns = Promise.withResolvers();
+rpc.dnsQuery = () => dns.promise;
+const oldLookup = requests.runDnsQuery('example.org', 'A');
+requests.clearDnsSelection();
+dns.resolve({answer:'old'});
+await oldLookup;
+assert.equal(requests.dnsQueryResult, null);
+requests.dispose();
+assert.equal(released, 2);
+assert.deepEqual(delays(), []);
+
+const mitm = state('MitmState', 'export class MitmState');
+let reads = 0;
+const cert = Promise.withResolvers();
+rpc.applyPrefs = async()=>{};
+rpc.moduleStatus = async()=>{ reads++; return {modules:[]}; };
+rpc.certificate = ()=>cert.promise;
+mitm.onCoreConnected();
+await flush();
+assert.equal(reads, 1);
+mitm.onCoreDisconnected();
+cert.resolve({});
+await flush();
+assert.equal(mitm.cert, null);
+assert.equal(reads, 1);
+console.log('PASS dashboard visibility, UI-only subscriptions, usage retry and handover, request coalescing and MITM teardown');

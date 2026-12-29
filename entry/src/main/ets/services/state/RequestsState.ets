@@ -65,8 +65,17 @@ export class RequestsState extends FeatureState {
     return RequestsState.instance;
   }
 
+  private offDns: (() => void) | null = null;
+  private offConnections: (() => void) | null = null;
   private host: FeatureHost | null = null;
-  private renderScheduled: boolean = false;
+  private renderTimer: number = -1;
+  private foreground: boolean = true;
+  private session: number = 0;
+  private dnsId: number = 0;
+  private queryId: number = 0;
+  private detailId: number = 0;
+  private facets: ConnFacets | null = null;
+  private totals: ConnTotals | null = null;
 
   // ---- connections --------------------------------------------------------
   records: ConnRecord[] = [];
@@ -135,11 +144,15 @@ export class RequestsState extends FeatureState {
 
   attach(host: FeatureHost): void {
     this.host = host;
-    host.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
-      this.onConnections(snapshot, delta);
+    this.offConnections = host.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
+      if (this.host === host) {
+        this.onConnections(snapshot, delta);
+      }
     });
-    host.core.onDns((entry: DnsEntry) => {
-      this.onDnsEntry(entry);
+    this.offDns = host.core.onDns((entry: DnsEntry) => {
+      if (this.host === host) {
+        this.onDnsEntry(entry);
+      }
     });
   }
 
@@ -154,6 +167,12 @@ export class RequestsState extends FeatureState {
   }
 
   onCoreDisconnected(): void {
+    this.session++;
+    this.dnsId++;
+    this.dnsQueryLoading = false;
+    this.queryId++;
+    this.detailId++;
+    this.connExchangesLoaded = false;
     this.mitmLoading = false;
     this.exchangeLoading = false;
     this.bodyLoading = false;
@@ -161,24 +180,48 @@ export class RequestsState extends FeatureState {
   }
 
   dispose(): void {
+    this.offConnections?.();
+    this.offConnections = null;
+    this.offDns?.();
+    this.offDns = null;
+    this.cancelRender();
+    this.stopDnsWatch();
+    this.onCoreDisconnected();
     this.host = null;
+    if (RequestsState.instance === this) {
+      RequestsState.instance = null;
+    }
+  }
+
+  onForegroundChanged(active: boolean): void {
+    this.foreground = active;
+    if (!active) {
+      this.cancelRender();
+    } else {
+      this.renderNow();
+    }
+  }
+
+  private cancelRender(): void {
+    if (this.renderTimer >= 0) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = -1;
+    }
   }
 
   private render(): void {
-    if (this.renderScheduled) {
+    if (!this.foreground || this.host === null || this.renderTimer >= 0) {
       return;
     }
-    this.renderScheduled = true;
-    setTimeout(() => {
-      this.renderScheduled = false;
-      if (this.host !== null) {
-        this.host.requestRender();
-      }
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = -1;
+      this.renderNow();
     }, 60);
   }
 
   private renderNow(): void {
-    if (this.host !== null) {
+    this.cancelRender();
+    if (this.foreground && this.host !== null) {
       this.host.requestRender();
     }
   }
@@ -186,6 +229,8 @@ export class RequestsState extends FeatureState {
   // ---- stream handlers ----------------------------------------------------
 
   private onConnections(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
+    this.facets = null;
+    this.totals = null;
     if (snapshot !== null) {
       const snap: ConnectionSnapshot = { connections: snapshot };
       this.records = applyConnSnapshot(this.records, snap);
@@ -211,11 +256,17 @@ export class RequestsState extends FeatureState {
   }
 
   connFacetsAll(): ConnFacets {
-    return buildConnFacets(this.records);
+    if (this.facets === null) {
+      this.facets = buildConnFacets(this.records);
+    }
+    return this.facets;
   }
 
   connTotalsAll(): ConnTotals {
-    return connTotals(this.records);
+    if (this.totals === null) {
+      this.totals = connTotals(this.records);
+    }
+    return this.totals;
   }
 
   recordById(id: string): ConnRecord | null {
@@ -340,8 +391,11 @@ export class RequestsState extends FeatureState {
     }
     try {
       const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-      fs.writeSync(file.fd, serializeConnPresets(this.connPresets));
-      fs.closeSync(file);
+      try {
+        fs.writeSync(file.fd, serializeConnPresets(this.connPresets));
+      } finally {
+        fs.closeSync(file);
+      }
     } catch (err) {
       // best effort: preset list stays in memory
     }
@@ -504,7 +558,11 @@ export class RequestsState extends FeatureState {
     if (this.rulesLoaded && !force) {
       return;
     }
+    const session = this.session;
     const list = await RequestsApi.ruleList();
+    if (session !== this.session) {
+      return;
+    }
     this.rules = list;
     if (list.length > 0) {
       this.rulesLoaded = true;
@@ -518,14 +576,16 @@ export class RequestsState extends FeatureState {
     if (!isFinite(n)) {
       return;
     }
-    if (this.connExchangesLoaded && this.connExchangesFor === connId) {
+    if ((this.connExchangesLoaded || this.connExchangesLoading) && this.connExchangesFor === connId) {
       return;
     }
+    const session = this.session;
+    this.connExchangesLoaded = false;
     this.connExchangesLoading = true;
     this.connExchangesFor = connId;
     this.renderNow();
     const list = await RequestsApi.mitmExchanges(n);
-    if (this.connExchangesFor === connId) {
+    if (session === this.session && this.connExchangesFor === connId) {
       this.connExchanges = list.exchanges;
       this.connExchangesCapturing = list.capturing;
       this.connExchangesLoaded = true;
@@ -570,6 +630,8 @@ export class RequestsState extends FeatureState {
   }
 
   selectDns(id: number): void {
+    this.dnsId++;
+    this.dnsQueryLoading = false;
     this.selectedDnsId = id;
     this.dnsQueryResult = null;
     this.dnsQueryError = '';
@@ -577,6 +639,8 @@ export class RequestsState extends FeatureState {
   }
 
   clearDnsSelection(): void {
+    this.dnsId++;
+    this.dnsQueryLoading = false;
     this.selectedDnsId = -1;
     this.dnsQueryResult = null;
     this.dnsQueryError = '';
@@ -588,18 +652,25 @@ export class RequestsState extends FeatureState {
     if (name === '') {
       return;
     }
+    const request = ++this.dnsId;
     this.dnsQueryLoading = true;
     this.dnsQueryError = '';
     this.dnsQueryResult = null;
     this.renderNow();
     try {
       const res = await RequestsApi.dnsQuery(name, qtype);
+      if (request !== this.dnsId) {
+        return;
+      }
       if (res === null) {
         this.dnsQueryError = 'not_found';
       } else {
         this.dnsQueryResult = res;
       }
     } catch (err) {
+      if (request !== this.dnsId) {
+        return;
+      }
       this.dnsQueryError = requestsErrorText(err as Object);
     }
     this.dnsQueryLoading = false;
@@ -688,16 +759,23 @@ export class RequestsState extends FeatureState {
     if (this.mitmLoading) {
       return;
     }
+    const query = ++this.queryId;
     this.mitmLoading = true;
     this.render();
     try {
       const page = await RequestsApi.mitmQuery(this.currentMitmFilter(), 0, 64, true);
+      if (query !== this.queryId) {
+        return;
+      }
       if (page !== null) {
         this.applyMitmPage(page, !this.mitmPaged);
         this.mitmLoaded = true;
         this.lastError = '';
       }
     } catch (err) {
+      if (query !== this.queryId) {
+        return;
+      }
       this.lastError = requestsErrorText(err as Object);
     }
     this.mitmLoading = false;
@@ -709,16 +787,23 @@ export class RequestsState extends FeatureState {
     if (this.mitmLoading || this.mitmNext === 0) {
       return;
     }
+    const query = ++this.queryId;
     this.mitmLoading = true;
     this.render();
     try {
       const page = await RequestsApi.mitmQuery(this.currentMitmFilter(), this.mitmNext, 64, false);
+      if (query !== this.queryId) {
+        return;
+      }
       if (page !== null) {
         this.applyMitmPage(page, false);
         this.mitmPaged = true;
         this.lastError = '';
       }
     } catch (err) {
+      if (query !== this.queryId) {
+        return;
+      }
       this.lastError = requestsErrorText(err as Object);
     }
     this.mitmLoading = false;
@@ -726,14 +811,25 @@ export class RequestsState extends FeatureState {
   }
 
   setMitmText(text: string): void {
+    if (text === this.mitmText) {
+      return;
+    }
+    this.invalidateQuery();
     this.mitmText = text;
     this.renderNow();
+  }
+
+  private invalidateQuery(): void {
+    this.queryId++;
+    this.mitmLoading = false;
+    this.mitmPaged = false;
+    this.mitmNext = 0;
   }
 
   /** Status-class facet chip: toggles the pick and re-queries the first page. */
   setMitmStatus(statusClass: string): void {
     this.mitmStatus = this.mitmStatus === statusClass ? '' : statusClass;
-    this.mitmPaged = false;
+    this.invalidateQuery();
     this.renderNow();
     this.refreshMitm().catch(() => {
       // lastError is set by the state
@@ -756,8 +852,7 @@ export class RequestsState extends FeatureState {
   resetMitmList(): void {
     this.mitmExchanges = [];
     this.mitmLoaded = false;
-    this.mitmPaged = false;
-    this.mitmNext = 0;
+    this.invalidateQuery();
     this.mitmMatched = 0;
     this.mitmHeld = 0;
     this.mitmCapturing = false;
@@ -767,6 +862,7 @@ export class RequestsState extends FeatureState {
   // ---- exchange detail ----------------------------------------------------
 
   async openExchange(id: number): Promise<void> {
+    const request = ++this.detailId;
     this.exchangeId = id;
     this.exchangeDetail = null;
     this.exchangeError = '';
@@ -780,7 +876,7 @@ export class RequestsState extends FeatureState {
     this.renderNow();
     try {
       const detail = await RequestsApi.mitmExchange(id);
-      if (this.exchangeId !== id) {
+      if (request !== this.detailId || this.exchangeId !== id) {
         return;
       }
       if (detail === null) {
@@ -789,17 +885,19 @@ export class RequestsState extends FeatureState {
         this.exchangeDetail = detail;
       }
     } catch (err) {
-      if (this.exchangeId === id) {
+      if (request === this.detailId && this.exchangeId === id) {
         this.exchangeError = requestsErrorText(err as Object);
       }
     }
-    if (this.exchangeId === id) {
+    if (request === this.detailId && this.exchangeId === id) {
       this.exchangeLoading = false;
       this.renderNow();
     }
   }
 
   closeExchange(): void {
+    this.detailId++;
+    this.bodyLoading = false;
     this.exchangeId = 0;
     this.exchangeDetail = null;
     this.exchangeError = '';
@@ -816,6 +914,7 @@ export class RequestsState extends FeatureState {
     if (id === 0 || this.bodyLoading) {
       return;
     }
+    const request = this.detailId;
     this.bodyResponse = response;
     this.bodyLoading = true;
     this.bodyLoaded = false;
@@ -825,7 +924,7 @@ export class RequestsState extends FeatureState {
     this.renderNow();
     try {
       const body = await RequestsApi.mitmBody(id, response);
-      if (this.exchangeId !== id || this.bodyResponse !== response) {
+      if (request !== this.detailId || this.exchangeId !== id || this.bodyResponse !== response) {
         return;
       }
       if (body === null) {
@@ -836,9 +935,10 @@ export class RequestsState extends FeatureState {
         this.bodyLoaded = true;
       }
     } catch (err) {
-      if (this.exchangeId === id) {
-        this.bodyError = requestsErrorText(err as Object);
+      if (request !== this.detailId) {
+        return;
       }
+      this.bodyError = requestsErrorText(err as Object);
     }
     this.bodyLoading = false;
     this.renderNow();
