@@ -25,7 +25,6 @@ import { RouteHost, ProfileNav } from './profiles/RouteHost';
 import { EmptyState } from './common/EmptyState';
 import { BottomSheet } from './common/Sheet';
 import { AppDialog } from './common/Dialog';
-import { Glyph } from './common/Glyph';
 import { ActionButton } from './common/ActionButton';
 import { HeaderAction } from './common/HeaderAction';
 
@@ -105,7 +104,14 @@ export struct ProfilesView {
       }
       cards.push(card);
     }
-    this.cards = cards;
+    // Traffic ticks also notify this view. Only publish a changed projection.
+    if (cards.length !== this.cards.length || cards.some((card: ProfileCardModel, index: number) => {
+      const previous = this.cards[index];
+      return previous.url !== card.url || previous.trustInbounds !== card.trustInbounds ||
+        previous.key() !== card.key();
+    })) {
+      this.cards = cards;
+    }
     this.selectedId = this.store.selectedProfileId;
     this.coreConnected = this.store.coreState === 'connected';
   }
@@ -321,31 +327,25 @@ export struct ProfilesView {
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Row() {
-              Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
-            }
-            .width(32)
-            .height(32)
-            .borderRadius(16)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.theme.colors.surfaceContainerHigh)
-            .rotate({ angle: 270 })
-            .onClick(() => {
-              this.state.moveProfile(card.id, -1);
-              this.sync();
+            HeaderAction({
+              symbol: $r('sys.symbol.chevron_up'),
+              label: Strings.t(K.profilesSort) + ' ' + card.label + ' ↑ ' + index.toString(),
+              buttonSize: 36,
+              isEnabled: index > 0,
+              onTap: () => {
+                this.state.moveProfile(card.id, -1);
+                this.sync();
+              }
             })
-            Row() {
-              Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
-            }
-            .width(32)
-            .height(32)
-            .borderRadius(16)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.theme.colors.surfaceContainerHigh)
-            .rotate({ angle: 90 })
-            .onClick(() => {
-              this.state.moveProfile(card.id, 1);
-              this.sync();
+            HeaderAction({
+              symbol: $r('sys.symbol.chevron_down'),
+              label: Strings.t(K.profilesSort) + ' ' + card.label + ' ↓ ' + (index + 2).toString(),
+              buttonSize: 36,
+              isEnabled: index + 1 < this.cards.length,
+              onTap: () => {
+                this.state.moveProfile(card.id, 1);
+                this.sync();
+              }
             })
           }
           .width('100%')
@@ -353,7 +353,8 @@ export struct ProfilesView {
           .borderRadius(12)
           .backgroundColor(this.theme.colors.surfaceContainer)
           .alignItems(VerticalAlign.Center)
-        }, (card: ProfileCardModel) => card.id)
+        }, (card: ProfileCardModel, index: number) =>
+          index.toString() + ':' + card.id + ':' + card.label + ':' + card.selected.toString())
         Row() {
           ActionButton({
             label: Strings.t(K.save),

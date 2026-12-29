@@ -32,8 +32,8 @@ import {
 } from '../../services/models/DashboardModels';
 
 /** DashboardCorner: off the AppCorner scale, a dashboard card is taller. */
-export const DASH_CARD_RADIUS: number = 34;
-export const DASH_BLOCK_RADIUS: number = 22;
+export const DASH_CARD_RADIUS: number = 26;
+export const DASH_BLOCK_RADIUS: number = 16;
 export const DASH_TAB_RADIUS: number = 16;
 export const DASH_BADGE_RADIUS: number = 14;
 
@@ -134,7 +134,7 @@ export function dashStatusOn(theme: ThemeSnapshot, kind: string): string {
 
 /** DashboardShadows.e1 (card resting shadow). */
 export function dashCardShadow(theme: ThemeSnapshot): string {
-  return theme.isDark ? '#66000000' : '#14000000';
+  return theme.isDark ? '#33000000' : '#0D000000';
 }
 
 /** Companion icon for each dashboard widget (edit rows, slot sheet). */
@@ -179,4 +179,13 @@ export function dashWidgetGlyph(id: string): Resource {
     return $r('app.media.ic_tab_dashboard');
   }
   return $r('app.media.ic_tab_dashboard');
+}
+
+/** Normalize once per series. A changed peak also rescales unchanged samples. */
+export function dashBarHeights(values: number[], height: number, minimum: number): number[] {
+  let peak: number = 1;
+  for (const value of values) {
+    peak = Math.max(peak, value);
+  }
+  return values.map((value: number) => Math.max(minimum, value / peak * height));
 }

@@ -110,39 +110,28 @@ export struct ProxyNodeCard {
   }
 
   private cardBorder(): string {
-    return this.selected ? this.theme.colors.primaryContainer : this.theme.colors.outlineVariant;
+    return this.selected ? this.theme.colors.primary : this.theme.colors.outlineVariant;
   }
 
   @Builder
   selectionBadge(pin: boolean) {
-    Stack() {
-      if (pin) {
-        Image($r('app.media.ic_pin'))
-          .width(12)
-          .height(12)
-          .fillColor(this.selected ? this.theme.colors.onPrimary : this.theme.colors.onPrimaryContainer)
-          .objectFit(ImageFit.Contain)
-      } else {
-        Image($r('app.media.ic_check'))
-          .width(13)
-          .height(13)
-          .fillColor(this.theme.colors.onPrimary)
-          .objectFit(ImageFit.Contain)
-      }
-    }
-    .width(20)
-    .height(20)
-    .borderRadius(10)
-    .alignContent(Alignment.Center)
-    .backgroundColor(pin
-      ? (this.selected ? this.theme.colors.primary : this.theme.colors.primaryContainer)
-      : this.theme.colors.primary)
-    .margin({ top: 1 })
+    SymbolGlyph(pin ? $r('sys.symbol.pin_fill') : $r('sys.symbol.checkmark'))
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor([pin && !this.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onPrimary])
+      .padding(4)
+      .width(20)
+      .height(20)
+      .borderRadius(10)
+      .backgroundColor(pin
+        ? (this.selected ? this.theme.colors.primary : this.theme.colors.primaryContainer)
+        : this.theme.colors.primary)
+      .margin({ top: 1 })
   }
 
   @Builder
   delaySlot() {
-    Row() {
+    Button({ type: ButtonType.Capsule }) {
       if (this.testing) {
         LoadingProgress()
           .width(13)
@@ -157,28 +146,28 @@ export struct ProxyNodeCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       } else {
-        Image($r('app.media.ic_bolt'))
-          .width(15)
-          .height(15)
-          .fillColor(this.theme.colors.onSurfaceVariant)
-          .opacity(0.6)
-          .objectFit(ImageFit.Contain)
+        SymbolGlyph($r('sys.symbol.bolt'))
+          .fontSize(16)
+          .fontColor([this.theme.colors.onSurfaceVariant])
       }
     }
-    .height(18)
-    .alignItems(VerticalAlign.Center)
+    .height(26)
+    .constraintSize({ minWidth: 28, maxWidth: '72%' })
+    .padding({ left: 4, right: 4 })
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(Strings.t(K.delayTest) + ' ' + this.name + ' ' + this.delayText())
     .onClick(() => {
       this.onTest(this.name);
     })
   }
 
   build() {
-    Column({ space: 8 }) {
+    Column({ space: 4 }) {
       Row({ space: 4 }) {
         Text(this.name)
           .fontSize(this.theme.scaled(15))
-          .fontWeight(FontWeight.Normal)
-          .fontColor(this.theme.colors.onSurface)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .maxLines(this.isCompact() ? 1 : 2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })

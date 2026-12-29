@@ -15,7 +15,9 @@ import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
+import { ProxyDisplayCache } from './ProxyDisplayCache';
 import { ProxyNodeCard } from './ProxyCard';
+import { HeaderAction } from '../common/HeaderAction';
 import { GroupIcon } from './GroupIcon';
 
 @Component
@@ -26,6 +28,7 @@ export struct ProxiesListView {
   onDefinition: (name: string) => void = () => {
   };
   private store: AppStore = AppStore.get();
+  private display: ProxyDisplayCache = new ProxyDisplayCache();
   private ps: ProxiesState = ensureProxiesState();
   private unsub: (() => void) | null = null;
 
@@ -48,13 +51,7 @@ export struct ProxiesListView {
   // ---- rev-bound getters (read `rev` so ArkUI tracks ProxiesState renders) --
 
   private groupsList(): ProxyGroup[] {
-    if (this.rev < 0) {
-      return [];
-    }
-    if (this.ps.searchText.trim() === '') {
-      return this.ps.groups;
-    }
-    return this.ps.groups.filter((group: ProxyGroup) => this.ps.displayNodes(group).length > 0);
+    return this.display.filteredGroups(this.ps, this.rev);
   }
 
   private pinned(group: string, node: string): boolean {
@@ -62,11 +59,7 @@ export struct ProxiesListView {
   }
 
   private groupNow(name: string): string {
-    if (this.rev < 0) {
-      return '';
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    return g !== null && g.now !== undefined ? g.now : '';
+    return this.display.selected(this.ps, this.rev, name);
   }
 
   private isUnfolded(name: string): boolean {
@@ -74,11 +67,7 @@ export struct ProxiesListView {
   }
 
   private nodesOf(name: string): ProxyNode[] {
-    if (this.rev < 0) {
-      return [];
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    return g !== null ? this.ps.displayNodes(g) : [];
+    return this.display.nodesOf(this.ps, this.rev, name);
   }
 
   private delayOf(name: string, group: string): number {
@@ -122,48 +111,25 @@ export struct ProxiesListView {
 
   @Builder
   groupDelayButton(name: string) {
-    Row() {
-      if (this.isGroupTesting(name)) {
-        LoadingProgress()
-          .width(16)
-          .height(16)
-          .color(this.theme.colors.primary)
-      } else {
-        Image($r('app.media.ic_bolt'))
-          .width(18)
-          .height(18)
-          .fillColor(this.theme.colors.primary)
-          .objectFit(ImageFit.Contain)
+    HeaderAction({
+      symbol: $r('sys.symbol.bolt'),
+      label: Strings.t(K.delayTest),
+      tone: 'accent',
+      buttonSize: 36,
+      busy: this.isGroupTesting(name),
+      onTap: () => {
+        this.ps.testGroup(name);
       }
-    }
-    .width(34)
-    .height(34)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(17)
-    .backgroundColor(this.theme.colors.primaryContainer)
-    .accessibilityText(Strings.t(K.delayTest))
-    .onClick(() => {
-      this.ps.testGroup(name);
     })
   }
 
   @Builder
   groupChevron(name: string) {
-    Row() {
-      Image($r('app.media.ic_chevron_right'))
-        .width(18)
-        .height(18)
-        .fillColor(this.theme.colors.onSurfaceVariant)
-        .objectFit(ImageFit.Contain)
-        .rotate({ angle: this.isUnfolded(name) ? 90 : 0 })
-    }
-    .width(34)
-    .height(34)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(17)
-    .accessibilityText(this.isUnfolded(name) ? Strings.t(K.showLess) : Strings.t(K.showMore))
+    SymbolGlyph(this.isUnfolded(name) ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_forward'))
+      .fontSize(18)
+      .fontColor([this.theme.colors.onSurfaceVariant])
+      .margin({ left: 8, right: 8 })
+      .accessibilityText(this.isUnfolded(name) ? Strings.t(K.showLess) : Strings.t(K.showMore))
   }
 
   build() {
@@ -286,7 +252,7 @@ export struct ProxiesListView {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 14, right: 14, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
+    .padding({ left: 16, right: 16, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }

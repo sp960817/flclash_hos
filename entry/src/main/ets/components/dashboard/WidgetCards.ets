@@ -10,9 +10,10 @@
  * AppStore / feature notification) so a rebuild reads the latest state.
  *
  * Visual tokens follow views/dashboard/style.dart via ./DashboardStyle:
- * card radius 34, padding 20/18, glyph + title header, tone blocks radius 22,
+ * card radius 26, padding 20/18, glyph + title header, tone blocks radius 16,
  * e1 card shadow, onSurface / onSurfaceVariant text roles.
  */
+import { HeaderAction } from '../common/HeaderAction';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
@@ -29,6 +30,7 @@ import {
   DASH_TAB_RADIUS,
   dashAlpha,
   dashBlend,
+  dashBarHeights,
   dashCard,
   dashCardShadow,
   dashOnColor,
@@ -245,24 +247,22 @@ export struct StatusCard {
         Row({ space: 12 }) {
           if (this.hasExitAddress()) {
             Row({ space: 12 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                Circle()
-                  .width(48)
-                  .height(48)
-                  .fill(dashTone2(this.theme))
-                Text(this.flag() !== '' ? this.flag() : '🌐')
-                  .fontSize(this.flag() !== '' ? 28 : 22)
-                if (!this.preview && DashboardState.peek(this.rev)?.outboundLoading) {
-                  LoadingProgress()
-                    .width(28)
-                    .height(28)
-                    .color(this.theme.colors.primary)
+              Button({ type: ButtonType.Circle }) {
+                Stack() {
+                  Text(this.flag() !== '' ? this.flag() : '🌐')
+                    .fontSize(this.flag() !== '' ? 28 : 22)
+                  if (!this.preview && DashboardState.peek(this.rev)?.outboundLoading) {
+                    LoadingProgress()
+                      .width(28)
+                      .height(28)
+                      .color(this.theme.colors.primary)
+                  }
                 }
               }
               .width(48)
               .height(48)
-              .borderRadius(24)
-              .shadow({ radius: 6, color: '#26000000', offsetY: 2 })
+              .padding(0)
+              .backgroundColor(dashTone2(this.theme))
               .accessibilityText(Strings.t(K.retry))
               .onClick(() => {
                 if (!this.preview) {
@@ -347,7 +347,7 @@ export struct StatusCard {
           }
 
           // start / stop button
-          Stack({ alignContent: Alignment.Center }) {
+          Button({ type: ButtonType.Normal }) {
             if (this.busy) {
               LoadingProgress()
                 .width(28)
@@ -357,10 +357,7 @@ export struct StatusCard {
               SymbolGlyph(this.canStop() ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
                 .fontSize(this.canStop() ? 34 : 38)
                 .fontWeight(FontWeight.Medium)
-                // A filled accent button reads best with the system-style white
-                // glyph; the palette's onPrimary can resolve to black for a
-                // bright red seed and makes the control look heavy.
-                .fontColor(['#FFFFFFFF'])
+                .fontColor([this.theme.colors.onPrimary])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
                 .offset({ x: this.canStop() ? 0 : 2, y: 0 })
             }
@@ -369,7 +366,9 @@ export struct StatusCard {
           .height(this.cardStyle === 'bloom' ? 100 : 88)
           .borderRadius(this.cardStyle === 'bloom' ? 34 : 44)
           .backgroundColor(this.theme.colors.primary)
-          .shadow({ radius: 14, color: dashAlpha(this.theme.colors.primary, 0.3), offsetY: 6 })
+          .padding(0)
+          .accessibilityText(Strings.t(this.canStop() ? K.stop : K.start))
+          .shadow({ radius: 8, color: dashAlpha(this.theme.colors.primary, 0.22), offsetY: 3 })
           .onClick(() => {
             this.toggle();
           })
@@ -395,9 +394,9 @@ export struct StatusCard {
     .backgroundColor(dashCard(this.theme))
     .clip(true)
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 
@@ -448,21 +447,6 @@ export struct TrafficCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop rev: number = 0;
-
-  private maxOf(values: number[]): number {
-    let max = 1;
-    for (const v of values) {
-      if (v > max) {
-        max = v;
-      }
-    }
-    return max;
-  }
-
-  private barHeight(v: number, max: number): number {
-    const h: number = v / max * 40;
-    return h < 1.5 ? 1.5 : h;
-  }
 
   private speedValue(v: number): string {
     const text: string = speedText(v);
@@ -532,20 +516,15 @@ export struct TrafficCard {
         .margin({ top: 2 })
 
       Row() {
-        ForEach(history, (v: number, i: number) => {
-          Column() {
-            Blank()
-            Rect()
-              .width('100%')
-              .height(this.barHeight(v, this.maxOf(history)))
-              .fill(up ? dashSeries2(this.theme) : this.theme.colors.primary)
-              .radius(1)
-              .opacity(0.9)
-          }
-          .height(40)
-          .layoutWeight(1)
-          .margin({ left: 0.5, right: 0.5 })
-        }, (v: number, i: number) => (up ? 'u' : 'd') + i.toString() + ':' + v.toString())
+        ForEach(dashBarHeights(history, 40, 1.5), (height: number) => {
+          Rect()
+            .height(height)
+            .layoutWeight(1)
+            .margin({ left: 0.5, right: 0.5 })
+            .fill(up ? dashSeries2(this.theme) : this.theme.colors.primary)
+            .radius(1)
+            .opacity(0.9)
+        }, (height: number, i: number) => i.toString() + ':' + height.toString())
       }
       .width('100%')
       .height(40)
@@ -576,20 +555,13 @@ export struct TrafficCard {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row() {
-          Image($r('app.media.ic_reset'))
-            .width(18)
-            .height(18)
-            .fillColor(this.theme.colors.primary)
-            .objectFit(ImageFit.Contain)
-        }
-        .width(32)
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .accessibilityText(Strings.t(K.reset))
-        .onClick(() => {
-          this.reset();
+        HeaderAction({
+          symbol: $r('sys.symbol.arrow_counterclockwise'),
+          label: Strings.t(K.reset),
+          buttonSize: 36,
+          onTap: () => {
+            this.reset();
+          }
         })
       }
       .width('100%')
@@ -610,9 +582,9 @@ export struct TrafficCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -689,23 +661,26 @@ export struct OutboundModeCard {
 
       Row({ space: 3 }) {
         ForEach(this.modes(), (mode: string, index: number) => {
-          Column({ space: 2 }) {
-            Image(this.glyphOf(mode))
-              .width(18)
-              .height(18)
-              .fillColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
-              .objectFit(ImageFit.Contain)
-            Text(this.labels()[index])
-              .fontSize(this.theme.scaled(12))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .textAlign(TextAlign.Center)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button({ type: ButtonType.Capsule }) {
+            Column({ space: 2 }) {
+              Image(this.glyphOf(mode))
+                .width(18)
+                .height(18)
+                .fillColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
+                .objectFit(ImageFit.Contain)
+              Text(this.labels()[index])
+                .fontSize(this.theme.scaled(12))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.current() === mode ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+                .fontFamily(this.theme.fontFamily)
+                .textAlign(TextAlign.Center)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .justifyContent(FlexAlign.Center)
           }
+          .padding(0)
           .height(48)
-          .justifyContent(FlexAlign.Center)
           .layoutWeight(1)
           .borderRadius(22)
           .backgroundColor(this.current() === mode ? this.theme.colors.primary : '#00000000')
@@ -735,9 +710,9 @@ export struct OutboundModeCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -908,9 +883,9 @@ export struct ProfilesCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -1085,9 +1060,9 @@ export struct ProxyGroupsCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }

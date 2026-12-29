@@ -17,6 +17,7 @@ import { AppStore } from '../../services/AppStore';
 import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
 import { EmptyState } from '../common/EmptyState';
+import { ProxyDisplayCache } from './ProxyDisplayCache';
 import { ProxyNodeCard } from './ProxyCard';
 
 @Component
@@ -29,6 +30,7 @@ export struct ProxiesTabView {
   onDefinition: (name: string) => void = () => {
   };
   private store: AppStore = AppStore.get();
+  private display: ProxyDisplayCache = new ProxyDisplayCache();
   private ps: ProxiesState = ensureProxiesState();
   private unsub: (() => void) | null = null;
 
@@ -63,19 +65,11 @@ export struct ProxiesTabView {
   }
 
   private groupNow(name: string): string {
-    if (this.rev < 0) {
-      return '';
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(name);
-    return g !== null && g.now !== undefined ? g.now : '';
+    return this.display.selected(this.ps, this.rev, name);
   }
 
   private currentNodes(): ProxyNode[] {
-    if (this.rev < 0) {
-      return [];
-    }
-    const g: ProxyGroup | null = this.ps.findGroup(this.ps.activeGroup);
-    return g !== null ? this.ps.displayNodes(g) : [];
+    return this.display.nodesOf(this.ps, this.rev, this.ps.activeGroup);
   }
 
   private hasActive(): boolean {
@@ -119,7 +113,7 @@ export struct ProxiesTabView {
     Scroll() {
       Row({ space: 8 }) {
         ForEach(this.groupsList(), (g: ProxyGroup) => {
-          Row() {
+          Button({ type: ButtonType.Capsule }) {
             Text(g.name)
               .fontSize(this.theme.scaled(15))
               .fontWeight(FontWeight.Medium)
@@ -134,8 +128,6 @@ export struct ProxiesTabView {
           .constraintSize({ minWidth: 64 })
           .padding({ left: 16, right: 16 })
           .borderRadius(20)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
           .backgroundColor(this.chipBg(g.name))
           .onClick(() => {
             this.ps.setActiveGroup(g.name);
