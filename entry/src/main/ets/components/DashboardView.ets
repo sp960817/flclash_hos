@@ -83,21 +83,41 @@ export struct DashboardView {
   private store: AppStore = AppStore.get();
   private unsub: (() => void) | null = null;
   private syncTimer: number = -1;
+  private mounted: boolean = false;
+  private areaVisible: boolean = false;
   private slotsKey: string = '';
 
   aboutToAppear(): void {
     registerWs6Pages();
-    this.unsub = this.store.subscribe(() => {
-      this.scheduleSync();
-    });
-    this.sync();
-    if (DashboardState.peek() !== null) {
-      (DashboardState.peek() as DashboardState).ensureTimer();
-    }
+    this.mounted = true;
     UsageState.ensure().collectNow();
+    this.sync();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.areaVisible = false;
+    this.updateVisibility();
+  }
+
+  // Tabs may retain inactive children. Mounting alone does not mean the
+  // dashboard is on screen. The full-page editor also covers it as a sibling.
+  private updateVisibility(): void {
+    const visible = this.mounted && this.areaVisible && !this.editVisible;
+    const state = DashboardState.peek();
+    if (state !== null) {
+      state.setViewVisible(visible);
+    }
+    if (visible) {
+      if (this.unsub === null) {
+        this.unsub = this.store.subscribe(() => {
+          this.scheduleSync();
+        });
+        state?.ensureTimer();
+        this.sync();
+      }
+      return;
+    }
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -238,7 +258,8 @@ export struct DashboardView {
                 label: Strings.t(K.edit),
                 tone: 'tonal',
                 onTap: () => {
-                this.editVisible = true;
+                  this.editVisible = true;
+                  this.updateVisibility();
                 }
               })
             }
@@ -282,7 +303,7 @@ export struct DashboardView {
         DashboardEditPage({
           onClose: () => {
             this.editVisible = false;
-            this.sync();
+            this.updateVisibility();
           }
         })
       }
@@ -314,5 +335,11 @@ export struct DashboardView {
     .width('100%')
     .height('100%')
     .backgroundColor(dashPage(this.theme))
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
+      if (this.mounted) {
+        this.areaVisible = visible && ratio > 0;
+        this.updateVisibility();
+      }
+    })
   }
 }
