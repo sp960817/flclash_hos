@@ -799,6 +799,11 @@ export class DashboardState extends FeatureState {
     if (this.ticks % MITM_EVERY_TICKS === 0 && this.mitmError !== 'unsupported' && this.visible(WIDGET_MITM_STATUS)) {
       this.refreshMitm();
     }
+    if (this.visible(WIDGET_CURRENT_OUTBOUND) && isEngineRunning(AppStore.get().engineStatus)) {
+      // Refresh the StatusCard's elapsed time on the existing foreground/visible
+      // tick; no additional timer is created and it stops with the dashboard.
+      this.render();
+    }
   }
 }
 

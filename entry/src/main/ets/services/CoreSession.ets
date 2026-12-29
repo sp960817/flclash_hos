@@ -4,7 +4,13 @@
  * The VPN extension process owns the one Concord core whenever the VPN is on.
  * After `concord_listen` succeeds it writes `filesDir/concord-session.json`:
  *
- *     {"socket": "<filesDir>/concord.sock", "token": "<32 lowercase hex>"}
+ *     {"socket": "...", "token": "...", "startedAt": 0, "startedUptimeMs": 0}
+ *
+ * `startedAt` (wall-clock ms) and `startedUptimeMs` (monotonic ms since boot,
+ * including deep sleep) stay 0 until the extension has actually started the
+ * tunnel (`markRunning`). The UI derives the running duration from the
+ * monotonic pair so lock screen, UI restart and wall-clock changes cannot
+ * shrink or reset it; a new session file (new token) starts a new duration.
  *
  * The UI process reads that file and dials the extension's listener with
  * `ConcordCore.connectExternal(socket, token)` instead of starting a second
@@ -19,6 +25,7 @@
  * (`crates/ffi/src/listen.rs`).
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
 
 export const SESSION_FILE_NAME: string = 'concord-session.json';
 export const SOCKET_FILE_NAME: string = 'concord.sock';
@@ -29,6 +36,30 @@ export type CoreRole = 'ui' | 'extension';
 export interface CoreSessionInfo {
   socket: string;
   token: string;
+  /** Wall-clock ms when the tunnel became running; 0 when not marked yet. */
+  startedAt: number;
+  /** Monotonic ms since boot (including deep sleep); 0 when unavailable. */
+  startedUptimeMs: number;
+}
+
+function safeNumber(value: Object | undefined): number {
+  if (typeof value === 'number') {
+    const n: number = value as number;
+    if (isFinite(n) && n > 0) {
+      return Math.floor(n);
+    }
+  }
+  return 0;
+}
+
+/** Monotonic milliseconds since boot (includes deep sleep); 0 when unavailable. */
+export function sessionUptimeMs(): number {
+  try {
+    const ms: number = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
+    return typeof ms === 'number' && isFinite(ms) && ms > 0 ? Math.floor(ms) : 0;
+  } catch (err) {
+    return 0;
+  }
 }
 
 export class CoreSession {
@@ -43,13 +74,19 @@ export class CoreSession {
   }
 
   /** Writes the session file atomically. Returns false when the write failed. */
-  static write(filesDir: string, socketPath: string, token: string): boolean {
+  static write(filesDir: string, socketPath: string, token: string,
+    startedAt: number = 0, startedUptimeMs: number = 0): boolean {
     if (filesDir === '' || socketPath === '' || token === '') {
       return false;
     }
     const target = CoreSession.path(filesDir);
     const tmp = target + '.tmp';
-    const info: CoreSessionInfo = { socket: socketPath, token: token };
+    const info: CoreSessionInfo = {
+      socket: socketPath,
+      token: token,
+      startedAt: safeNumber(startedAt),
+      startedUptimeMs: safeNumber(startedUptimeMs)
+    };
     let text = '';
     try {
       text = JSON.stringify(info);
@@ -110,10 +147,37 @@ export class CoreSession {
       if (socketPath === '' || token === '') {
         return null;
       }
-      return { socket: socketPath, token: token };
+      return {
+        socket: socketPath,
+        token: token,
+        startedAt: safeNumber(parsed['startedAt']),
+        startedUptimeMs: safeNumber(parsed['startedUptimeMs'])
+      };
     } catch (err) {
       return null;
     }
+  }
+
+  /**
+   * Marks the published session as running (first successful tunnel start).
+   * Idempotent: a later call never resets an already recorded start. Returns
+   * false when no session file exists (e.g. teardown already cleared it).
+   */
+  static markRunning(filesDir: string): boolean {
+    const info = CoreSession.read(filesDir);
+    if (info === null) {
+      return false;
+    }
+    if (info.startedAt > 0 || info.startedUptimeMs > 0) {
+      return true;
+    }
+    const wall: number = Date.now();
+    const uptime: number = sessionUptimeMs();
+    if (!(wall > 0) && !(uptime > 0)) {
+      return false;
+    }
+    return CoreSession.write(filesDir, info.socket, info.token,
+      wall > 0 ? wall : 0, uptime > 0 ? uptime : 0);
   }
 
   /** Removes the hand-over file (extension teardown). */

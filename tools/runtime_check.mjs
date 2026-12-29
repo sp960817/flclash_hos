@@ -185,4 +185,68 @@ scopeEvents.length = 0;
 store.notify();
 assert.deepEqual(scopeEvents, ['all', 'proxy', 'traffic', 'logs', 'after'], 'generic notify still fans out');
 offAll(); offProxy(); offTraffic(); offLogs(); offAfterSelf();
-console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify');
+
+// Optional location keepalive: a start that resolves after destroy must release
+// its continuous task and listeners instead of leaving an orphan running.
+const keepSource = readFileSync(new URL('../entry/src/main/ets/services/LocationKeepAlive.ets', import.meta.url), 'utf8')
+  .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '');
+const keepCalls = [];
+const keepStorage = {};
+let keepStartGate;
+const keepContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' } };
+const keepSandbox = {
+  AppStorage: { setOrCreate: (k, v) => { keepStorage[k] = v; } },
+  AppStore: { get: () => ({ vpnActive: true, coreOwner: 'extension', subscribe: () => () => {} }) },
+  SettingsStore: { get: () => ({ getBoolean: () => false, setBoolean: () => {} }) },
+  abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
+  wantAgent: { getWantAgent: async () => 1, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
+  backgroundTaskManager: {
+    ContinuousTaskRequest: class { backgroundTaskModes = []; backgroundTaskSubmodes = []; },
+    BackgroundTaskMode: { MODE_LOCATION: 1 },
+    BackgroundTaskSubmode: { SUBMODE_NORMAL_NOTIFICATION: 1 },
+    on: () => keepCalls.push('cancelOn'),
+    off: () => keepCalls.push('cancelOff'),
+    startBackgroundRunning: () => { keepCalls.push('start'); return keepStartGate.promise; },
+    stopBackgroundRunning: (_ctx, id) => { keepCalls.push('stop:' + (id === undefined ? 'ctx' : id)); return Promise.resolve(); }
+  },
+  geoLocationManager: {
+    isLocationEnabled: () => true,
+    on: () => keepCalls.push('locOn'),
+    off: () => keepCalls.push('locOff'),
+    PowerConsumptionScenario: { LOW_POWER_CONSUMPTION: 1 }
+  },
+  canIUse: () => true
+};
+const keep = runInNewContext(stripTypeScriptTypes(keepSource) + '\nlocationKeepAlive', keepSandbox);
+keep.bind(keepContext);
+keep.setForeground(true);
+keepStartGate = Promise.withResolvers();
+const enabling = keep.toggle(true);
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'task start in flight');
+keep.destroy();
+keepStartGate.resolve({ continuousTaskId: 7 });
+await enabling;
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:7'],
+  'destroy during pending start releases task and listeners');
+assert.equal(keep.task, undefined);
+assert.equal(keep.owner, undefined);
+
+keepCalls.length = 0;
+keep.bind({ ...keepContext });
+keep.setForeground(true);
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 9 }) };
+await keep.toggle(true);
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'keepalive starts after toggle');
+assert.equal(keep.task, 9);
+keep.destroy();
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:9'],
+  'destroy releases the active task');
+assert.equal(keep.task, undefined);
+console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive cleanup');

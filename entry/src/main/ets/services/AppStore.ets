@@ -27,7 +27,8 @@ import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
 import { SettingsStore } from './SettingsStore';
-import { CoreRole, CoreSession, SESSION_FILE_NAME } from './CoreSession';
+import { CoreRole, CoreSession, CoreSessionInfo, SESSION_FILE_NAME, sessionUptimeMs } from './CoreSession';
+import { computeSessionElapsedMs } from './models/DashboardModels';
 import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
   AppSettings,
@@ -190,6 +191,9 @@ export class AppStore {
   lastWarnings: WarningInfo[] = [];
   lastApplyError: string = '';
   vpnActive: boolean = false;
+  /** Start stamps of the active extension session (0 = unknown / not running). */
+  sessionStartedAt: number = 0;
+  sessionStartedUptimeMs: number = 0;
   initDone: boolean = false;
 
   private listeners: StoreSubscription[] = [];
@@ -331,6 +335,35 @@ export class AppStore {
     if (this.sessionAttempts > 0 && this.ownerTimer !== -1) {
       this.requestOwnerSync('init-retry');
     }
+  }
+
+  /**
+   * Running duration of the active extension VPN session in ms, or -1 when
+   * the session is not attached or has no trusted start stamp yet.
+   */
+  sessionElapsedMs(): number {
+    if (this.role !== 'ui' || this.coreOwner !== 'extension' || !this.vpnActive) {
+      return -1;
+    }
+    if (this.sessionStartedAt <= 0 && this.sessionStartedUptimeMs <= 0) {
+      return -1;
+    }
+    return computeSessionElapsedMs(this.sessionStartedAt, this.sessionStartedUptimeMs,
+      Date.now(), sessionUptimeMs());
+  }
+
+  /** Mirrors the published session's start stamps into the UI state. */
+  private applySessionTiming(session: CoreSessionInfo | null): boolean {
+    const rawAt: number = session !== null ? session.startedAt : 0;
+    const rawUp: number = session !== null ? session.startedUptimeMs : 0;
+    const at: number = typeof rawAt === 'number' && isFinite(rawAt) && rawAt > 0 ? Math.floor(rawAt) : 0;
+    const up: number = typeof rawUp === 'number' && isFinite(rawUp) && rawUp > 0 ? Math.floor(rawUp) : 0;
+    if (at === this.sessionStartedAt && up === this.sessionStartedUptimeMs) {
+      return false;
+    }
+    this.sessionStartedAt = at;
+    this.sessionStartedUptimeMs = up;
+    return true;
   }
 
   private async tryStartLocalCore(publishSession: boolean): Promise<boolean> {
@@ -528,8 +561,12 @@ export class AppStore {
       const session = CoreSession.read(this.filesDir);
       if (session !== null) {
         const key = CoreSession.key(session);
+        const timingChanged = key !== this.stoppedSessionKey ? this.applySessionTiming(session) : false;
         if (this.core.isExternalConnected()) {
           if (key === this.sessionAttemptKey && key !== this.stoppedSessionKey) {
+            if (timingChanged) {
+              this.notify('core');
+            }
             return;
           }
           // The socket path is reused. A new token means a new process,
@@ -589,6 +626,7 @@ export class AppStore {
           this.sessionAttempts = 0;
           this.coreOwner = 'extension';
           this.vpnActive = true;
+          this.applySessionTiming(CoreSession.read(this.filesDir));
           this.notify('core');
           return;
         }
@@ -600,11 +638,14 @@ export class AppStore {
       // No session file: VPN is off (or the extension is tearing down).
       this.sessionAttemptKey = '';
       this.sessionAttempts = 0;
+      const timingCleared = this.applySessionTiming(null);
       if (this.core.isExternalActive()) {
         this.log('syncCoreOwner: no session file, closing external session');
         this.core.closeExternal();
         this.vpnActive = false;
         this.coreOwner = 'none';
+        this.notify('core');
+      } else if (timingCleared) {
         this.notify('core');
       }
       if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
@@ -641,6 +682,7 @@ export class AppStore {
     this.vpnActive = false;
     this.engineStatus = null;
     this.lastEngineState = '';
+    this.applySessionTiming(null);
     this.notify('core');
     this.log('onVpnStopRequested: vpnActive=false, engineStatus cleared');
   }
@@ -735,6 +777,8 @@ export class AppStore {
       this.traffic = { up: 0, down: 0, totalUp: 0, totalDown: 0, ts: 0 };
       this.trafficHistoryUp = [];
       this.trafficHistoryDown = [];
+      this.sessionStartedAt = 0;
+      this.sessionStartedUptimeMs = 0;
     }
     if (previous === 'connected' && state !== 'connected') {
       this.features.forEach((feature: FeatureState) => {
@@ -750,8 +794,10 @@ export class AppStore {
         }
         this.coreOwner = 'extension';
         this.vpnActive = true;
+        this.applySessionTiming(CoreSession.read(this.filesDir));
       } else if (this.core.isLocalActive()) {
         this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
+        this.applySessionTiming(null);
       }
       this.notify('core');
       if (this.role !== 'extension') {

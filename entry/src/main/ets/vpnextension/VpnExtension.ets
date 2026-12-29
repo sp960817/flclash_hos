@@ -271,6 +271,11 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     if (this.destroyed) {
       return;
     }
+    // Stamp the published session once the tunnel is actually running; the UI
+    // derives the uptime from it and from the monotonic boot clock.
+    if (!CoreSession.markRunning(this.context.filesDir)) {
+      hilog.warn(DOMAIN, TAG, 'session start time not persisted');
+    }
     this.store.vpnActive = true;
     this.store.notify();
     hilog.info(DOMAIN, TAG, 'tunnel + core running');

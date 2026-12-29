@@ -19,7 +19,7 @@ import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
 import { cardStore, DashboardState } from '../../services/state/DashboardState';
 import { ProfilesState } from '../../services/state/ProfilesState';
-import { flagEmoji, groupCount, speedText, trafficText } from '../../services/models/DashboardModels';
+import { flagEmoji, formatRunTime, groupCount, speedText, trafficText } from '../../services/models/DashboardModels';
 import { ProfileItem, ProxyGroup, ProxyNode } from '../../services/Models';
 import { isEngineRunning } from '../../services/models/CoreModels';
 import { VpnManager } from '../../services/VpnManager';
@@ -127,6 +127,19 @@ export struct StatusCard {
       return Strings.t(K.running);
     }
     return Strings.t(this.canStop() ? K.connecting : K.notRunning);
+  }
+
+  /** Localized running duration bound to the active VPN session; '' when unknown. */
+  private uptimeText(): string {
+    if (this.preview || !this.running()) {
+      return '';
+    }
+    const store: AppStore = cardStore(this.rev);
+    const ms: number = store.sessionElapsedMs();
+    if (ms < 0) {
+      return '';
+    }
+    return Strings.t(K.runTime) + ' ' + formatRunTime(ms);
   }
 
   private modeLabel(): string {
@@ -242,6 +255,17 @@ export struct StatusCard {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+
+        if (this.uptimeText() !== '') {
+          Text(this.uptimeText())
+            .fontSize(this.theme.scaled(12))
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 6 })
+        }
 
         // body: exit address / runtime info + start button
         Row({ space: 12 }) {

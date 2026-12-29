@@ -14,6 +14,7 @@ const delays = () => [...timers.values()].map(t => t.ms).sort((a,b) => a-b);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const store = {role:'ui', coreState:'connected', filesDir:'', route:null, profiles:[], connectionInfos:[]};
 let renders = 0, released = 0, closes = 0, diskFull = false;
+let running = false;
 const renderTopics = [];
 const sinks = {};
 const listen = name => fn => {
@@ -32,7 +33,7 @@ const rpc = {};
 const mocks = {
   fs, setTimeout:schedule, setInterval:schedule, clearTimeout:cancel, clearInterval:cancel,
   AppStore:{get:()=>store}, FeatureState:class {}, ProfilesMetaFile:class {},
-  ProbeApi:class {}, probeApi:()=>({}), isEngineRunning:()=>false,
+  ProbeApi:class {}, probeApi:()=>({}), isEngineRunning:()=>running,
   DEFAULT_DASHBOARD_SLOTS:[], WIDGET_MEMORY_INFO:'memory', WIDGET_CONNECTION_STATS:'connections',
   WIDGET_INTRANET_IP:'ip', WIDGET_MITM_STATUS:'mitm', WIDGET_SERVICE_STATUS:'services',
   WIDGET_TAILNET_STATUS:'mesh', WIDGET_CURRENT_OUTBOUND:'outbound',
@@ -61,6 +62,19 @@ await flush();
 assert.deepEqual(delays(), [2000]);
 dash.tick();
 assert.equal(stats, 1); // initial snapshot only when both cards are absent
+const idleRenders = renders;
+running = true;
+store.engineStatus = {state: 'running'};
+dash.slots = ['outbound'];
+dash.lastRouteKey = 'running';
+dash.tick();
+assert.equal(renders, idleRenders + 1, 'running StatusCard refreshes uptime on existing tick');
+running = false;
+store.engineStatus = {state: 'stopped'};
+dash.lastRouteKey = '';
+const afterRunRenders = renders;
+dash.tick();
+assert.equal(renders, afterRunRenders, 'idle StatusCard does not force redraw');
 dash.slots = ['memory'];
 dash.tick();
 await flush();

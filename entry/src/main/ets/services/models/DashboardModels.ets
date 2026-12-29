@@ -118,6 +118,41 @@ export function normalizeSlots(input: string[]): string[] {
   return out;
 }
 
+/**
+ * Running duration of a VPN session in milliseconds, or -1 when unknown/stale.
+ *
+ * Prefers the monotonic boot clock (`startedUptimeMs`), which includes deep
+ * sleep and ignores wall-clock jumps. If the stored uptime is ahead of the
+ * current boot clock the device rebooted: the old session cannot be live, so
+ * -1 (never fall back to wall time for that case). Wall time is a bounded,
+ * non-negative fallback only for sessions without a monotonic stamp.
+ */
+export function computeSessionElapsedMs(startedAt: number, startedUptimeMs: number,
+  wallNow: number, uptimeNow: number): number {
+  const hasStartUptime = isFinite(startedUptimeMs) && startedUptimeMs > 0;
+  const hasUptime = isFinite(uptimeNow) && uptimeNow > 0;
+  if (hasStartUptime && hasUptime) {
+    if (uptimeNow < startedUptimeMs) {
+      return -1;
+    }
+    return Math.floor(uptimeNow - startedUptimeMs);
+  }
+  if (isFinite(startedAt) && startedAt > 0 && isFinite(wallNow) && wallNow >= startedAt) {
+    return Math.floor(wallNow - startedAt);
+  }
+  return -1;
+}
+
+/** Formats elapsed milliseconds as HH:MM:SS (hours do not wrap at 24). */
+export function formatRunTime(ms: number): string {
+  const total: number = isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const hours: number = Math.floor(total / 3600);
+  const minutes: number = Math.floor((total % 3600) / 60);
+  const seconds: number = total % 60;
+  const pad = (value: number): string => value < 10 ? '0' + value.toString() : value.toString();
+  return pad(hours) + ':' + pad(minutes) + ':' + pad(seconds);
+}
+
 // ---------------------------------------------------------------------------
 // probe.outboundIp → OutboundIp (schema $defs/OutboundIp)
 // ---------------------------------------------------------------------------

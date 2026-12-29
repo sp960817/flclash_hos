@@ -10,6 +10,23 @@ const moduleUrl = ts => 'data:text/javascript;base64,' +
 const core = moduleUrl(source('services/models/CoreModels'));
 const models = moduleUrl(source('services/models/DashboardModels').replace('./CoreModels', core));
 const M = await import(models);
+// Running-duration math: monotonic clock wins over wall-clock jumps, rebooted
+// or unmarked sessions stay unknown, hours do not wrap across days.
+assert.equal(M.computeSessionElapsedMs(90000, 4000, 90000, 5000), 1000);
+assert.equal(M.computeSessionElapsedMs(90000, 4000, 1000, 5000), 1000, 'wall clock rollback ignored');
+assert.equal(M.computeSessionElapsedMs(90000, 4000, 99999999, 5000), 1000, 'wall clock jump ignored');
+assert.equal(M.computeSessionElapsedMs(1, 4000, 100000, 4000 + 86400000 + 3723000), 90123000, 'deep sleep/cross-day');
+assert.equal(M.computeSessionElapsedMs(1, 4000, 99999999, 1000), -1, 'rebooted stale session');
+assert.equal(M.computeSessionElapsedMs(1000, 0, 5000, 9000), 4000, 'legacy wall fallback');
+assert.equal(M.computeSessionElapsedMs(5000, 0, 1000, 9000), -1, 'legacy clock rollback');
+assert.equal(M.computeSessionElapsedMs(0, 0, 5000, 9000), -1, 'old session without stamp');
+assert.equal(M.computeSessionElapsedMs(-1, NaN, 5000, 9000), -1, 'malformed stamps');
+assert.equal(M.formatRunTime(0), '00:00:00');
+assert.equal(M.formatRunTime(-5), '00:00:00');
+assert.equal(M.formatRunTime(NaN), '00:00:00');
+assert.equal(M.formatRunTime(3723000), '01:02:03');
+assert.equal(M.formatRunTime(90000000), '25:00:00', 'hours do not wrap at 24h');
+assert.equal(M.formatRunTime(360000000), '100:00:00');
 const state = source('services/state/DashboardState');
 const dependencies = `
 import {isEngineRunning,parseMeshStatus} from '${core}';
@@ -196,12 +213,15 @@ console.log('PASS offline, A → B failure retains A, shows B error, external cl
 
 const status = source('components/dashboard/WidgetCards').split('export struct StatusCard')[1];
 const statusMethods = status.slice(status.indexOf('  private running()'), status.indexOf('  build()'));
+assert.match(status, /if \(this\.uptimeText\(\) !== ''\) \{[\s\S]*?Text\(this\.uptimeText\(\)\)/, 'uptime rendered in StatusCard');
 const {Status,vpn} = await import(moduleUrl(`
   import {isEngineRunning} from '${core}';
-  export const vpn = {vpnActive:true,engineStatus:{state:'initialized'},notify(){},actions:[]};
+  import {formatRunTime} from '${models}';
+  export const vpn = {vpnActive:true,engineStatus:{state:'initialized'},notify(){},actions:[],
+    sessionElapsedMs(){return vpn.elapsed;},elapsed:4000};
   const VpnManager = {async start(){vpn.actions.push('start')},async stop(){vpn.actions.push('stop')}};
   const cardStore = ()=>vpn, DashboardState = {peek:()=>({statusCardExitAddress:true})};
-  const K = {running:'running',connecting:'connecting',notRunning:'idle'}, Strings = {t:key=>key};
+  const K = {running:'running',connecting:'connecting',notRunning:'idle',runTime:'runTime'}, Strings = {t:key=>key};
   export class Status {
     theme={colors:{warning:'amber',success:'green',onSurfaceVariant:'grey',surfaceContainerHigh:'neutral'}};
     ${statusMethods}
@@ -220,10 +240,20 @@ assert.match(toggleButton,/\.onClick\(\(\) => \{\s*this\.toggle\(\);\s*\}\)/);
 statusCard.toggle();
 await flush();
 assert.deepEqual(vpn.actions,['stop']);
+assert.equal(statusCard.uptimeText(),'', 'hidden when not running');
 vpn.engineStatus.state='running';
 assert.equal(statusCard.statusLabel(),'running');
 assert.equal(statusCard.chipColor(),'green');
 assert.equal(statusCard.hasExitAddress(),true);
+assert.equal(statusCard.uptimeText(),'runTime 00:00:04', 'localized label and HH:MM:SS');
+vpn.elapsed = 3723000;
+assert.equal(statusCard.uptimeText(),'runTime 01:02:03');
+vpn.elapsed = -1;
+assert.equal(statusCard.uptimeText(),'', 'unknown/stale session hides uptime');
+vpn.elapsed = 4000;
+statusCard.preview = true;
+assert.equal(statusCard.uptimeText(),'', 'preview has no live uptime');
+statusCard.preview = false;
 vpn.vpnActive=false;
 assert.equal(statusCard.canStop(),true);
 vpn.engineStatus.state='stopped';

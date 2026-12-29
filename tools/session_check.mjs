@@ -18,15 +18,26 @@ const settings = {
   getNumber: (_, fallback) => fallback, getString: (_, fallback) => fallback
 };
 let now = 100000;
+let uptimeNow = 5000;
+let startAt = 90000;
+let startUptime = 4000;
 const kit = {
   Date: { now: () => now }, fs: { accessSync: () => true },
+  sessionUptimeMs: () => uptimeNow,
+  computeSessionElapsedMs: (startedAt, startedUptimeMs, wallNow, uptimeNow) => {
+    if (startedUptimeMs > 0 && uptimeNow > 0) {
+      return uptimeNow < startedUptimeMs ? -1 : Math.floor(uptimeNow - startedUptimeMs);
+    }
+    if (startedAt > 0 && wallNow >= startedAt) return Math.floor(wallNow - startedAt);
+    return -1;
+  },
   SettingsStore: { get: () => settings }, FeatureState: class {}, DEFAULT_DELAY_TEST_TIMEOUT: 5000,
   ConcordCore: { get: () => core },
   CoreSession: {
     socketPath: () => dir + '/concord.sock',
-    read: () => token ? { socket: dir + '/concord.sock', token } : null,
+    read: () => token ? { socket: dir + '/concord.sock', token, startedAt: startAt, startedUptimeMs: startUptime } : null,
     key: info => info?.token ?? '',
-    clear: noop, clearSocket: noop
+    clear: noop, clearSocket: noop, markRunning: () => true
   },
   emptyProxyGroups: () => ({}), hilog: { info: noop, warn: noop, error: noop },
   VpnExtensionAbility: class { context = { filesDir: dir }; },
@@ -84,6 +95,18 @@ await store.syncCoreOwner();
 await tick();
 assert.equal(store.coreOwner, 'extension');
 assert.equal(store.general.token, 'a');
+assert.equal(store.sessionStartedAt, 90000);
+assert.equal(store.sessionStartedUptimeMs, 4000);
+assert.equal(store.sessionElapsedMs(), 1000);
+const wallBefore = now;
+now = 50;
+assert.equal(store.sessionElapsedMs(), 1000, 'wall-clock rollback ignored');
+now = wallBefore;
+uptimeNow = 5000 + 86400000;
+assert.equal(store.sessionElapsedMs(), 86401000, 'deep sleep and cross-day elapsed');
+uptimeNow = 1000;
+assert.equal(store.sessionElapsedMs(), -1, 'rebooted stale session is unknown');
+uptimeNow = 5000;
 assert.deepEqual(traffic.at(-1), [1000, false, false], 'default counts all traffic');
 kit.AppStore = { get: () => store };
 const Settings = load('services/state/SettingsState', 'SettingsState');
@@ -125,6 +148,9 @@ gate.resolve(true);
 await pending;
 await store.syncCoreOwner();
 assert.equal(store.vpnActive, false, 'stop beats pending dial');
+assert.equal(store.sessionStartedAt, 0, 'stop clears session start');
+assert.equal(store.sessionStartedUptimeMs, 0);
+assert.equal(store.sessionElapsedMs(), -1);
 assert.equal(store.general, null);
 assert.equal(dials.filter(t => t === 'c').length, 1);
 gate = null;
@@ -143,6 +169,8 @@ await stopping;
 assert.equal(store.vpnActive, true, 'late stop acknowledgement cannot retire a replacement');
 core.set('disconnected');
 assert.equal(store.coreOwner, 'none');
+assert.equal(store.sessionStartedAt, 0, 'disconnect clears session start');
+assert.equal(store.sessionStartedUptimeMs, 0);
 const offlineCount = traffic.length;
 state.setOnlyStatisticsProxy(true);
 assert.deepEqual(traffic.slice(offlineCount), ['traffic'], 'offline change removes old definition');
@@ -244,6 +272,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   kit.native.clearProtectCallback = () => calls.push('clearCallback');
   kit.CoreSession.clear = () => calls.push('clearSession');
   kit.CoreSession.clearSocket = () => calls.push('clearSocket');
+  kit.CoreSession.markRunning = () => { calls.push('markRunning'); return true; };
   core.tunStart = async () => calls.push('tun');
   core.engineStart = async () => calls.push('engine');
   core.tunStop = async () => calls.push('tunStop');
@@ -271,7 +300,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     assert.deepEqual(calls, [...before, 'clearCallback', ...cleanup, 'destroy', 'coreStop', ...(fail ? ['stop'] : [])], mode);
     assert.equal(extensionStore.vpnActive, false);
   } else {
-    assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'engine'], mode);
+    assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'engine', 'markRunning'], mode);
     assert.equal(extensionStore.vpnActive, true);
     calls.length = 0;
     vpn.onDestroy();
@@ -312,4 +341,54 @@ gate = null;
 await retry.syncCoreOwner();
 assert.equal(localStarts, 1, 'no additional local listener over a present socket');
 assert.equal(retry.vpnActive, true);
-console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs');
+
+// CoreSession file: running stamp survives re-read, legacy files load safely, markRunning is idempotent.
+const files = new Map();
+let fsClock = 700000;
+let bootClock = 123456;
+const memFs = {
+  OpenMode: { CREATE: 1, TRUNC: 2, WRITE_ONLY: 4 },
+  accessSync: p => files.has(p),
+  unlinkSync: p => files.delete(p),
+  openSync: p => ({ fd: p }),
+  writeSync: (fd, text) => files.set(fd, text),
+  closeSync: () => {},
+  renameSync: (a, b) => { files.set(b, files.get(a)); files.delete(a); },
+  readTextSync: p => files.get(p) ?? ''
+};
+const sessionModule = runInNewContext(stripTypeScriptTypes(
+  readFileSync(new URL('../entry/src/main/ets/services/CoreSession.ets', import.meta.url), 'utf8')
+    .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '')
+) + '\n({ CoreSession, sessionUptimeMs })', {
+  fs: memFs,
+  Date: { now: () => fsClock },
+  systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: () => bootClock }
+});
+const CS = sessionModule.CoreSession;
+const sdir = '/sandbox';
+const token32 = '0123456789abcdef0123456789abcdef';
+assert.equal(CS.write(sdir, '/sandbox/concord.sock', token32), true);
+let info = CS.read(sdir);
+assert.equal(info.startedAt, 0);
+assert.equal(info.startedUptimeMs, 0);
+assert.equal(CS.markRunning(sdir), true);
+info = CS.read(sdir);
+assert.equal(info.token, token32);
+assert.equal(info.socket, '/sandbox/concord.sock');
+assert.equal(info.startedAt, 700000);
+assert.equal(info.startedUptimeMs, 123456);
+fsClock += 9999;
+bootClock += 999999;
+assert.equal(CS.markRunning(sdir), true);
+info = CS.read(sdir);
+assert.equal(info.startedAt, 700000, 'markRunning never resets an existing start');
+assert.equal(info.startedUptimeMs, 123456);
+assert.equal(CS.markRunning('/missing'), false);
+assert.equal(sessionModule.sessionUptimeMs(), 123456 + 999999);
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/concord.sock', token: 'legacy' }));
+info = CS.read(sdir);
+assert.equal(info.startedAt, 0, 'legacy session without stamp stays unknown');
+assert.equal(info.startedUptimeMs, 0);
+files.set('/sandbox/concord-session.json', 'not json');
+assert.equal(CS.read(sdir), null);
+console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs, CoreSession timing');

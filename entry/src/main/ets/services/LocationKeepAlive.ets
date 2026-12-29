@@ -156,6 +156,21 @@ class LocationKeepAlive {
       request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
       request.wantAgent = agent;
       const info = await backgroundTaskManager.startBackgroundRunning(context, request);
+      if (!this.foreground || !this.enabled || !this.vpn || context !== this.context) {
+        // Stop/destroy/disable raced with the system call: release the task
+        // instead of leaving an orphaned continuous task behind.
+        this.unsubscribeLocation();
+        try {
+          if (info.continuousTaskId !== undefined) {
+            await backgroundTaskManager.stopBackgroundRunning(context, info.continuousTaskId);
+          } else {
+            await backgroundTaskManager.stopBackgroundRunning(context);
+          }
+        } catch (stopErr) {
+          // best effort; cancellation listener already detached
+        }
+        return;
+      }
       this.owner = context;
       this.task = info.continuousTaskId;
       if (this.task === undefined) {
