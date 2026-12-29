@@ -91,6 +91,13 @@ export class OverrideState extends FeatureState {
     }
   }
 
+  dispose(): void {
+    this.host = null;
+    if (OverrideState.inst === this) {
+      OverrideState.inst = null;
+    }
+  }
+
   private render(): void {
     if (this.host !== null) {
       this.host.requestRender();
@@ -172,8 +179,11 @@ export class OverrideState extends FeatureState {
       payload['globalUa'] = this.globalUaValue;
       payload['userAgents'] = this.userAgentsValue;
       const file = fs.openSync(this.path(), fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-      fs.writeSync(file.fd, JSON.stringify(payload));
-      fs.closeSync(file);
+      try {
+        fs.writeSync(file.fd, JSON.stringify(payload));
+      } finally {
+        fs.closeSync(file);
+      }
     } catch (err) {
       // best effort; values stay in memory
     }

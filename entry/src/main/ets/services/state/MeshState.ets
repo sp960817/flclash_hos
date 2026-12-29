@@ -33,10 +33,14 @@ const LOGIN_LINK_TIMEOUT_MS: number = 35000;
 export class MeshState extends FeatureState {
   readonly key: string = 'mesh';
 
+  private offMesh: (() => void) | null = null;
   private host: FeatureHost | null = null;
   private loginPoll: number = -1;
   private loginTimer: number = -1;
 
+  private foreground: boolean = true;
+  private ownCache: MeshPeerInfo | null = null;
+  private peersCache: MeshPeerInfo[] | null = null;
   private generation: number = 0;
   private opening: Promise<boolean> | null = null;
   private readId: number = 0;
@@ -95,7 +99,7 @@ export class MeshState extends FeatureState {
   attach(host: FeatureHost): void {
     this.host = host;
     this.settings = TailscaleSettings.load();
-    host.core.onMesh((status: MeshStatus) => {
+    this.offMesh = host.core.onMesh((status: MeshStatus) => {
       if (this.isLive() && (status.network === MeshApi.NETWORK || status.network === '')) {
         this.eventId++;
         this.onStatus(status);
@@ -125,6 +129,8 @@ export class MeshState extends FeatureState {
     this.readId++;
     this.opening = null;
     this.status = null;
+    this.ownCache = null;
+    this.peersCache = null;
     AppStore.get().meshStatus = null;
     this.watchError = '';
     this.loginPending = false;
@@ -138,6 +144,8 @@ export class MeshState extends FeatureState {
   }
 
   dispose(): void {
+    this.offMesh?.();
+    this.offMesh = null;
     this.host = null;
     this.onCoreDisconnected();
   }
@@ -145,11 +153,14 @@ export class MeshState extends FeatureState {
   // ---- derived views ------------------------------------------------------
 
   ownPeer(): MeshPeerInfo | null {
-    return this.status !== null ? parseOwnPeer(this.status.own) : null;
+    return this.ownCache;
   }
 
   peers(): MeshPeerInfo[] {
-    return this.status !== null ? parsePeerList(this.status.peers) : [];
+    if (this.peersCache === null) {
+      this.peersCache = this.status !== null ? parsePeerList(this.status.peers) : [];
+    }
+    return this.peersCache.slice();
   }
 
   displayName(peer: MeshPeerInfo): string {
@@ -176,6 +187,8 @@ export class MeshState extends FeatureState {
   private onStatus(status: MeshStatus): void {
     const fetching = this.status !== null && this.status.login.state === 'fetching';
     this.status = status;
+    this.ownCache = parseOwnPeer(status.own);
+    this.peersCache = null;
     AppStore.get().meshStatus = status;
     if (status.state !== 'needsLogin' || status.login.state === 'ready' || status.login.state === 'failed') {
       this.loginPending = false;
@@ -460,6 +473,9 @@ export class MeshState extends FeatureState {
   // Some cores send fetching, but no terminal login event. Read until ready,
   // failed or the bounded link timeout, with at most one fallback read in flight.
   private scheduleLoginPoll(): void {
+    if (!this.foreground) {
+      return;
+    }
     this.loginPoll = setTimeout(async () => {
       const poll = this.loginPoll;
       await this.refresh();
@@ -481,6 +497,16 @@ export class MeshState extends FeatureState {
         this.render();
       }
     }, LOGIN_LINK_TIMEOUT_MS);
+  }
+
+  onForegroundChanged(active: boolean): void {
+    this.foreground = active;
+    if (!active && this.loginPoll >= 0) {
+      clearTimeout(this.loginPoll);
+      this.loginPoll = -1;
+    } else if (active && this.loginPending && this.isLive() && this.loginPoll < 0) {
+      this.scheduleLoginPoll();
+    }
   }
 
   private clearLoginTimer(): void {

@@ -36,6 +36,8 @@ import {
   OutboundIpResult,
   parseIpInfo,
   ServiceCheck,
+  WIDGET_CONNECTION_STATS,
+  WIDGET_MEMORY_INFO,
   WIDGET_CURRENT_OUTBOUND,
   WIDGET_INTRANET_IP,
   WIDGET_MITM_STATUS,
@@ -135,6 +137,9 @@ export class DashboardState extends FeatureState {
   private host: FeatureHost | null = null;
   private api: ProbeApi = probeApi();
   private timerId: number = -1;
+  private foreground: boolean = true;
+  private pendingConnect: boolean = false;
+  private viewVisible: boolean = true;
   private ticks: number = 0;
   private busyOutbound: boolean = false;
   private busyServices: boolean = false;
@@ -151,12 +156,45 @@ export class DashboardState extends FeatureState {
     this.host = host;
     this.api = new ProbeApi(host.core);
     this.ensureLoaded();
-    this.ensureTimer();
   }
 
-  /** Restarts the sampling timer if a previous view disposed it. */
+  onForegroundChanged(active: boolean): void {
+    this.foreground = active;
+    this.syncSampling();
+  }
+
+  setViewVisible(visible: boolean): void {
+    this.viewVisible = visible;
+    this.syncSampling();
+  }
+
+  private syncSampling(): void {
+    if (!this.foreground || !this.viewVisible || this.host === null || !this.coreConnected()) {
+      this.stopTimer();
+    } else if (this.pendingConnect) {
+      this.onCoreConnected();
+    } else if (this.timerId < 0) {
+      this.ensureTimer();
+      this.tick();
+      if (this.visible(WIDGET_INTRANET_IP) && Date.now() - this.localIpAt >= NET_EVERY_TICKS * TICK_MS) {
+        this.refreshLocalIp();
+      }
+    }
+  }
+
+  private stopTimer(): void {
+    if (this.timerId >= 0) {
+      clearInterval(this.timerId);
+      this.timerId = -1;
+    }
+  }
+
+  private needsStats(): boolean {
+    return this.visible(WIDGET_MEMORY_INFO) || this.visible(WIDGET_CONNECTION_STATS);
+  }
+
   ensureTimer(): void {
-    if (this.timerId < 0) {
+    if (this.timerId < 0 && this.foreground && this.viewVisible && this.host !== null && this.coreConnected()) {
       this.timerId = setInterval(() => {
         this.tick();
       }, TICK_MS);
@@ -165,9 +203,16 @@ export class DashboardState extends FeatureState {
 
   onCoreConnected(): void {
     this.ensureLoaded();
+    this.pendingConnect = !this.foreground || !this.viewVisible;
+    if (this.pendingConnect) {
+      return;
+    }
+    this.ensureTimer();
     this.lastRouteKey = this.routeKey();
     this.sampleStats();
-    this.refreshLocalIp();
+    if (this.visible(WIDGET_INTRANET_IP)) {
+      this.refreshLocalIp();
+    }
     if (this.statusCardExitAddress && this.running()) {
       this.refreshOutbound(true);
     }
@@ -196,6 +241,8 @@ export class DashboardState extends FeatureState {
   }
 
   onCoreDisconnected(): void {
+    this.stopTimer();
+    this.lastRouteKey = '';
     this.session++;
     this.invalidateOutbound();
     this.busyServices = false;
@@ -219,9 +266,8 @@ export class DashboardState extends FeatureState {
   }
 
   dispose(): void {
-    if (this.timerId >= 0) {
-      clearInterval(this.timerId);
-      this.timerId = -1;
+    if (DashboardState.instance === this) {
+      DashboardState.instance = null;
     }
     this.host = null;
     this.onCoreDisconnected();
@@ -282,8 +328,11 @@ export class DashboardState extends FeatureState {
     prefs.hideIp = this.hideIp;
     try {
       const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-      fs.writeSync(file.fd, JSON.stringify(prefs));
-      fs.closeSync(file);
+      try {
+        fs.writeSync(file.fd, JSON.stringify(prefs));
+      } finally {
+        fs.closeSync(file);
+      }
     } catch (err) {
       // best effort: layout stays in memory for this session
     }
@@ -378,7 +427,9 @@ export class DashboardState extends FeatureState {
 
   private onLayoutChanged(id: string): void {
     // A card just added fetches its own data once.
-    if (id === WIDGET_SERVICE_STATUS) {
+    if (id === WIDGET_MEMORY_INFO || id === WIDGET_CONNECTION_STATS) {
+      this.sampleStats();
+    } else if (id === WIDGET_SERVICE_STATUS) {
       this.refreshServices();
     } else if (id === WIDGET_TAILNET_STATUS) {
       this.refreshMesh();
@@ -539,7 +590,7 @@ export class DashboardState extends FeatureState {
     this.busyServices = false;
     this.servicesLoading = false;
     // Coalesce route changes during a batch into one follow-up probe.
-    if (route !== this.lastRouteKey && this.visible(WIDGET_SERVICE_STATUS)) {
+    if (this.foreground && this.viewVisible && route !== this.lastRouteKey && this.visible(WIDGET_SERVICE_STATUS)) {
       this.refreshServices();
     } else {
       this.render();
@@ -660,11 +711,14 @@ export class DashboardState extends FeatureState {
     } catch (err) {
       // no permission / no network: leave empty
     }
+    const changed = this.localIps.join(',') !== found.join(',');
     this.localIps = found;
     this.localIp = found.length > 0 ? found[0] : '';
     this.localIpAt = Date.now();
     this.busyNet = false;
-    this.render();
+    if (changed) {
+      this.render();
+    }
   }
 
   async setMode(mode: string): Promise<void> {
@@ -702,6 +756,9 @@ export class DashboardState extends FeatureState {
   // ---- timer ----------------------------------------------------------------
 
   private tick(): void {
+    if (!this.foreground || !this.viewVisible) {
+      return;
+    }
     this.ticks++;
     this.ensureLoaded();
     if (!this.coreConnected()) {
@@ -725,10 +782,10 @@ export class DashboardState extends FeatureState {
         this.render();
       }
     }
-    if (this.ticks % STATS_EVERY_TICKS === 0) {
+    if (this.ticks % STATS_EVERY_TICKS === 0 && this.needsStats()) {
       this.sampleStats();
     }
-    if (this.ticks % NET_EVERY_TICKS === 0) {
+    if (this.ticks % NET_EVERY_TICKS === 0 && this.visible(WIDGET_INTRANET_IP)) {
       this.refreshLocalIp();
     }
     if (this.ticks % OUTBOUND_EVERY_TICKS === 0 && this.statusCardExitAddress
@@ -739,7 +796,7 @@ export class DashboardState extends FeatureState {
     if (this.ticks % MESH_EVERY_TICKS === 0 && this.visible(WIDGET_TAILNET_STATUS)) {
       this.refreshMesh();
     }
-    if (this.ticks % MITM_EVERY_TICKS === 0 && this.visible(WIDGET_MITM_STATUS)) {
+    if (this.ticks % MITM_EVERY_TICKS === 0 && this.mitmError !== 'unsupported' && this.visible(WIDGET_MITM_STATUS)) {
       this.refreshMitm();
     }
   }

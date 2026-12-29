@@ -53,6 +53,7 @@ export class SettingsState extends FeatureState {
     return SettingsState.inst;
   }
 
+  private session: number = 0;
   private host: FeatureHost | null = null;
 
   /** Last `config.general` answer (null while the core is disconnected). */
@@ -106,9 +107,18 @@ export class SettingsState extends FeatureState {
   }
 
   onCoreDisconnected(): void {
+    this.session++;
     this.general = null;
     this.loading = false;
     this.render();
+  }
+
+  dispose(): void {
+    this.host = null;
+    this.onCoreDisconnected();
+    if (SettingsState.inst === this) {
+      SettingsState.inst = null;
+    }
   }
 
   private render(): void {
@@ -123,15 +133,22 @@ export class SettingsState extends FeatureState {
     if (this.loading) {
       return;
     }
+    const session = this.session;
     this.loading = true;
     this.render();
     try {
       const g: GeneralState | null = await ConfigApi.general();
+      if (session !== this.session) {
+        return;
+      }
       if (g !== null) {
         this.general = g;
         this.lastError = '';
       }
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       // No config applied yet ('conflict: config.apply has not run') or the core is not
       // connected yet is a normal startup state, not a settings error to show in red.
       if (err instanceof RpcError && (err.kind === 'conflict' || err.kind === 'unavailable')) {

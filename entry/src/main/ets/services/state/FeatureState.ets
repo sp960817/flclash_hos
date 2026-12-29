@@ -43,6 +43,10 @@ export abstract class FeatureState {
   /** Called once by AppStore.registerFeature; subscribe to core sinks here. */
   abstract attach(host: FeatureHost): void;
 
+  /** May be called before attach for features registered in the background. */
+  onForegroundChanged(active: boolean): void {
+  }
+
   /** Called when the core session becomes connected (initial connect + reconnects). */
   onCoreConnected(): void {
   }

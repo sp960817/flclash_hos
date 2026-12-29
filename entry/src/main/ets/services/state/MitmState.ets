@@ -37,6 +37,7 @@ function errorText(err: Object): string {
 
 export class MitmState extends FeatureState {
   readonly key: string = 'mitm';
+  private session: number = 0;
   private host: FeatureHost | null = null;
 
   filesDir: string = '';
@@ -71,21 +72,37 @@ export class MitmState extends FeatureState {
       this.filesDir = this.host.filesDir;
       this.prefs = MitmStore.loadPrefs(this.filesDir);
     }
+    void this.restore(++this.session);
+  }
+
+  private async restore(session: number): Promise<void> {
+    // Applying preferences already refreshes module status. Serialize startup
+    // reads so a certificate reply cannot clear the busy flag during apply.
     if (this.prefs.enable) {
-      // Restore the `mitm` section after a fresh core / whole-profile apply.
-      void this.applyOnly();
+      await this.applyOnly();
     }
-    void this.refreshCertificate();
-    void this.refreshModuleStatus();
+    if (session === this.session && !this.certLoaded) {
+      await this.refreshCertificate();
+    }
+    if (session === this.session && !this.statusLoaded) {
+      await this.refreshModuleStatus();
+    }
   }
 
   onCoreDisconnected(): void {
+    this.session++;
     this.coreConnected = false;
+    this.busy = '';
+    this.certLoaded = false;
+    this.statusLoaded = false;
+    this.cert = null;
+    this.moduleStatuses = [];
     this.notify();
   }
 
   dispose(): void {
     this.host = null;
+    this.onCoreDisconnected();
   }
 
   private notify(): void {
@@ -127,17 +144,27 @@ export class MitmState extends FeatureState {
       this.notify();
       return;
     }
+    const session = this.session;
     this.busy = 'cert';
     this.notify();
     try {
-      this.cert = await MitmApi.certificate();
+      const cert = await MitmApi.certificate();
+      if (session !== this.session) {
+        return;
+      }
+      this.cert = cert;
       this.certLoaded = true;
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       this.certLoaded = false;
       this.setMessage(errorText(err), true);
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 
@@ -148,10 +175,14 @@ export class MitmState extends FeatureState {
       this.notify();
       return false;
     }
+    const session = this.session;
     this.busy = 'generate';
     this.notify();
     try {
       const cert: MitmCertificateInfo | null = await MitmApi.generateCertificate();
+      if (session !== this.session) {
+        return false;
+      }
       if (cert === null) {
         this.setMessage('mitm.generateCertificate returned no certificate', true);
         return false;
@@ -161,11 +192,16 @@ export class MitmState extends FeatureState {
       this.setMessage('', false);
       return true;
     } catch (err) {
+      if (session !== this.session) {
+        return false;
+      }
       this.setMessage(errorText(err), true);
       return false;
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 
@@ -180,17 +216,26 @@ export class MitmState extends FeatureState {
       this.notify();
       return;
     }
+    const session = this.session;
     this.busy = 'status';
     this.notify();
     try {
       const list = await MitmApi.moduleStatus();
+      if (session !== this.session) {
+        return;
+      }
       this.moduleStatuses = list.modules;
       this.statusLoaded = true;
     } catch (err) {
+      if (session !== this.session) {
+        return;
+      }
       this.setMessage(errorText(err), true);
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 
@@ -222,13 +267,20 @@ export class MitmState extends FeatureState {
     if (!this.live()) {
       return false;
     }
+    const session = this.session;
     this.busy = 'apply';
     this.notify();
     try {
       await MitmApi.applyPrefs(this.prefs);
+      if (session !== this.session) {
+        return false;
+      }
       this.setMessage('', false);
       try {
         const list = await MitmApi.moduleStatus();
+        if (session !== this.session) {
+          return false;
+        }
         this.moduleStatuses = list.modules;
         this.statusLoaded = true;
       } catch (inner) {
@@ -236,11 +288,16 @@ export class MitmState extends FeatureState {
       }
       return true;
     } catch (err) {
+      if (session !== this.session) {
+        return false;
+      }
       this.setMessage(errorText(err), true);
       return false;
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 
@@ -260,7 +317,11 @@ export class MitmState extends FeatureState {
     if (!this.live()) {
       return true;
     }
+    const session = this.session;
     const ok: boolean = await this.applyOnly();
+    if (session !== this.session) {
+      return false;
+    }
     if (!ok) {
       this.prefs = prev;
       this.save();
@@ -362,20 +423,32 @@ export class MitmState extends FeatureState {
     if (!this.live()) {
       return false;
     }
+    const session = this.session;
     this.busy = 'apply';
     this.notify();
     try {
       await MitmApi.fetchModule(name);
+      if (session !== this.session) {
+        return false;
+      }
       const list = await MitmApi.moduleStatus();
+      if (session !== this.session) {
+        return false;
+      }
       this.moduleStatuses = list.modules;
       this.statusLoaded = true;
       return true;
     } catch (err) {
+      if (session !== this.session) {
+        return false;
+      }
       this.setMessage(errorText(err), true);
       return false;
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 
@@ -440,18 +513,28 @@ export class MitmState extends FeatureState {
     if (!this.live()) {
       return false;
     }
+    const session = this.session;
     this.busy = 'script';
     this.lastScriptName = name;
     this.notify();
     try {
-      this.lastScriptOutput = await MitmApi.runScript(name);
+      const output = await MitmApi.runScript(name);
+      if (session !== this.session) {
+        return false;
+      }
+      this.lastScriptOutput = output;
       return true;
     } catch (err) {
+      if (session !== this.session) {
+        return false;
+      }
       this.setMessage(errorText(err), true);
       return false;
     } finally {
-      this.busy = '';
-      this.notify();
+      if (session === this.session) {
+        this.busy = '';
+        this.notify();
+      }
     }
   }
 }
