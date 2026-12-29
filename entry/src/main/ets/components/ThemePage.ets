@@ -99,6 +99,26 @@ export struct ThemePage {
     return contrastInk(norm);
   }
 
+  private choiceSelected(group: string, value: string): boolean {
+    const t: ThemeSnapshot = this.theme;
+    if (group === 'mode') {
+      return t.themeMode === value;
+    }
+    if (group === 'pureBlack') {
+      return t.pureBlack === (value === '1');
+    }
+    if (group === 'nav') {
+      return t.navigationBarStyle === value;
+    }
+    if (group === 'tab') {
+      return t.tabAnimation === value;
+    }
+    if (group === 'glass') {
+      return t.liquidGlass === value;
+    }
+    return false;
+  }
+
   private pickChoice(group: string, value: string): void {
     if (group === 'mode') {
       this.manager().setThemeMode(value);
@@ -458,7 +478,7 @@ export struct ThemePage {
   }
 
   @Builder
-  previewRow(label: string, selected: boolean, thumb: string, group: string, value: string) {
+  previewRow(label: string, thumb: string, group: string, value: string) {
     Row({ space: 12 }) {
       this.miniThumb(thumb)
       Text(label)
@@ -469,7 +489,7 @@ export struct ThemePage {
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (selected) {
+      if (this.choiceSelected(group, value)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(20)
           .fontColor([this.theme.colors.primary])
@@ -479,7 +499,7 @@ export struct ThemePage {
     .width('100%')
     .padding({ left: 10, right: 12, top: 11, bottom: 11 })
     .alignItems(VerticalAlign.Center)
-    .accessibilitySelected(selected)
+    .accessibilitySelected(this.choiceSelected(group, value))
     .onClick(() => {
       this.pickChoice(group, value);
     })
@@ -493,9 +513,9 @@ export struct ThemePage {
       SectionHeader({ title: Strings.t(K.themeMode) })
       Card({ inset: 4 }) {
         Column() {
-          this.previewRow(Strings.t(K.auto), this.theme.themeMode === 'system', 'system', 'mode', 'system')
-          this.previewRow(Strings.t(K.light), this.theme.themeMode === 'light', 'light', 'mode', 'light')
-          this.previewRow(Strings.t(K.dark), this.theme.themeMode === 'dark', 'dark', 'mode', 'dark')
+          this.previewRow(Strings.t(K.auto), 'system', 'mode', 'system')
+          this.previewRow(Strings.t(K.light), 'light', 'mode', 'light')
+          this.previewRow(Strings.t(K.dark), 'dark', 'mode', 'dark')
         }
         .width('100%')
       }
@@ -510,8 +530,8 @@ export struct ThemePage {
       SectionHeader({ title: Strings.t(K.pureBlackMode) })
       Card({ inset: 4 }) {
         Column() {
-          this.previewRow(Strings.t(K.standard), !this.theme.pureBlack, 'dark', 'pureBlack', '0')
-          this.previewRow(Strings.t(K.pureBlack), this.theme.pureBlack, 'pureBlack', 'pureBlack', '1')
+          this.previewRow(Strings.t(K.standard), 'dark', 'pureBlack', '0')
+          this.previewRow(Strings.t(K.pureBlack), 'pureBlack', 'pureBlack', '1')
         }
         .width('100%')
       }
@@ -636,19 +656,19 @@ export struct ThemePage {
         Column() {
           ForEach(rows, (row: string) => {
             if (row === 'nav-floating') {
-              this.previewRow(Strings.t(K.floating), this.theme.navigationBarStyle === 'floating', 'nav-floating', 'nav', 'floating')
+              this.previewRow(Strings.t(K.floating), 'nav-floating', 'nav', 'floating')
             } else if (row === 'nav-docked') {
-              this.previewRow(Strings.t(K.docked), this.theme.navigationBarStyle === 'docked', 'nav-docked', 'nav', 'docked')
+              this.previewRow(Strings.t(K.docked), 'nav-docked', 'nav', 'docked')
             } else if (row === 'tab-slide') {
-              this.previewRow(Strings.t(K.slide), this.theme.tabAnimation === 'slide', 'tab-slide', 'tab', 'slide')
+              this.previewRow(Strings.t(K.slide), 'tab-slide', 'tab', 'slide')
             } else if (row === 'tab-fade') {
-              this.previewRow(Strings.t(K.fade), this.theme.tabAnimation === 'fade', 'tab-fade', 'tab', 'fade')
+              this.previewRow(Strings.t(K.fade), 'tab-fade', 'tab', 'fade')
             } else if (row === 'glass-none') {
-              this.previewRow(Strings.t(K.none), this.theme.liquidGlass === 'none', 'glass-none', 'glass', 'none')
+              this.previewRow(Strings.t(K.none), 'glass-none', 'glass', 'none')
             } else if (row === 'glass-standard') {
-              this.previewRow(Strings.t(K.standard), this.theme.liquidGlass === 'standard', 'glass-standard', 'glass', 'standard')
+              this.previewRow(Strings.t(K.standard), 'glass-standard', 'glass', 'standard')
             } else if (row === 'glass-ultra') {
-              this.previewRow(Strings.t(K.ultra), this.theme.liquidGlass === 'ultra', 'glass-ultra', 'glass', 'ultra')
+              this.previewRow(Strings.t(K.ultra), 'glass-ultra', 'glass', 'ultra')
             }
           }, (row: string) => row)
         }
