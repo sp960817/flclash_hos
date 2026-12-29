@@ -56,7 +56,6 @@ import {
   tokenize
 } from '../../services/EditorSyntax';
 import { ShellBack } from '../Shell';
-import { Glyph } from '../common/Glyph';
 import { AppDialog } from '../common/Dialog';
 
 const MAX_HISTORY: number = 100;
@@ -92,6 +91,7 @@ export struct EditorPage {
   @State readOnly: boolean = false;
   @State allowLineNumbers: boolean = true;
   @State text: string = '';
+  @State lineTotal: number = 1;
   @State originalText: string = '';
   @State showLineNumbers: boolean = true;
   @State history: string[] = [];
@@ -104,7 +104,7 @@ export struct EditorPage {
   @State regexMode: boolean = false;
   @State matchCount: number = 0;
   @State matchOrdinal: number = 0;
-  @State matches: number[] = [];
+  private matches: number[] = [];
   @State message: string = '';
   @State showDiscard: boolean = false;
   // FIX-D — syntax highlight preview + validation panel
@@ -141,7 +141,7 @@ export struct EditorPage {
     this.readOnly = req.readOnly;
     this.allowLineNumbers = req.lineNumbers;
     this.showLineNumbers = req.lineNumbers;
-    this.text = req.text;
+    this.updateText(req.text);
     this.originalText = req.text;
     this.history = [req.text];
     this.historyIndex = 0;
@@ -181,7 +181,10 @@ export struct EditorPage {
       this.completionTimer = -1;
       if (this.canComplete()) {
         const pos = this.controller.getCaretOffset().index;
-        this.suggestions = editorCompletions(this.text, this.language, pos, pos);
+        const items: EditorSuggestion[] = editorCompletions(this.text, this.language, pos, pos);
+        if (items.length > 0) {
+          this.suggestions = items;
+        }
       }
     }, 110);
   }
@@ -239,8 +242,7 @@ export struct EditorPage {
     this.dismissSuggestions();
     this.revision++;
     this.historyIndex = this.historyIndex - 1;
-    this.text = this.history[this.historyIndex];
-    this.recomputeMatches();
+    this.updateText(this.history[this.historyIndex]);
   }
 
   private redo(): void {
@@ -250,28 +252,22 @@ export struct EditorPage {
     this.dismissSuggestions();
     this.revision++;
     this.historyIndex = this.historyIndex + 1;
-    this.text = this.history[this.historyIndex];
-    this.recomputeMatches();
+    this.updateText(this.history[this.historyIndex]);
   }
 
   private handleChange(value: string): void {
     if (value === this.text) {
       return;
     }
-    this.dismissSuggestions();
-    this.revision++;
-    this.text = value;
-    this.pushHistory(value);
-    this.recomputeMatches();
+    this.applyEdit(value);
     this.queueSuggestions();
   }
 
   private applyEdit(newText: string): void {
     this.dismissSuggestions();
     this.revision++;
-    this.text = newText;
+    this.updateText(newText);
     this.pushHistory(newText);
-    this.recomputeMatches();
   }
 
   private isDirty(): boolean {
@@ -639,27 +635,33 @@ export struct EditorPage {
 
   // ---- layout helpers -------------------------------------------------------
 
-  private lineCount(): number {
-    let n: number = 1;
-    for (let i = 0; i < this.text.length; i++) {
-      if (this.text.charCodeAt(i) === 10) {
-        n++;
-      }
+  // All mutations, including undo and replace, share a single line scan.
+  private updateText(value: string): void {
+    this.text = value;
+    let lines: number = 1;
+    let offset: number = value.indexOf('\n');
+    while (offset >= 0) {
+      lines++;
+      offset = value.indexOf('\n', offset + 1);
     }
-    return n;
+    if (lines !== this.lineTotal) {
+      this.lineTotal = lines;
+    }
+    if (this.findOpen && this.findQuery !== '') {
+      this.recomputeMatches();
+    }
   }
 
   private gutterText(): string {
-    const n: number = this.lineCount();
     const parts: string[] = [];
-    for (let i = 1; i <= n; i++) {
+    for (let i = 1; i <= this.lineTotal; i++) {
       parts.push(i.toString());
     }
     return parts.join('\n');
   }
 
   private editorHeight(): number {
-    const h: number = this.lineCount() * EDITOR_LINE_HEIGHT + EDITOR_PADDING * 2;
+    const h: number = this.lineTotal * EDITOR_LINE_HEIGHT + EDITOR_PADDING * 2;
     return h < 320 ? 320 : h;
   }
 
@@ -687,7 +689,12 @@ export struct EditorPage {
   private toggleFind(): void {
     this.dismissSuggestions();
     this.findOpen = !this.findOpen;
-    if (!this.findOpen) {
+    if (this.findOpen) {
+      this.recomputeMatches();
+    } else {
+      this.matches = [];
+      this.matchLens = [];
+      this.matchCount = 0;
       this.replaceOpen = false;
     }
   }
@@ -702,7 +709,7 @@ export struct EditorPage {
 
   private statusText(): string {
     let s: string = (this.title !== '' ? this.title + '  ·  ' : '') + this.language.toUpperCase() +
-      '  ' + Strings.t(K.list) + ': ' + this.lineCount().toString() +
+      '  ' + Strings.t(K.list) + ': ' + this.lineTotal.toString() +
       (this.isDirty() ? '  (modified)' : '');
     if (this.highlightMode) {
       s += '  (highlight preview)';
@@ -715,7 +722,7 @@ export struct EditorPage {
 
   @Builder
   toolButton(label: string, enabled: boolean, active: boolean, onTap: () => void) {
-    Text(label)
+    Button(label, { type: ButtonType.Normal })
       .fontSize(this.theme.scaled(13))
       .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(enabled ? (active ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
@@ -724,7 +731,7 @@ export struct EditorPage {
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
       .borderRadius(12)
       .backgroundColor(active ? this.theme.colors.primary : this.theme.colors.surfaceContainerHigh)
-      .opacity(enabled ? 1 : 0.5)
+      .enabled(enabled)
       .onClick(() => {
         if (enabled) {
           onTap();
@@ -734,19 +741,17 @@ export struct EditorPage {
 
   @Builder
   glyphButton(icon: Resource, active: boolean, enabled: boolean, label: string, onTap: () => void) {
-    Row() {
-      Glyph({
-        icon: icon,
-        iconSize: 20,
-        tint: active ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant
-      })
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([active ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant])
     }
     .width(38)
     .height(38)
-    .justifyContent(FlexAlign.Center)
+    .padding(0)
     .borderRadius(19)
     .backgroundColor(active ? this.theme.colors.primary : this.theme.colors.surfaceContainerHigh)
-    .opacity(enabled ? 1 : 0.4)
+    .enabled(enabled)
     .accessibilityText(label)
     .bindTips(label)
     .onClick(() => {
@@ -758,12 +763,12 @@ export struct EditorPage {
 
   @Builder
   panelToggle(label: string, active: boolean, a11yLabel: string, onTap: () => void) {
-    Text(label)
+    Button(label, { type: ButtonType.Normal })
       .fontSize(this.theme.scaled(12))
       .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(active ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
-      .textAlign(TextAlign.Center)
+      .padding(0)
       .width(30)
       .height(30)
       .borderRadius(15)
@@ -776,19 +781,14 @@ export struct EditorPage {
   }
 
   @Builder
-  navButton(icon: Resource, angle: number, enabled: boolean, leading: boolean, label: string,
+  navButton(icon: Resource, enabled: boolean, leading: boolean, label: string,
     onTap: () => void) {
-    Row() {
-      Image(icon)
-        .width(18)
-        .height(18)
-        .fillColor(this.theme.colors.onSurface)
-        .objectFit(ImageFit.Contain)
-        .rotate({ angle: angle })
+    Button({ type: ButtonType.Normal }) {
+      SymbolGlyph(icon).fontSize(18).fontColor([this.theme.colors.onSurface])
     }
     .width(36)
     .height(36)
-    .justifyContent(FlexAlign.Center)
+    .padding(0)
     .borderRadius({
       topLeft: leading ? 10 : 0,
       bottomLeft: leading ? 10 : 0,
@@ -796,7 +796,7 @@ export struct EditorPage {
       bottomRight: leading ? 0 : 10
     })
     .backgroundColor(this.theme.colors.surfaceContainer)
-    .opacity(enabled ? 1 : 0.38)
+    .enabled(enabled)
     .accessibilityText(label)
     .bindTips(label)
     .onClick(() => {
@@ -808,7 +808,7 @@ export struct EditorPage {
 
   @Builder
   smallAction(label: string, enabled: boolean, filled: boolean, onTap: () => void) {
-    Text(label)
+    Button(label, { type: ButtonType.Normal })
       .fontSize(this.theme.scaled(12))
       .fontWeight(FontWeight.Medium)
       .fontColor(enabled ? (filled ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
@@ -817,7 +817,7 @@ export struct EditorPage {
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(10)
       .backgroundColor(filled ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-      .opacity(enabled ? 1 : 0.4)
+      .enabled(enabled)
       .onClick(() => {
         if (enabled) {
           onTap();
@@ -829,7 +829,7 @@ export struct EditorPage {
     Column() {
       if (!this.loaded) {
         Column() {
-          Glyph({ icon: $r('app.media.ic_edit'), iconSize: 40, tint: this.theme.colors.outline })
+          SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(40).fontColor([this.theme.colors.outline])
           Text(this.message === '' ? Strings.t(K.editorUnavailable) : this.message)
             .fontSize(this.theme.scaled(15))
             .fontColor(this.theme.colors.onSurfaceVariant)
@@ -847,11 +847,11 @@ export struct EditorPage {
         Column({ space: 6 }) {
           Row({ space: 6 }) {
             Blank()
-            this.glyphButton($r('app.media.ic_search'), this.findOpen, true, Strings.t(K.search), () => {
+            this.glyphButton($r('sys.symbol.magnifyingglass'), this.findOpen, true, Strings.t(K.search), () => {
               this.toggleFind();
             })
             if (!this.readOnly) {
-              this.glyphButton($r('app.media.ic_check'), this.isDirty(),
+              this.glyphButton($r('sys.symbol.checkmark'), this.isDirty(),
                 this.isDirty() && !this.validating, Strings.t(K.save), () => {
                   this.doSave();
                 })
@@ -911,12 +911,13 @@ export struct EditorPage {
                   .fontColor(this.issueOk ? this.theme.colors.success : this.theme.colors.error)
                   .fontFamily(this.theme.fontFamily)
                   .layoutWeight(1)
-                Row() {
-                  Glyph({ icon: $r('app.media.ic_close'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
+                Button({ type: ButtonType.Normal }) {
+                  SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([this.theme.colors.onSurfaceVariant])
                 }
                 .width(30)
                 .height(30)
-                .justifyContent(FlexAlign.Center)
+                .padding(0)
+                .backgroundColor(Color.Transparent)
                 .borderRadius(15)
                 .accessibilityText(Strings.t(K.close))
                 .bindTips(Strings.t(K.close))
@@ -1063,11 +1064,9 @@ export struct EditorPage {
             Column() {
               Column({ space: 8 }) {
                 Row({ space: 4 }) {
-                  Image($r('app.media.ic_search'))
-                    .width(18)
-                    .height(18)
-                    .fillColor(this.theme.colors.onSurfaceVariant)
-                    .objectFit(ImageFit.Contain)
+                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                    .fontSize(18)
+                    .fontColor([this.theme.colors.onSurfaceVariant])
                   TextInput({ text: this.findQuery, placeholder: Strings.t(K.search) })
                     .layoutWeight(1)
                     .height(36)
@@ -1110,49 +1109,49 @@ export struct EditorPage {
 
                 Row() {
                   Row() {
-                    this.navButton($r('app.media.ic_chevron_right'), -90, this.matchCount > 0, true,
+                    this.navButton($r('sys.symbol.chevron_up'), this.matchCount > 0, true,
                       Strings.t(K.previousMatch), () => {
                         this.findPrev();
                       })
-                    this.navButton($r('app.media.ic_chevron_right'), 90, this.matchCount > 0, false,
+                    this.navButton($r('sys.symbol.chevron_down'), this.matchCount > 0, false,
                       Strings.t(K.nextMatch), () => {
                         this.findNext();
                       })
                   }
 
                   if (!this.readOnly) {
-                    Text('⇄')
-                      .fontSize(this.theme.scaled(16))
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.replaceOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-                      .textAlign(TextAlign.Center)
-                      .width(36)
-                      .height(36)
-                      .borderRadius(10)
-                      .backgroundColor(this.replaceOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-                      .margin({ left: 8 })
-                      .accessibilityText(Strings.t(K.replace))
-                      .bindTips(Strings.t(K.replace))
-                      .onClick(() => {
-                        this.replaceOpen = !this.replaceOpen;
-                      })
+                    Button({ type: ButtonType.Normal }) {
+                      SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
+                        .fontSize(18)
+                        .fontColor([this.replaceOpen ? this.theme.colors.onPrimary : this.theme.colors.onSurface])
+                    }
+                    .padding(0)
+                    .width(36)
+                    .height(36)
+                    .borderRadius(10)
+                    .backgroundColor(this.replaceOpen ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+                    .margin({ left: 8 })
+                    .accessibilityText(Strings.t(K.replace))
+                    .bindTips(Strings.t(K.replace))
+                    .onClick(() => {
+                      this.replaceOpen = !this.replaceOpen;
+                    })
                   }
 
                   Blank()
 
-                  Row() {
-                    Glyph({ icon: $r('app.media.ic_close'), iconSize: 18, tint: this.theme.colors.onSurface })
+                  Button({ type: ButtonType.Normal }) {
+                    SymbolGlyph($r('sys.symbol.xmark')).fontSize(18).fontColor([this.theme.colors.onSurface])
                   }
                   .width(36)
                   .height(36)
-                  .justifyContent(FlexAlign.Center)
+                  .padding(0)
                   .borderRadius(10)
                   .backgroundColor(this.theme.colors.surfaceContainer)
                   .accessibilityText(Strings.t(K.close))
                   .bindTips(Strings.t(K.close))
                   .onClick(() => {
-                    this.findOpen = false;
-                    this.replaceOpen = false;
+                    this.toggleFind();
                   })
                 }
                 .width('100%')
@@ -1237,12 +1236,13 @@ export struct EditorPage {
               .scrollBar(BarState.Off)
               .layoutWeight(1)
 
-              Row() {
-                Glyph({ icon: $r('app.media.ic_close'), iconSize: 16, tint: this.theme.colors.onSurfaceVariant })
+              Button({ type: ButtonType.Normal }) {
+                SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([this.theme.colors.onSurfaceVariant])
               }
               .width(32)
               .height(32)
-              .justifyContent(FlexAlign.Center)
+              .padding(0)
+              .backgroundColor(Color.Transparent)
               .borderRadius(16)
               .focusable(false)
               .accessibilityText(Strings.t(K.close))

@@ -28,7 +28,7 @@ import { BottomSheet } from '../common/Sheet';
 import { SwitchRow } from '../common/SwitchRow';
 import { SectionHeader } from '../common/SectionHeader';
 import { EmptyState } from '../common/EmptyState';
-import { Glyph } from '../common/Glyph';
+import { FormIconButton } from '../form/FormIconButton';
 
 // ---------------------------------------------------------------------------
 // RuleEditor — single rule form (add or edit)
@@ -165,10 +165,9 @@ export struct RuleEditor {
   @Builder
   errorBanner() {
     Row({ space: 8 }) {
-      Text('!')
-        .fontSize(this.theme.scaled(14))
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.theme.colors.error)
+      SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+        .fontSize(20)
+        .fontColor([this.theme.colors.error])
       Text(this.errorMsg)
         .fontSize(this.theme.scaled(14))
         .fontColor(this.theme.colors.error)
@@ -200,7 +199,7 @@ export struct RuleEditor {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '48%' })
         .textAlign(TextAlign.End)
-      Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 18, tint: this.theme.colors.outline })
+      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(18).fontColor([this.theme.colors.outline])
     }
     .width('100%')
     .padding({ top: 13, bottom: 13 })
@@ -249,7 +248,7 @@ export struct RuleEditor {
               .fontFamily('monospace')
               .layoutWeight(1)
             if (item === this.action) {
-              Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.theme.colors.primary])
             }
           }
           .width('100%')
@@ -296,7 +295,7 @@ export struct RuleEditor {
                 .backgroundColor(this.theme.colors.surfaceContainerHigh)
             }
             if (!this.useCustomExit && item === this.target) {
-              Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.theme.colors.primary])
             }
           }
           .width('100%')
@@ -318,7 +317,7 @@ export struct RuleEditor {
             .fontFamily(this.theme.fontFamily)
             .layoutWeight(1)
           if (this.useCustomExit) {
-            Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.theme.colors.primary })
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.theme.colors.primary])
           }
         }
         .width('100%')
@@ -668,7 +667,7 @@ export struct RuleFormPage {
           Column() {
             Row({ space: 8 }) {
               Blank()
-              Text(Strings.t(K.quickActions))
+              Button(Strings.t(K.quickActions))
                 .fontSize(this.theme.scaled(13))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.primary)
@@ -734,38 +733,17 @@ export struct RuleFormPage {
                           .constraintSize({ maxWidth: '30%' })
                           .textAlign(TextAlign.End)
 
-                        Row() {
-                          Glyph({
-                            icon: $r('app.media.ic_edit'),
-                            iconSize: 18,
-                            tint: this.theme.colors.primary
-                          })
-                        }
-                        .width(32)
-                        .height(32)
-                        .justifyContent(FlexAlign.Center)
-                        .borderRadius(16)
-                        .accessibilityText(Strings.t(K.edit))
-                        .bindTips(Strings.t(K.edit))
-                        .onClick(() => {
-                          this.startEdit(index);
+                        FormIconButton({
+                          symbol: $r('sys.symbol.square_and_pencil'),
+                          label: Strings.t(K.edit),
+                          onTap: () => this.startEdit(index)
                         })
 
-                        Row() {
-                          Glyph({
-                            icon: $r('app.media.ic_delete'),
-                            iconSize: 18,
-                            tint: this.theme.colors.error
-                          })
-                        }
-                        .width(32)
-                        .height(32)
-                        .justifyContent(FlexAlign.Center)
-                        .borderRadius(16)
-                        .accessibilityText(Strings.t(K.delete))
-                        .bindTips(Strings.t(K.delete))
-                        .onClick(() => {
-                          this.deleteRule(index);
+                        FormIconButton({
+                          symbol: $r('sys.symbol.trash'),
+                          label: Strings.t(K.delete),
+                          destructive: true,
+                          onTap: () => this.deleteRule(index)
                         })
                       }
                       .width('100%')
@@ -859,7 +837,7 @@ export struct RuleFormPage {
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
                       if (this.presetSelected.indexOf(preset.key) >= 0) {
-                        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+                        SymbolGlyph($r('sys.symbol.checkmark')).fontSize(20).fontColor([this.theme.colors.primary])
                       }
                     }
                     .width('100%')

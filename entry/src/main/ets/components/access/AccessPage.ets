@@ -33,6 +33,7 @@ import { SearchField } from '../common/SearchField';
 import { LoadingRow } from '../common/LoadingRow';
 import { EmptyState } from '../common/EmptyState';
 import { ActionButton } from '../common/ActionButton';
+import { HeaderAction } from '../common/HeaderAction';
 import { Glyph } from '../common/Glyph';
 import { BottomSheet } from '../common/Sheet';
 
@@ -48,6 +49,10 @@ export struct AccessPage {
   @State menuVisible: boolean = false;
   @State manualText: string = '';
   @State notice: string = '';
+  @State visible: AppEntry[] = [];
+  @State allSelected: boolean = false;
+  private selectedNames: Set<string> = new Set<string>();
+  private loadRevision: number = 0;
   private policy: AccessPolicy = AccessPolicy.get();
   private unsub: (() => void) | null = null;
 
@@ -59,12 +64,14 @@ export struct AccessPage {
     this.draft = this.policy.current();
     this.unsub = this.policy.subscribe((c: AccessControlConfig) => {
       this.draft = c;
+      this.refreshVisible();
+      this.ensureSelectedPresent();
     });
     this.loadApps();
-    this.ensureSelectedPresent();
   }
 
   aboutToDisappear(): void {
+    this.loadRevision++;
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -81,50 +88,49 @@ export struct AccessPage {
   }
 
   private async loadApps(): Promise<void> {
+    const revision = ++this.loadRevision;
     this.loading = true;
     const res: AppListResult = await AppList.load();
+    if (revision !== this.loadRevision) {
+      return;
+    }
     this.apps = res.apps;
     this.permissionDenied = res.permissionDenied;
     this.loading = false;
+    this.refreshVisible();
     this.ensureSelectedPresent();
   }
 
   /** Adds selected bundle names that are not in the installed list as pinned rows. */
   private ensureSelectedPresent(): void {
-    const current: string[] = this.draft.currentList();
-    const missing: string[] = [];
-    for (let i = 0; i < current.length; i++) {
-      if (!this.hasApp(current[i])) {
-        missing.push(current[i]);
-      }
+    if (this.loading) {
+      return;
     }
+    const revision = ++this.loadRevision;
+    const installed = new Set<string>(this.apps.map((app: AppEntry) => app.bundleName));
+    const missing = this.draft.currentList().filter((name: string) => !installed.has(name));
     if (missing.length === 0) {
       return;
     }
     AppList.resolveAll(missing).then((resolved: AppEntry[]) => {
+      if (revision !== this.loadRevision) {
+        return;
+      }
       const next: AppEntry[] = this.apps.slice();
       for (let i = 0; i < resolved.length; i++) {
-        if (!this.hasApp(resolved[i].bundleName)) {
+        if (!installed.has(resolved[i].bundleName)) {
           next.push(resolved[i]);
+          installed.add(resolved[i].bundleName);
         }
       }
       this.apps = next;
+      this.refreshVisible();
     });
   }
 
-  private hasApp(bundleName: string): boolean {
-    for (let i = 0; i < this.apps.length; i++) {
-      if (this.apps[i].bundleName === bundleName) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private commit(next: AccessControlConfig): void {
-    this.draft = next;
+    // update synchronously publishes the normalized policy to our subscription.
     this.policy.update(next);
-    this.ensureSelectedPresent();
   }
 
   private toggleApp(bundleName: string): void {
@@ -144,13 +150,14 @@ export struct AccessPage {
     return this.draft.currentList().length;
   }
 
-  private visibleApps(): AppEntry[] {
+  private refreshVisible(): void {
+    this.selectedNames = new Set<string>(this.draft.currentList());
     const q: string = this.query.trim().toLowerCase();
     const selected: AppEntry[] = [];
     const rest: AppEntry[] = [];
     for (let i = 0; i < this.apps.length; i++) {
       const app: AppEntry = this.apps[i];
-      const isSel: boolean = this.draft.hasInCurrent(app.bundleName);
+      const isSel: boolean = this.selectedNames.has(app.bundleName);
       if (!isSel && this.draft.filterSystemApp && app.systemApp) {
         continue;
       }
@@ -173,30 +180,18 @@ export struct AccessPage {
       selected.sort(byName);
       rest.sort(byName);
     }
-    return selected.concat(rest);
-  }
-
-  private allVisibleSelected(): boolean {
-    const list: AppEntry[] = this.visibleApps();
-    if (list.length === 0) {
-      return false;
-    }
-    for (let i = 0; i < list.length; i++) {
-      if (!this.draft.hasInCurrent(list[i].bundleName)) {
-        return false;
-      }
-    }
-    return true;
+    this.visible = selected.concat(rest);
+    this.allSelected = selected.length > 0 && rest.length === 0;
   }
 
   private toggleSelectAll(): void {
-    const visible: AppEntry[] = this.visibleApps();
+    const visible: AppEntry[] = this.visible;
     if (visible.length === 0) {
       return;
     }
     const next: AccessControlConfig = this.draft.clone();
     const list: string[] = next.currentList();
-    const selectAll: boolean = !this.allVisibleSelected();
+    const selectAll: boolean = !this.allSelected;
     for (let i = 0; i < visible.length; i++) {
       const name: string = visible[i].bundleName;
       const at: number = list.indexOf(name);
@@ -283,20 +278,20 @@ export struct AccessPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Stack({ alignContent: Alignment.Center }) {
-        if (this.draft.hasInCurrent(app.bundleName)) {
-          Glyph({ icon: $r('app.media.ic_check'), iconSize: 16, tint: this.theme.colors.onPrimary })
-        }
-      }
-      .width(24)
-      .height(24)
-      .borderRadius(6)
-      .backgroundColor(this.draft.hasInCurrent(app.bundleName) ? this.theme.colors.primary : '#00000000')
-      .border({ width: 2, color: this.draft.hasInCurrent(app.bundleName) ? this.theme.colors.primary : this.theme.colors.outline })
+      Checkbox()
+        .select(this.selectedNames.has(app.bundleName))
+        .selectedColor(this.theme.colors.primary)
+        .width(22)
+        .height(22)
+        .hitTestBehavior(HitTestMode.None)
+        .focusable(false)
+        .accessibilityLevel('no')
     }
     .width('100%')
     .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
+    .accessibilityGroup(true)
+    .accessibilitySelected(this.selectedNames.has(app.bundleName))
     .onClick(() => {
       this.toggleApp(app.bundleName);
     })
@@ -383,7 +378,7 @@ export struct AccessPage {
           .borderRadius(12)
           .backgroundColor(this.primaryTint())
       } else {
-        Text(Strings.t(K.turnOn))
+        Button(Strings.t(K.turnOn))
           .fontSize(this.theme.scaled(13))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.onPrimaryContainer)
@@ -483,32 +478,30 @@ export struct AccessPage {
               placeholder: Strings.t(K.search),
               onTextChange: (value: string) => {
                 this.query = value;
+                this.refreshVisible();
               }
             })
           }
           .layoutWeight(1)
 
-          Text(this.allVisibleSelected() ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll))
+          Button(this.allSelected ? Strings.t(K.cancelSelectAll) : Strings.t(K.selectAll))
             .fontSize(this.theme.scaled(13))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
             .fontFamily(this.theme.fontFamily)
             .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-            .opacity(this.visibleApps().length > 0 ? 1 : 0.4)
+            .backgroundColor(Color.Transparent)
+            .enabled(this.visible.length > 0)
             .onClick(() => {
               this.toggleSelectAll();
             })
 
-          Row() {
-            Glyph({ icon: $r('app.media.ic_more'), iconSize: 22, tint: this.theme.colors.onSurfaceVariant })
-          }
-          .width(40)
-          .height(40)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(20)
-          .backgroundColor(this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.menuVisible = true;
+          HeaderAction({
+            label: Strings.t(K.more),
+            buttonSize: 40,
+            onTap: () => {
+              this.menuVisible = true;
+            }
           })
         }
         .width('100%')
@@ -529,7 +522,7 @@ export struct AccessPage {
 
             if (this.loading) {
               LoadingRow({ label: Strings.t(K.loading) })
-            } else if (this.visibleApps().length === 0) {
+            } else if (this.visible.length === 0) {
               EmptyState({
                 title: Strings.t(K.noData),
                 description: this.apps.length === 0 ? Strings.t(K.installedAppsPermissionRequired) : '',
@@ -537,9 +530,9 @@ export struct AccessPage {
               })
             } else {
               Column() {
-                ForEach(this.visibleApps(), (app: AppEntry) => {
+                ForEach(this.visible, (app: AppEntry) => {
                   this.appRow(app)
-                }, (app: AppEntry) => app.bundleName + (this.draft.hasInCurrent(app.bundleName) ? ':1' : ':0'))
+                }, (app: AppEntry) => app.bundleName + (this.selectedNames.has(app.bundleName) ? ':1' : ':0'))
               }
               .width('100%')
               .padding({ left: 16, right: 16 })

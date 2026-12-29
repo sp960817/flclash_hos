@@ -14,7 +14,7 @@ import { ThemeManager, ThemeRadius, ThemeSnapshot } from '../../services/ThemeMa
 import { Strings, K } from '../../services/Strings';
 import { OverrideState } from '../../services/state/OverrideState';
 import { DEFAULT_GLOBAL_UA } from '../../services/models/ConfigModels';
-import { Glyph } from '../common/Glyph';
+import { FormIconButton } from '../form/FormIconButton';
 import { AppDialog } from '../common/Dialog';
 import { SettingsSection, SettingsDivider, SettingsActionRow, withAlpha } from './SettingsKit';
 
@@ -106,7 +106,7 @@ export struct UserAgentsPage {
   checkSlot(selected: boolean) {
     Stack({ alignContent: Alignment.Center }) {
       if (selected) {
-        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+        SymbolGlyph($r('sys.symbol.checkmark')).fontSize(20).fontColor([this.theme.colors.primary])
       }
     }
     .width(24)
@@ -171,26 +171,17 @@ export struct UserAgentsPage {
         this.rev = this.rev + 1;
       })
 
-      Row() {
-        Glyph({ icon: $r('app.media.ic_edit'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
-      }
-      .width(36)
-      .height(36)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(18)
-      .onClick(() => {
-        this.openEdit(item);
+      FormIconButton({
+        symbol: $r('sys.symbol.square_and_pencil'),
+        label: Strings.t(K.edit),
+        onTap: () => this.openEdit(item)
       })
 
-      Row() {
-        Glyph({ icon: $r('app.media.ic_delete'), iconSize: 20, tint: this.theme.colors.error })
-      }
-      .width(36)
-      .height(36)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(18)
-      .onClick(() => {
-        this.askDelete(item);
+      FormIconButton({
+        symbol: $r('sys.symbol.trash'),
+        label: Strings.t(K.delete),
+        destructive: true,
+        onTap: () => this.askDelete(item)
       })
     }
     .width('100%')

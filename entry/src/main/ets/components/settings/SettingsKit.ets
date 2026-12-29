@@ -149,6 +149,7 @@ export struct SettingsToggleRow {
       Toggle({ type: ToggleType.Switch, isOn: this.isOn })
         .selectedColor(this.theme.colors.primary)
         .switchPointColor(this.theme.colors.onPrimary)
+        .accessibilityText(this.title)
         .enabled(this.interactive)
         .opacity(this.interactive ? 1 : 0.45)
         .onChange((value: boolean) => {
@@ -202,11 +203,9 @@ export struct SettingsLinkRow {
       .layoutWeight(1)
 
       if (this.showChevron) {
-        Glyph({
-          icon: $r('app.media.ic_chevron_right'),
-          iconSize: 20,
-          tint: withAlpha(this.theme.colors.onSurface, 0.38)
-        })
+        SymbolGlyph($r('sys.symbol.chevron_forward'))
+          .fontSize(18)
+          .fontColor([withAlpha(this.theme.colors.onSurface, 0.38)])
       }
     }
     .width('100%')
@@ -214,6 +213,7 @@ export struct SettingsLinkRow {
     .padding({ left: SETTINGS_ROW_INSET, right: SETTINGS_ROW_INSET, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Center)
     .opacity(this.disabled ? 0.45 : 1)
+    .enabled(!this.disabled)
     .onClick(() => {
       if (!this.disabled) {
         this.onTap();
@@ -264,12 +264,9 @@ export struct SettingsOptionRow {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '45%' })
 
-      Image($r('app.media.ic_chevron_right'))
-        .width(16)
-        .height(16)
-        .objectFit(ImageFit.Contain)
-        .fillColor(withAlpha(this.theme.colors.onSurfaceVariant, 0.6))
-        .rotate({ angle: 90 })
+      SymbolGlyph($r('sys.symbol.chevron_down'))
+        .fontSize(16)
+        .fontColor([withAlpha(this.theme.colors.onSurfaceVariant, 0.6)])
     }
     .width('100%')
     .constraintSize({ minHeight: ROW_MIN_HEIGHT })
@@ -432,7 +429,7 @@ export struct SettingsCheckRow {
     Row({ space: 8 }) {
       Stack({ alignContent: Alignment.Center }) {
         if (this.selected) {
-          Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+          SymbolGlyph($r('sys.symbol.checkmark')).fontSize(20).fontColor([this.theme.colors.primary])
         }
       }
       .width(24)

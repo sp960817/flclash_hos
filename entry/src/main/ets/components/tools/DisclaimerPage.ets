@@ -298,7 +298,7 @@ export struct DisclaimerPage {
 
               if (this.accepted) {
                 Row({ space: 8 }) {
-                  Glyph({ icon: $r('app.media.ic_check'), iconSize: 16, tint: this.theme.colors.success })
+                  SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.theme.colors.success])
                   Text(Strings.t(K.agree) + ' (v' + DISCLAIMER_VERSION.toString() + ')')
                     .fontSize(this.theme.scaled(13))
                     .fontColor(this.theme.colors.success)

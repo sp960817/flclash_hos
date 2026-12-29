@@ -6,7 +6,6 @@ import { ProfilesState } from '../../services/state/ProfilesState';
 import { GroupIcon } from '../proxies/GroupIcon';
 import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
-import { Glyph } from '../common/Glyph';
 import { SearchField } from '../common/SearchField';
 import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from '../profiles/ProfileTheme';
 
@@ -62,13 +61,14 @@ export struct GroupIconPicker {
   build() {
     Column({ space: 12 }) {
       Row({ space: 4 }) {
-        Row() {
-          Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.chevron_backward')).fontSize(24).fontColor([this.theme.colors.onSurface])
         }
         .width(44)
         .height(44)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(22)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(Strings.t(K.close))
         .onClick(() => this.onClose())
         Text(Strings.t(K.icon))
           .fontSize(this.theme.scaled(20))
@@ -79,7 +79,8 @@ export struct GroupIconPicker {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.value !== '') {
-          Text(Strings.t(K.remove))
+          Button(Strings.t(K.remove))
+            .backgroundColor(Color.Transparent)
             .fontSize(this.theme.scaled(14))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)

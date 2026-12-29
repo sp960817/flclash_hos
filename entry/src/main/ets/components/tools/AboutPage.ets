@@ -84,6 +84,7 @@ export struct AboutPage {
   }
 
   aboutToDisappear(): void {
+    this.taps = 0;
     if (this.tapTimer !== -1) {
       clearTimeout(this.tapTimer);
       this.tapTimer = -1;
@@ -236,7 +237,7 @@ export struct AboutPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 18, tint: this.theme.colors.outline })
+      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(18).fontColor([this.theme.colors.outline])
     }
     .width('100%')
     .padding({ left: 4, right: 4, top: 10, bottom: 10 })
