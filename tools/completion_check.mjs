@@ -77,35 +77,55 @@ assert.deepEqual(editorCompletions('mix' + 'a'.repeat(200000), 'yaml', 3, 3), []
 
 // Exercise EditorPage's actual click/undo/redo guards with a controller stub.
 // This does not simulate ArkUI rendering, focus dispatch or keyboard behavior.
-const methods = page.slice(page.indexOf('  private dismissSuggestions'), page.indexOf('  private isDirty'));
+function methodRange(first, endExclusive) {
+  const start = page.indexOf('  private ' + first + '(');
+  const end = page.indexOf('  private ' + endExclusive + '(');
+  assert.ok(start >= 0 && end > start, 'Missing EditorPage method range ' + first + ' to ' + endExclusive);
+  return page.slice(start, end);
+}
 const { Harness } = await load(engine + `
 const MAX_HISTORY = 100;
 class CompletionFrame { constructor(move) { this.move = move; } }
 export class Harness {
   getUIContext() { return { postFrameCallback: frame => frame.move() }; }
   recomputeMatches() {}
-  ${methods}
+  ${methodRange('dismissSuggestions', 'isDirty')}
+  ${methodRange('updateText', 'editorHeight')}
 }`);
 function harness() {
   const text = 'mix\nmode: rule';
   const controller = { pos: 3, getCaretOffset() { return { index: this.pos }; },
     caretPosition(pos) { this.pos = pos; } };
-  return Object.assign(new Harness(), { text, editorFocused: true, selectionCollapsed: true, revision: 0,
+  const instance = Object.assign(new Harness(), { lineTotal: 1, editorFocused: true, selectionCollapsed: true, revision: 0,
     history: [text], historyIndex: 0, language: 'yaml', controller, suggestions: options('mix|\nmode: rule') });
+  instance.updateText(text);
+  return instance;
 }
 const editor = harness();
 editor.acceptSuggestion(editor.suggestions[0]);
 assert.equal(editor.text, 'mixed-port: \nmode: rule');
 assert.equal(editor.controller.pos, 'mixed-port: '.length);
 assert.equal(editor.history.length, 2);
+assert.equal(editor.lineTotal, 2);
 editor.undo();
 assert.equal(editor.text, 'mix\nmode: rule');
 editor.redo();
 assert.equal(editor.text, 'mixed-port: \nmode: rule');
+const lines = harness();
+lines.applyEdit('first\r\n\nlast\n');
+assert.equal(lines.lineTotal, 4);
+assert.equal(lines.gutterText(), '1\n2\n3\n4');
+lines.undo();
+assert.equal(lines.lineTotal, 2);
+lines.redo();
+assert.equal(lines.lineTotal, 4);
+lines.applyEdit('');
+assert.equal(lines.lineTotal, 1);
+assert.equal(lines.gutterText(), '1');
 for (const guard of [{ readOnly: true }, { highlightMode: true }, { selectionCollapsed: false },
   { editorFocused: false }, { findOpen: true }, { controller: { getCaretOffset: () => ({ index: 2 }) } }]) {
   const blocked = Object.assign(harness(), guard);
   blocked.acceptSuggestion(blocked.suggestions[0]);
   assert.equal(blocked.history.length, 1);
 }
-console.log('PASS completion: YAML, rules, script, caret insertion, undo/redo and guards');
+console.log('PASS completion: YAML, rules, script, caret insertion, line counts, gutter, undo/redo and guards');
