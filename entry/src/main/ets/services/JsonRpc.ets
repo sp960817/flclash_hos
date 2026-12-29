@@ -308,7 +308,7 @@ export class JsonRpcClient {
   }
 
   private onChunk(chunk: Uint8Array): void {
-    this.rx = concatBytes([this.rx, chunk]);
+    this.rx = this.rx.length === 0 ? chunk : concatBytes([this.rx, chunk]);
     this.pump = this.pump.then(() => this.drainFrames()).catch(() => {
       // Errors are surfaced through failAll inside drainFrames.
     });
@@ -325,7 +325,9 @@ export class JsonRpcClient {
         return;
       }
       const payload = this.rx.slice(4, 4 + length);
-      this.rx = this.rx.slice(4 + length);
+      // A socket read may contain many log frames. Advance a view instead
+      // of copying the entire remaining batch after each record.
+      this.rx = this.rx.length === 4 + length ? new Uint8Array(0) : this.rx.subarray(4 + length);
       if (!this.handshakeDone) {
         await this.onHandshakeFrame(payload);
       } else {
