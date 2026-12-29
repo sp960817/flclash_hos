@@ -29,7 +29,7 @@ export struct MoreSheet {
   onSelect: (route: string) => void = () => {
   };
 
-  private entries(): MoreEntry[] {
+  private entries(_revision: number): MoreEntry[] {
     return [
       new MoreEntry('requests', Strings.t(K.requests), $r('app.media.ic_requests')),
       new MoreEntry('resources', Strings.t(K.resources), $r('app.media.ic_resources')),
@@ -39,9 +39,7 @@ export struct MoreSheet {
   }
 
   private pick(route: string): void {
-    this.getUIContext().animateTo({ duration: 160, curve: Curve.EaseIn }, () => {
-      this.visible = false;
-    });
+    this.visible = false;
     this.onSelect(route);
   }
 
@@ -59,7 +57,7 @@ export struct MoreSheet {
     BottomSheet({ visible: $visible, title: Strings.t(K.more), maxHeightRatio: 0.72 }) {
       Card({ inset: 12 }) {
         Column() {
-          ForEach(this.entries(), (entry: MoreEntry) => {
+          ForEach(this.entries(this.l10nRevision), (entry: MoreEntry) => {
             ListRow({
               title: entry.label,
               icon: entry.icon,
@@ -68,7 +66,7 @@ export struct MoreSheet {
                 this.pick(entry.route);
               }
             })
-          }, (entry: MoreEntry) => entry.route)
+          }, (entry: MoreEntry) => entry.route + ':' + entry.label)
         }
         .width('100%')
       }

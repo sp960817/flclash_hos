@@ -22,12 +22,15 @@ export struct ActionButton {
       return this.theme.colors.primary;
     }
     if (this.variant === 'tonal') {
-      return this.theme.colors.surfaceContainer;
+      return this.theme.colors.primaryContainer;
     }
     return '#00000000';
   }
 
   private fg(): string {
+    if (this.variant === 'tonal') {
+      return this.theme.colors.onPrimaryContainer;
+    }
     if (this.variant === 'filled') {
       return this.theme.colors.onPrimary;
     }

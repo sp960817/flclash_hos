@@ -12,7 +12,7 @@
  * carries every pref + resolved `ThemeColors`) to AppStorage key `'theme'`.
  * Components read it with
  *   `@StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();`
- * and re-render whenever a setter runs or the system dark/light mode flips.
+ * and re-render when a preference changes or the system dark/light mode flips.
  *
  * Dark mode is applied for real: `ApplicationContext.setColorMode` switches the
  * app's resource qualifier, so `$r('app.color.*')` (light + resources/dark
@@ -94,7 +94,7 @@ export class ThemeType {
   static readonly LINE_TITLE_3: number = 25;
 }
 
-/** Design tokens: corner radii (FlClash prism_ui AppCorner). */
+/** Shared radii for cards, overlays and controls. */
 export class ThemeRadius {
   static readonly XS: number = 8;
   static readonly SM: number = 10;
@@ -102,9 +102,9 @@ export class ThemeRadius {
   static readonly LG: number = 18;
   static readonly XL: number = 24;
   static readonly XXL: number = 30;
-  static readonly CARD: number = 26;
+  static readonly CARD: number = 18;
   static readonly SHEET: number = 32;
-  static readonly ALERT: number = 34;
+  static readonly ALERT: number = 24;
   static readonly PILL: number = 999;
 }
 
@@ -121,8 +121,8 @@ export class ThemeSpace {
 
 /**
  * Resolved palette, following FlClash's surface levels (`.agents/surfaces.md`):
- *   background = page (light tone 94 / dark tone 6)
- *   surface = card (light 98 / dark 15)
+ *   background = page (light tone 96 / dark tone 6)
+ *   surface = card (light 100 (tinted 98) / dark 15)
  *   surfaceContainer = block / field (light 92 / dark 21)
  *   surfaceContainerHigh = inset (light 90 / dark 27)
  */
@@ -422,8 +422,8 @@ export function buildThemeColors(seedHex: string, isDark: boolean, pureBlack: bo
   const mono: boolean = colorStyle === 'monochrome';
   const tinted: boolean = colorStyle === 'tinted';
   const soft: boolean = colorStyle === 'soft';
-  const surfaceCap: number = mono ? 0 : (tinted ? 0.014 : 0.006);
-  const inkCap: number = mono ? 0 : 0.008;
+  const surfaceCap: number = mono ? 0 : (tinted ? 0.014 : 0.002);
+  const inkCap: number = mono ? 0 : 0.004;
   c.isDark = isDark;
 
   if (mono) {
@@ -457,13 +457,13 @@ export function buildThemeColors(seedHex: string, isDark: boolean, pureBlack: bo
     c.warning = '#FFB86B';
     c.scrim = '#7A000000';
   } else {
-    c.background = toneColor(seed, 94, surfaceCap);
-    c.surface = toneColor(seed, 98, surfaceCap);
+    c.background = toneColor(seed, 96, surfaceCap);
+    c.surface = tinted ? toneColor(seed, 98, surfaceCap) : '#FFFFFF';
     c.surfaceContainer = toneColor(seed, 92, surfaceCap);
     c.surfaceContainerHigh = toneColor(seed, 90, surfaceCap);
     c.onBackground = toneColor(seed, 10, inkCap);
     c.onSurface = c.onBackground;
-    c.onSurfaceVariant = toneColor(seed, 46, inkCap);
+    c.onSurfaceVariant = toneColor(seed, 42, inkCap);
     c.outline = toneColor(seed, 58, inkCap);
     c.outlineVariant = toneColor(seed, 86, inkCap);
     c.error = '#BA1A1A';
@@ -472,7 +472,7 @@ export function buildThemeColors(seedHex: string, isDark: boolean, pureBlack: bo
     c.warning = '#A65B00';
     c.scrim = '#33000000';
   }
-  c.divider = withAlpha(c.onSurface, 0.14);
+  c.divider = withAlpha(c.onSurface, isDark ? 0.14 : 0.10);
   return c;
 }
 
@@ -633,29 +633,49 @@ export class ThemeManager {
     p.textScaleEnabled = store.getBoolean('theme.textScaleEnabled', p.textScaleEnabled);
     const scale: number = store.getNumber('theme.textScale', p.textScale);
     p.textScale = ThemeManager.clampScale(scale);
-    p.locale = store.getString('locale', Strings.SYSTEM);
+    p.locale = Strings.normalizePreference(store.getString('locale', Strings.SYSTEM));
     this.prefs = p;
   }
 
-  private savePrefs(): void {
+  // SettingsStore persists synchronously per key. Compare with the last
+  // published snapshot so the first edit does not write every default.
+  private commitPrefs(): void {
     const store: SettingsStore = SettingsStore.get();
-    if (!store.isReady()) {
-      return;
+    const prev: ThemeSnapshot = this.snapshotValue;
+    let changed: boolean = false;
+    const save = (key: string, before: string | number | boolean, after: string | number | boolean): void => {
+      if (before === after) {
+        return;
+      }
+      changed = true;
+      if (!store.isReady()) {
+        return;
+      }
+      if (typeof after === 'string') {
+        store.setString(key, after);
+      } else if (typeof after === 'boolean') {
+        store.setBoolean(key, after);
+      } else {
+        store.setNumber(key, after);
+      }
+    };
+    save('theme.mode', prev.themeMode, this.prefs.themeMode);
+    save('theme.pureBlack', prev.pureBlack, this.prefs.pureBlack);
+    save('theme.primaryColor', prev.primaryColor, this.prefs.primaryColor);
+    save('theme.primaryColors', JSON.stringify(prev.primaryColors), JSON.stringify(this.prefs.primaryColors));
+    save('theme.colorStyle', prev.colorStyle, this.prefs.colorStyle);
+    save('theme.navigationBarStyle', prev.navigationBarStyle, this.prefs.navigationBarStyle);
+    save('theme.tabAnimation', prev.tabAnimation, this.prefs.tabAnimation);
+    save('theme.liquidGlass', prev.liquidGlass, this.prefs.liquidGlass);
+    save('theme.filledPrefixIcons', prev.filledPrefixIcons, this.prefs.filledPrefixIcons);
+    save('theme.sidebarBlur', prev.sidebarBlur, this.prefs.sidebarBlur);
+    save('theme.fontFamily', prev.fontFamily, this.prefs.fontFamily);
+    save('theme.textScaleEnabled', prev.textScaleEnabled, this.prefs.textScaleEnabled);
+    save('theme.textScale', prev.textScale, this.prefs.textScale);
+    save('locale', prev.locale, this.prefs.locale);
+    if (changed) {
+      this.apply();
     }
-    store.setString('theme.mode', this.prefs.themeMode);
-    store.setBoolean('theme.pureBlack', this.prefs.pureBlack);
-    store.setString('theme.primaryColor', this.prefs.primaryColor);
-    store.setString('theme.primaryColors', JSON.stringify(this.prefs.primaryColors));
-    store.setString('theme.colorStyle', this.prefs.colorStyle);
-    store.setString('theme.navigationBarStyle', this.prefs.navigationBarStyle);
-    store.setString('theme.tabAnimation', this.prefs.tabAnimation);
-    store.setString('theme.liquidGlass', this.prefs.liquidGlass);
-    store.setBoolean('theme.filledPrefixIcons', this.prefs.filledPrefixIcons);
-    store.setBoolean('theme.sidebarBlur', this.prefs.sidebarBlur);
-    store.setString('theme.fontFamily', this.prefs.fontFamily);
-    store.setBoolean('theme.textScaleEnabled', this.prefs.textScaleEnabled);
-    store.setNumber('theme.textScale', this.prefs.textScale);
-    store.setString('locale', this.prefs.locale);
   }
 
   private static clampScale(scale: number): number {
@@ -716,12 +736,12 @@ export class ThemeManager {
       const dark: boolean = config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       if (dark !== this.systemDark) {
         this.systemDark = dark;
-        changed = true;
+        changed = this.prefs.themeMode === 'system';
       }
     }
     if (config.language !== undefined && config.language !== '' && config.language !== this.systemLocaleTag) {
       this.systemLocaleTag = config.language;
-      changed = true;
+      changed = changed || this.prefs.locale === Strings.SYSTEM;
     }
     if (changed && this.initialized) {
       this.apply();
@@ -768,14 +788,12 @@ export class ThemeManager {
       return;
     }
     this.prefs.themeMode = mode;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setPureBlack(enabled: boolean): void {
     this.prefs.pureBlack = enabled;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setPrimaryColor(hex: string): void {
@@ -787,8 +805,7 @@ export class ThemeManager {
     if (this.prefs.primaryColors.indexOf(norm) < 0) {
       this.prefs.primaryColors.push(norm);
     }
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   addPrimaryColor(hex: string): void {
@@ -814,8 +831,7 @@ export class ThemeManager {
     if (this.prefs.primaryColor === oldNorm) {
       this.prefs.primaryColor = newNorm;
     }
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   removePrimaryColor(hex: string): void {
@@ -830,16 +846,14 @@ export class ThemeManager {
         ? DEFAULT_PRIMARY_COLOR
         : this.prefs.primaryColors[0];
     }
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   resetPrimaryColors(): void {
     this.prefs.primaryColors = DEFAULT_PRIMARY_COLORS.slice();
     this.prefs.primaryColor = DEFAULT_PRIMARY_COLOR;
     this.prefs.colorStyle = 'vivid';
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setColorStyle(style: string): void {
@@ -847,8 +861,7 @@ export class ThemeManager {
       return;
     }
     this.prefs.colorStyle = style;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setNavigationBarStyle(style: string): void {
@@ -856,8 +869,7 @@ export class ThemeManager {
       return;
     }
     this.prefs.navigationBarStyle = style;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setTabAnimation(anim: string): void {
@@ -865,8 +877,7 @@ export class ThemeManager {
       return;
     }
     this.prefs.tabAnimation = anim;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setLiquidGlass(mode: string): void {
@@ -874,44 +885,37 @@ export class ThemeManager {
       return;
     }
     this.prefs.liquidGlass = mode;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setFilledPrefixIcons(enabled: boolean): void {
     this.prefs.filledPrefixIcons = enabled;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setSidebarBlur(enabled: boolean): void {
     this.prefs.sidebarBlur = enabled;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setFontFamily(family: string): void {
     this.prefs.fontFamily = family.trim();
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setTextScaleEnabled(enabled: boolean): void {
     this.prefs.textScaleEnabled = enabled;
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   setTextScale(scale: number): void {
     this.prefs.textScale = ThemeManager.clampScale(scale);
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 
   /** Sets the language preference: 'system' or a locale code ('en' .. 'zh'). */
   setLocale(pref: string): void {
     this.prefs.locale = Strings.normalizePreference(pref);
-    this.savePrefs();
-    this.apply();
+    this.commitPrefs();
   }
 }

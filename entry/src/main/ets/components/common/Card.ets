@@ -1,17 +1,17 @@
 /**
- * iOS-style grouped card — the base surface of the FlClash-like UI kit.
+ * Grouped surface for content and settings.
  * Usage: Card({ inset: 12 }) { ...content... }
- * inset = content padding, cornerRadius = corner radius (26 like inset-grouped lists),
+ * inset = content padding, cornerRadius = corner radius,
  * fill = '' | 'container' | 'high' | 'primary' | '#RRGGBB'.
  * Cards draw no border and no shadow; depth comes from surface tone.
  */
-import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { ThemeManager, ThemeSnapshot, ThemeRadius, ThemeSpace } from '../../services/ThemeManager';
 
 @Component
 export struct Card {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
-  @Prop inset: number = 12;
-  @Prop cornerRadius: number = 26;
+  @Prop inset: number = ThemeSpace.CARD;
+  @Prop cornerRadius: number = ThemeRadius.CARD;
   /** '' = theme surface; 'container' = surfaceContainer; or any '#RRGGBB'. */
   @Prop fill: string = '';
   @BuilderParam content: () => void = this.empty;

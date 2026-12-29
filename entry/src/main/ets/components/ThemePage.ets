@@ -36,7 +36,6 @@ import { FormRow } from './common/FormRow';
 import { ActionButton } from './common/ActionButton';
 import { AppDialog } from './common/Dialog';
 import { BottomSheet } from './common/Sheet';
-import { Glyph } from './common/Glyph';
 
 @Component
 export struct ThemePage {
@@ -338,8 +337,8 @@ export struct ThemePage {
     if (kind === 'system') {
       Stack() {
         Row() {
-          Column().width('50%').height('100%').backgroundColor('#F2ECEC')
-          Column().width('50%').height('100%').backgroundColor('#1F1A1A')
+          Column().width('50%').height('100%').backgroundColor('#F4F5F7')
+          Column().width('50%').height('100%').backgroundColor('#191A1C')
         }
         .width('100%')
         .height('100%')
@@ -347,11 +346,11 @@ export struct ThemePage {
         Column() {
           Column({ space: 2 }) {
             Row().width(14).height(4).borderRadius(2).backgroundColor('#FFFFFF')
-            Row().width(8).height(8).borderRadius(4).backgroundColor('#F14544').margin({ top: 2 })
+            Row().width(8).height(8).borderRadius(4).backgroundColor(this.theme.colors.primary).margin({ top: 2 })
           }
           .padding(4)
           .borderRadius(5)
-          .backgroundColor('#DAD4D4')
+          .backgroundColor('#D8DADE')
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
@@ -372,22 +371,22 @@ export struct ThemePage {
               .width(16)
               .height(4)
               .borderRadius(2)
-              .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#4A4545' : '#FFFFFF')
+              .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#48494C' : '#FFFFFF')
             Row()
               .width(22)
               .height(4)
               .borderRadius(2)
-              .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#4A4545' : '#FFFFFF')
+              .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#48494C' : '#FFFFFF')
             Row()
               .width(8)
               .height(8)
               .borderRadius(4)
-              .backgroundColor('#F44847')
+              .backgroundColor(this.theme.colors.primary)
               .margin({ top: 2 })
           }
           .padding(4)
           .borderRadius(5)
-          .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#2E2A2A' : '#E6E1E0')
+          .backgroundColor(kind === 'dark' || kind === 'pureBlack' ? '#2C2D30' : '#E3E5E8')
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
@@ -397,9 +396,9 @@ export struct ThemePage {
 
         if (kind === 'nav-docked' || kind === 'nav-floating') {
           Row({ space: 3 }) {
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#F44847')
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#BDB7B7')
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#BDB7B7')
+            Row().width(4).height(4).borderRadius(2).backgroundColor(this.theme.colors.primary)
+            Row().width(4).height(4).borderRadius(2).backgroundColor('#B7BAC0')
+            Row().width(4).height(4).borderRadius(2).backgroundColor('#B7BAC0')
           }
           .height(8)
           .width(kind === 'nav-floating' ? 30 : '100%')
@@ -410,16 +409,17 @@ export struct ThemePage {
           .margin({ bottom: kind === 'nav-floating' ? 4 : 0 })
         } else if (kind === 'glass-none' || kind === 'glass-standard' || kind === 'glass-ultra') {
           Row({ space: 3 }) {
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#F44847')
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#BDB7B7')
-            Row().width(4).height(4).borderRadius(2).backgroundColor('#BDB7B7')
+            Row().width(4).height(4).borderRadius(2).backgroundColor(this.theme.colors.primary)
+            Row().width(4).height(4).borderRadius(2).backgroundColor('#B7BAC0')
+            Row().width(4).height(4).borderRadius(2).backgroundColor('#B7BAC0')
           }
           .height(8)
           .width(30)
           .justifyContent(FlexAlign.Center)
           .alignItems(VerticalAlign.Center)
           .borderRadius(4)
-          .backgroundColor(kind === 'glass-none' ? '#FFFFFF' : (kind === 'glass-standard' ? '#FFE3E1' : '#FFD0CC'))
+          .backgroundColor(kind === 'glass-none' ? '#FFFFFF' :
+            (kind === 'glass-standard' ? this.theme.colors.surfaceContainer : this.theme.colors.primaryContainer))
           .opacity(kind === 'glass-ultra' ? 0.86 : 0.96)
           .margin({ bottom: 4 })
         } else if (kind === 'tab-slide' || kind === 'tab-fade') {
@@ -452,7 +452,7 @@ export struct ThemePage {
       .backgroundColor(
         kind === 'pureBlack' ? '#000000' :
           ((kind === 'dark' || kind === 'glass-standard' || kind === 'glass-ultra' || kind === 'nav-docked' ||
-            kind === 'nav-floating' || kind === 'glass-none') ? '#1F1A1A' : '#F2ECEC')
+            kind === 'nav-floating' || kind === 'glass-none') ? '#191A1C' : '#F4F5F7')
       )
     }
   }
@@ -470,12 +470,16 @@ export struct ThemePage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (selected) {
-        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(20)
+          .fontColor([this.theme.colors.primary])
+          .accessibilityLevel('no')
       }
     }
     .width('100%')
     .padding({ left: 10, right: 12, top: 11, bottom: 11 })
     .alignItems(VerticalAlign.Center)
+    .accessibilitySelected(selected)
     .onClick(() => {
       this.pickChoice(group, value);
     })
@@ -518,17 +522,24 @@ export struct ThemePage {
 
   @Builder
   swatchColor(color: string) {
-    Stack({ alignContent: Alignment.Center }) {
+    Button({ type: ButtonType.Circle, stateEffect: true }) {
       Circle()
         .width(32)
         .height(32)
         .fill(color)
       if (color === this.theme.primaryColor) {
-        Glyph({ icon: $r('app.media.ic_check'), iconSize: 18, tint: this.checkTint(color) })
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(18)
+          .fontColor([this.checkTint(color)])
+          .accessibilityLevel('no')
       }
     }
     .width(44)
     .height(44)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(color)
+    .accessibilitySelected(color === this.theme.primaryColor)
     .borderRadius(22)
     .border({
       width: color === this.theme.primaryColor ? 2.5 : 0,
@@ -596,7 +607,10 @@ export struct ThemePage {
               .fontColor(this.theme.colors.onSurfaceVariant)
               .fontFamily(this.theme.fontFamily)
               .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
-            Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
+            SymbolGlyph($r('sys.symbol.chevron_forward'))
+              .fontSize(16)
+              .fontColor([this.theme.colors.onSurfaceVariant])
+              .accessibilityLevel('no')
           }
           .width('100%')
           .padding({ left: 4, right: 4, top: 12, bottom: 6 })
@@ -796,11 +810,15 @@ export struct ThemePage {
         .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
         .layoutWeight(1)
       if (value === this.theme.colorStyle) {
-        Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(20)
+          .fontColor([this.theme.colors.primary])
+          .accessibilityLevel('no')
       }
     }
     .width('100%')
-    .height(52)
+    .constraintSize({ minHeight: 52 })
+    .accessibilitySelected(value === this.theme.colorStyle)
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.manager().setColorStyle(value);

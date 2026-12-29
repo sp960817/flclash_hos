@@ -26,6 +26,9 @@ export struct Glyph {
   }
 
   private plate(): string {
+    if (this.theme.colorStyle === 'monochrome') {
+      return this.theme.colors.surfaceContainer;
+    }
     if (this.tone === 'data') {
       return this.theme.isDark ? '#123A5C' : '#DCEEFF';
     }
@@ -41,6 +44,9 @@ export struct Glyph {
   private ink(): string {
     if (this.tint !== '' && this.tint !== this.theme.colors.onSurfaceVariant) {
       return this.tint;
+    }
+    if (this.theme.colorStyle === 'monochrome') {
+      return this.theme.colors.onSurface;
     }
     if (this.tone === 'data') {
       return this.theme.isDark ? '#A9D6FF' : '#0B4F8A';

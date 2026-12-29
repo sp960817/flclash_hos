@@ -25,6 +25,7 @@ import { ListRow } from './common/ListRow';
 import { ToolsNav } from './tools/ToolsNav';
 
 export class ToolsViewParams {
+  localizedTitles: boolean = false;
   title: string = '';
   moreTitle: string = '';
   /** Opens the More sheet (Requests / Resources / Logs / Usage). */
@@ -55,6 +56,14 @@ struct ToolsViewBody {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   params: ToolsViewParams = new ToolsViewParams();
 
+  private title(_revision: number): string {
+    return this.params.localizedTitles || this.params.title === '' ? Strings.t(K.tools) : this.params.title;
+  }
+
+  private moreTitle(_revision: number): string {
+    return this.params.localizedTitles ? Strings.t(K.more) : this.params.moreTitle;
+  }
+
   private resolve(routes: string[]): string {
     return ToolsNav.resolve(routes);
   }
@@ -66,7 +75,7 @@ struct ToolsViewBody {
     }
   }
 
-  private coreRows(): ToolRow[] {
+  private coreRows(_revision: number): ToolRow[] {
     return [
       new ToolRow(Strings.t(K.general), ['general'], $r('app.media.ic_settings')),
       new ToolRow(Strings.t(K.tun), ['tun'], $r('app.media.ic_tools_tun')),
@@ -81,7 +90,7 @@ struct ToolsViewBody {
     ];
   }
 
-  private appRows(): ToolRow[] {
+  private appRows(_revision: number): ToolRow[] {
     return [
       new ToolRow(Strings.t(K.language), ['language'], $r('app.media.ic_language')),
       new ToolRow(Strings.t(K.theme), ['theme'], $r('app.media.ic_theme')),
@@ -89,7 +98,7 @@ struct ToolsViewBody {
     ];
   }
 
-  private otherRows(): ToolRow[] {
+  private otherRows(_revision: number): ToolRow[] {
     return [
       new ToolRow(Strings.t(K.disclaimer), ['disclaimer'], $r('app.media.ic_tools_disclaimer')),
       new ToolRow(Strings.t(K.developerMode), ['developer'], $r('app.media.ic_tools_developer')),
@@ -99,13 +108,14 @@ struct ToolsViewBody {
   }
 
   @Builder
-  rowItem(row: ToolRow) {
+  rowItem(row: ToolRow, available: boolean, tone: string) {
     ListRow({
       title: row.label,
-      subtitle: this.resolve(row.routes) === '' ? Strings.t(K.serviceComingSoon) : '',
+      subtitle: !available ? Strings.t(K.serviceComingSoon) : '',
       icon: row.icon,
-      disabled: this.resolve(row.routes) === '',
-      showChevron: this.resolve(row.routes) !== '',
+      tone: tone,
+      disabled: !available,
+      showChevron: available,
       onTap: () => {
         this.open(row.routes);
       }
@@ -113,14 +123,14 @@ struct ToolsViewBody {
   }
 
   @Builder
-  section(title: string, rows: ToolRow[]) {
+  section(title: string, rows: ToolRow[], tone: string) {
     Column() {
       SectionHeader({ title: title, inset: 4 })
-      Card({ inset: 12, cornerRadius: 20 }) {
+      Card() {
         Column() {
           ForEach(rows, (row: ToolRow) => {
-            this.rowItem(row)
-          }, (row: ToolRow) => row.label)
+            this.rowItem(row, this.resolve(row.routes) !== '', tone)
+          }, (row: ToolRow) => row.routes[0] + ':' + row.label)
         }
         .width('100%')
       }
@@ -133,21 +143,21 @@ struct ToolsViewBody {
     Column() {
       // Fixed header — the title and the 更多 entry stay reachable while the list scrolls.
       Row() {
-        Text(this.params.title !== '' ? this.params.title : Strings.t(K.tools))
+        Text(this.title(this.l10nRevision))
           .fontSize(this.theme.scaled(30))
           .fontWeight(700)
           .fontColor(this.theme.colors.onSurface)
           .fontFamily(this.theme.fontFamily)
           .letterSpacing(-0.5)
           .layoutWeight(1)
-        if (this.params.moreTitle !== '') {
+        if (this.params.localizedTitles || this.params.moreTitle !== '') {
           Button({ type: ButtonType.Capsule, stateEffect: true }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.ellipsis_circle'))
                 .fontSize(20)
                 .fontColor([this.theme.colors.onPrimaryContainer])
                 .renderingStrategy(SymbolRenderingStrategy.MULTIPLE_OPACITY)
-              Text(this.params.moreTitle)
+              Text(this.moreTitle(this.l10nRevision))
                 .fontSize(this.theme.scaled(14))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.theme.colors.onPrimaryContainer)
@@ -161,7 +171,7 @@ struct ToolsViewBody {
           .padding(0)
           .borderRadius(20)
           .backgroundColor(this.theme.colors.primaryContainer)
-          .accessibilityText(this.params.moreTitle)
+          .accessibilityText(this.moreTitle(this.l10nRevision))
           .onClick(() => {
             this.params.onOpenMore();
           })
@@ -173,9 +183,9 @@ struct ToolsViewBody {
 
       Scroll() {
         Column() {
-          this.section(Strings.t(K.coreGroup), this.coreRows())
-          this.section(Strings.t(K.settings), this.appRows())
-          this.section(Strings.t(K.other), this.otherRows())
+          this.section(Strings.t(K.coreGroup), this.coreRows(this.l10nRevision), 'connection')
+          this.section(Strings.t(K.settings), this.appRows(this.l10nRevision), 'settings')
+          this.section(Strings.t(K.other), this.otherRows(this.l10nRevision), 'system')
         }
         .width('100%')
         .padding({ bottom: this.theme.navFloating() ? 108 : 28 })

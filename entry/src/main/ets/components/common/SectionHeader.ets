@@ -1,6 +1,5 @@
 /**
- * Grouped list section header (footnote 13 onSurfaceVariant like iOS inset
- * grouped headers) with optional caption and trailing action text.
+ * Grouped list section header with optional caption and trailing action text.
  */
 import { ThemeManager, ThemeSnapshot, ThemeSpace, ThemeType } from '../../services/ThemeManager';
 
@@ -25,12 +24,13 @@ export struct SectionHeader {
           .lineHeight(this.theme.scaled(ThemeType.LINE_FOOTNOTE))
           .layoutWeight(1)
         if (this.action !== '') {
-          Text(this.action)
+          Button(this.action, { type: ButtonType.Capsule, stateEffect: true })
+            .backgroundColor(Color.Transparent)
+            .constraintSize({ minHeight: 36 })
             .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.theme.colors.primary)
             .fontFamily(this.theme.fontFamily)
-            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
             .padding({ left: 8, right: 4, top: 2, bottom: 2 })
             .onClick(() => {
               this.onAction();

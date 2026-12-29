@@ -1,5 +1,5 @@
 /**
- * Alert dialog overlay (UIAlertController-like: 320 max wide, corner 34,
+ * Alert dialog overlay (320 max wide,
  * left-aligned 17 semibold title + 15 body, 48 high capsule buttons with 16
  * side/bottom margins and 8 gap; preferred action filled primary, the other
  * gray, destructive in error text).
@@ -29,16 +29,12 @@ export struct AppDialog {
   }
 
   private dismiss(): void {
-    this.getUIContext().animateTo({ duration: 140, curve: Curve.EaseIn }, () => {
-      this.show = false;
-    });
+    this.show = false;
     this.onCancel();
   }
 
   private confirm(): void {
-    this.getUIContext().animateTo({ duration: 140, curve: Curve.EaseIn }, () => {
-      this.show = false;
-    });
+    this.show = false;
     this.onConfirm();
   }
 
@@ -133,7 +129,7 @@ export struct AppDialog {
         .padding({ top: 22 })
         .borderRadius(ThemeRadius.ALERT)
         .backgroundColor(this.theme.floatingColor())
-        .shadow({ radius: 30, color: '#1F000000', offsetY: 8 })
+        .shadow({ radius: 16, color: '#1F000000', offsetY: 8 })
         .onClick(() => {
           // swallow clicks so they do not reach the scrim
         })

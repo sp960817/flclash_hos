@@ -12,7 +12,7 @@ export struct LanguagePage {
   @StorageProp('l10nRevision') l10nRevision: number = 0;
 
   private currentPref(): string {
-    return Strings.preferenceValue();
+    return this.theme.locale;
   }
 
   private choose(code: string): void {

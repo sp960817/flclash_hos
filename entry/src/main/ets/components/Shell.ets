@@ -69,13 +69,17 @@ export struct Shell {
   @State needsConsent: boolean = false;
   private tabsController: TabsController = new TabsController();
   private navStack: NavPathStack = new NavPathStack();
+  private windowGeneration: number = 0;
+  private chromeDark: boolean = false;
+  private bootTimer: number = -1;
   private bootAttempts: number = 0;
   private mainWindow: window.Window | null = null;
   private avoidCallback: ((options: window.AvoidAreaOptions) => void) | null = null;
 
   aboutToAppear(): void {
+    this.windowGeneration++;
+    this.bootAttempts = 0;
     this.bootTheme();
-    this.syncWindowChrome();
     registerBuiltInPages();
     registerAppSubPages();
     // WS9 pages push through ToolsNav (About → Check update, …): bind it to the
@@ -87,6 +91,8 @@ export struct Shell {
   }
 
   aboutToDisappear(): void {
+    this.windowGeneration++;
+    clearTimeout(this.bootTimer);
     ToolsNav.setHandler(null);
     ShellBack.set(null);
     if (this.mainWindow !== null && this.avoidCallback !== null) {
@@ -101,7 +107,10 @@ export struct Shell {
   }
 
   onThemeChanged(): void {
-    this.syncWindowChrome();
+    if (this.mainWindow !== null && this.chromeDark !== this.theme.isDark) {
+      this.chromeDark = this.theme.isDark;
+      applyWindowChrome(this.mainWindow, this.chromeDark);
+    }
   }
 
   private syncWindowChrome(): void {
@@ -109,10 +118,18 @@ export struct Shell {
     if (host === undefined) {
       return;
     }
+    const generation: number = this.windowGeneration;
     window.getLastWindow(host).then((win: window.Window) => {
-      this.mainWindow = win;
+      if (generation !== this.windowGeneration) {
+        return;
+      }
       enableImmersiveWindow(win).then(() => {
-        applyWindowChrome(win, this.theme.isDark);
+        if (generation !== this.windowGeneration) {
+          return;
+        }
+        this.mainWindow = win;
+        this.chromeDark = this.theme.isDark;
+        applyWindowChrome(win, this.chromeDark);
         this.updateWindowInsets(win);
         this.watchAvoidArea(win);
       });
@@ -151,7 +168,11 @@ export struct Shell {
     if (this.avoidCallback !== null) {
       return;
     }
-    this.avoidCallback = (_options: window.AvoidAreaOptions) => {
+    this.avoidCallback = (options: window.AvoidAreaOptions) => {
+      if (options.type !== window.AvoidAreaType.TYPE_SYSTEM &&
+        options.type !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
+        return;
+      }
       this.updateWindowInsets(win);
     };
     try {
@@ -164,7 +185,7 @@ export struct Shell {
   private bootTheme(): void {
     if (ThemeManager.get().isInitialized()) {
       this.refreshConsent();
-      this.onThemeChanged();
+      this.syncWindowChrome();
       return;
     }
     try {
@@ -174,12 +195,12 @@ export struct Shell {
       }
       ThemeManager.get().init(host.filesDir, host.getApplicationContext());
       this.refreshConsent();
-      this.onThemeChanged();
+      this.syncWindowChrome();
     } catch (err) {
       // UI context not ready yet: retry shortly, keep defaults until then.
       this.bootAttempts++;
       if (this.bootAttempts <= 5) {
-        setTimeout(() => {
+        this.bootTimer = setTimeout(() => {
           this.bootTheme();
         }, 50);
       }
@@ -234,19 +255,23 @@ export struct Shell {
     return false;
   }
 
+  // Keep tab identities stable when a language change updates their labels.
+  private localized(key: string, _revision: number): string {
+    return Strings.t(key);
+  }
+
   private tabs(): TabItem[] {
     return [
-      new TabItem('dashboard', Strings.t(K.dashboard), $r('sys.symbol.house')),
-      new TabItem('proxies', Strings.t(K.proxies), $r('sys.symbol.square_grid_2x2')),
-      new TabItem('profiles', Strings.t(K.profiles), $r('sys.symbol.doc_text')),
-      new TabItem('tools', Strings.t(K.tools), $r('sys.symbol.gearshape'))
+      new TabItem('dashboard', K.dashboard, $r('sys.symbol.house')),
+      new TabItem('proxies', K.proxies, $r('sys.symbol.square_grid_2x2')),
+      new TabItem('profiles', K.profiles, $r('sys.symbol.doc_text')),
+      new TabItem('tools', K.tools, $r('sys.symbol.gearshape'))
     ];
   }
 
   private toolsParams(): ToolsViewParams {
     const p: ToolsViewParams = new ToolsViewParams();
-    p.title = Strings.t(K.tools);
-    p.moreTitle = Strings.t(K.more);
+    p.localizedTitles = true;
     p.onOpenMore = () => {
       this.moreVisible = true;
     };
@@ -347,31 +372,30 @@ export struct Shell {
           this.activeTabIndex === index ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant
         ])
         .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.activeTabIndex === index)
     }
     .width(40)
     .height(22)
 
-    Text(item.label)
-      .fontSize(this.theme.scaled(9))
+    Text(this.localized(item.label, this.l10nRevision))
+      .fontSize(this.theme.scaled(11))
       .fontWeight(this.activeTabIndex === index ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.activeTabIndex === index ? this.theme.colors.primary : this.theme.colors.onSurfaceVariant)
       .fontFamily(this.theme.fontFamily)
-      .lineHeight(10)
+      .lineHeight(this.theme.scaled(14))
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
   }
 
   @Builder
   tabBarItem(item: TabItem, index: number) {
-    Column({ space: 1 }) {
+    Column({ space: 2 }) {
       this.tabVisual(item, index)
     }
     .width('100%')
     .height(44)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .accessibilityText(item.label)
+    .accessibilityText(this.localized(item.label, this.l10nRevision))
     .accessibilitySelected(this.activeTabIndex === index)
     .onClick(() => {
       this.switchTab(item.key);
@@ -380,14 +404,14 @@ export struct Shell {
 
   @Builder
   solidDockItem(item: TabItem, index: number) {
-    Column({ space: 1 }) {
+    Column({ space: 2 }) {
       this.tabVisual(item, index)
     }
     .layoutWeight(1)
     .height(44)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .accessibilityText(item.label)
+    .accessibilityText(this.localized(item.label, this.l10nRevision))
     .accessibilitySelected(this.activeTabIndex === index)
     .onClick(() => {
       this.switchTab(item.key);
@@ -455,7 +479,9 @@ export struct Shell {
       } : undefined)
       .animationDuration(this.theme.tabAnimation === 'slide' ? 240 : 180)
       .onChange((index: number) => {
-        this.activeTabIndex = index;
+        if (index !== this.activeTabIndex) {
+          this.activeTabIndex = index;
+        }
       })
       .backgroundColor(this.theme.colors.background)
 
@@ -465,6 +491,8 @@ export struct Shell {
     }
     .width('100%')
     .height('100%')
+    .padding({ bottom: this.theme.navFloating() ? 0 : this.bottomInsetVp })
+    .backgroundColor(this.theme.floatingColor())
   }
 
   @Builder
@@ -481,14 +509,15 @@ export struct Shell {
       .borderRadius(25)
       .backgroundColor(this.theme.floatingColor())
       .shadow({
-        radius: 18,
-        color: this.withAlpha(this.theme.colors.primary, this.theme.isDark ? '33' : '26'),
-        offsetY: 5
+        radius: 12,
+        color: this.theme.isDark ? '#50000000' : '#19000000',
+        offsetY: 3
       })
       .clip(true)
       .alignItems(VerticalAlign.Center)
     }
-    .width('80%')
+    .width('86%')
+    .constraintSize({ maxWidth: 352 })
     .padding({ bottom: this.bottomInsetVp + 10 })
     .alignItems(HorizontalAlign.Center)
   }

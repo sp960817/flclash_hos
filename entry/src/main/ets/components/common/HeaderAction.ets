@@ -33,14 +33,14 @@ export struct HeaderAction {
   }
 
   private foreground(): string {
+    if (!this.isEnabled) {
+      return this.theme.colors.onSurfaceVariant;
+    }
     if (this.tone === 'primary') {
       return this.theme.colors.onPrimary;
     }
     if (this.tone === 'accent') {
-      return this.theme.colors.primary;
-    }
-    if (!this.isEnabled) {
-      return this.theme.colors.outline;
+      return this.theme.colors.onPrimaryContainer;
     }
     return this.theme.colors.onSurfaceVariant;
   }

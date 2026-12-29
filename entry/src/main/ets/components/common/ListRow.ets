@@ -1,7 +1,6 @@
 /**
  * Settings / list row: optional leading glyph, title + subtitle, value,
- * chevron. iOS inset-grouped metrics (FlClash ListRow): body 17 title, 13
- * footnote subtitle, one-line 15 dp vertical padding, two-line 10 dp.
+ * directional system chevron.
  * For switch rows use SwitchRow; for text fields use FormRow.
  */
 import { ThemeManager, ThemeSnapshot, ThemeType } from '../../services/ThemeManager';
@@ -50,16 +49,11 @@ export struct ListRow {
     if (this.compact) {
       return 6;
     }
-    // Card pages keep their own inset, so rows stay compact enough to land
-    // near the 53 / 62 dp inset-grouped heights once that inset is added.
-    return this.subtitle !== '' ? 8 : 9;
+    return 9;
   }
 
   private rowGap(): number {
-    if (this.icon === null) {
-      return 0;
-    }
-    return this.theme.filledPrefixIcons ? 12 : 14;
+    return this.compact ? 6 : 10;
   }
 
   build() {
@@ -106,14 +100,15 @@ export struct ListRow {
           .constraintSize({ maxWidth: '45%' })
       }
       if (this.showChevron) {
-        Glyph({
-          icon: $r('app.media.ic_chevron_right'),
-          iconSize: 20,
-          tint: this.destructive ? this.theme.colors.error : this.theme.colors.onSurfaceVariant
-        })
+        SymbolGlyph($r('sys.symbol.chevron_forward'))
+          .fontSize(16)
+          .fontColor([this.destructive ? this.theme.colors.error : this.theme.colors.outline])
+          .accessibilityLevel('no')
       }
     }
     .width('100%')
+    .constraintSize({ minHeight: this.compact ? 40 : 48 })
+    .enabled(!this.disabled)
     .padding({ left: 4, right: 4, top: this.verticalPadding(), bottom: this.verticalPadding() })
     .alignItems(VerticalAlign.Center)
     .opacity(this.disabled ? 0.55 : 1)

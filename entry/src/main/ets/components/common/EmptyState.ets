@@ -16,15 +16,25 @@ export struct EmptyState {
 
   build() {
     Column({ space: 8 }) {
-      if (this.icon !== null) {
-        Image(this.icon)
-          .width(44)
-          .height(44)
-          .fillColor(this.theme.colors.onSurfaceVariant)
-          .objectFit(ImageFit.Contain)
-          .opacity(0.6)
-          .margin({ bottom: 4 })
+      Stack() {
+        if (this.icon !== null) {
+          Image(this.icon)
+            .width(30)
+            .height(30)
+            .fillColor(this.theme.colors.onSurfaceVariant)
+            .objectFit(ImageFit.Contain)
+        } else {
+          SymbolGlyph($r('sys.symbol.info_circle'))
+            .fontSize(30)
+            .fontColor([this.theme.colors.onSurfaceVariant])
+        }
       }
+      .width(60)
+      .height(60)
+      .borderRadius(30)
+      .backgroundColor(this.theme.colors.surfaceContainer)
+      .accessibilityLevel('no')
+      .margin({ bottom: 4 })
       Text(this.title)
         .fontSize(this.theme.scaled(ThemeType.HEADLINE))
         .fontWeight(FontWeight.Medium)
@@ -42,6 +52,7 @@ export struct EmptyState {
       }
       if (this.actionLabel !== '') {
         ActionButton({ label: this.actionLabel, variant: 'tonal', onTap: () => this.onAction() })
+          .margin({ top: 8 })
       }
     }
     .width('100%')
