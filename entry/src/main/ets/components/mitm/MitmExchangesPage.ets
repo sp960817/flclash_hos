@@ -13,6 +13,7 @@
  * host + tonal labels subtitle, status/response-size trailing; the inline
  * detail uses SectionCard groups, TimingCardView and a monospace body well.
  */
+import { LiveListSource } from '../requests/LiveListSource';
 import { util } from '@kit.ArkTS';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -68,7 +69,9 @@ export struct MitmExchangesView {
   onBack: () => void = () => {
   };
 
-  @State rows: MitmExchangeSummary[] = [];
+  @State empty: boolean = true;
+  private rows: LiveListSource<MitmExchangeSummary> = new LiveListSource<MitmExchangeSummary>();
+  private snapshot: number = 0;
   @State capturing: boolean = true;
   @State matched: number = 0;
   @State held: number = 0;
@@ -90,13 +93,19 @@ export struct MitmExchangesView {
     void this.reload();
   }
 
+  private replaceRows(rows: MitmExchangeSummary[]): void {
+    this.snapshot++;
+    this.rows.replace(rows);
+    this.empty = rows.length === 0;
+  }
+
   private async reload(): Promise<void> {
     this.loading = true;
     this.error = '';
     try {
       if (this.byConnection) {
         const list: MitmExchangeList = await MitmApi.exchanges(Number(this.connectionParam));
-        this.rows = list.exchanges;
+        this.replaceRows(list.exchanges);
         this.capturing = list.capturing;
         this.matched = list.exchanges.length;
         this.held = list.exchanges.length;
@@ -104,14 +113,14 @@ export struct MitmExchangesView {
         const filter: MitmFilter = new MitmFilter();
         filter.text = this.filterText.trim() !== '' ? this.filterText.trim() : '';
         const answer: MitmQueryAnswer = await MitmApi.query(filter, 64, -1, -1, true);
-        this.rows = answer.exchanges;
+        this.replaceRows(answer.exchanges);
         this.capturing = answer.capturing;
         this.matched = answer.matched;
         this.held = answer.held;
       }
     } catch (err) {
       this.error = err instanceof Error ? (err as Error).message : String(err);
-      this.rows = [];
+      this.replaceRows([]);
     } finally {
       this.loading = false;
     }
@@ -597,7 +606,7 @@ export struct MitmExchangesView {
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
       }
 
-      if (this.rows.length === 0 && !this.loading) {
+      if (this.empty && !this.loading) {
         EmptyHint({
           title: Strings.t(K.noData),
           description: ''
@@ -605,11 +614,11 @@ export struct MitmExchangesView {
       }
 
       List() {
-        ForEach(this.rows, (row: MitmExchangeSummary) => {
+        LazyForEach(this.rows, (row: MitmExchangeSummary) => {
           ListItem() {
             this.exchangeRow(row)
           }
-        }, (row: MitmExchangeSummary) => row.id.toString() + ':' + row.status.toString() + ':' + row.pending.toString())
+        }, (row: MitmExchangeSummary) => this.snapshot.toString() + ':' + row.id.toString())
       }
       .width('100%')
       .layoutWeight(this.selectedId >= 0 ? 1 : 2)
