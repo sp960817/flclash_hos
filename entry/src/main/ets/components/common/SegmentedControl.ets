@@ -2,7 +2,7 @@
  * Segmented control (single choice among 2-4 options) and wrapping choice
  * chips (single or multi select). The single-choice control uses the official
  * CapsuleSegmentButtonV2 component and maps its system styling to the app
- * palette; the wrapping multi-select chips remain a compact custom control.
+ * palette. Native capsule buttons wrap independently for longer option lists.
  */
 import {
   CapsuleSegmentButtonV2,
@@ -122,22 +122,27 @@ export struct ChoiceChips {
   build() {
     Flex({ wrap: this.wrap ? FlexWrap.Wrap : FlexWrap.NoWrap }) {
       ForEach(this.options, (label: string, index: number) => {
-        Text(label)
-          .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
-          .fontWeight(this.isSelected(index) ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.isSelected(index) ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
-          .fontFamily(this.theme.fontFamily)
-          .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
-          .maxLines(1)
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-          .margin({ right: 8, bottom: 8 })
-          .borderRadius(16)
-          .backgroundColor(this.isSelected(index) ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.toggle(index);
-          })
+        Button({ type: ButtonType.Capsule, stateEffect: true }) {
+          Text(label)
+            .fontSize(this.theme.scaled(ThemeType.SUBHEADLINE))
+            .fontWeight(this.isSelected(index) ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.isSelected(index) ? this.theme.colors.onPrimary : this.theme.colors.onSurface)
+            .fontFamily(this.theme.fontFamily)
+            .lineHeight(this.theme.scaled(ThemeType.LINE_SUBHEADLINE))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .constraintSize({ minWidth: 44, minHeight: 36, maxWidth: 'calc(100% - 8vp)' })
+        .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+        .margin({ right: 8, bottom: 8 })
+        .backgroundColor(this.isSelected(index) ? this.theme.colors.primary : this.theme.colors.surfaceContainer)
+        .accessibilityText(label)
+        .accessibilitySelected(this.isSelected(index))
+        .onClick(() => {
+          this.toggle(index);
+        })
       }, (label: string, index: number) => {
-        return this.valueAt(index) + ':' + index;
+        return this.valueAt(index) + ':' + index + ':' + label;
       })
     }
     .width('100%')
