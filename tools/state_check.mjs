@@ -12,15 +12,16 @@ function schedule(fn, ms) {
 const cancel = key => timers.delete(key);
 const delays = () => [...timers.values()].map(t => t.ms).sort((a,b) => a-b);
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const store = {role:'ui', coreState:'connected', filesDir:'', route:null, profiles:[]};
+const store = {role:'ui', coreState:'connected', filesDir:'', route:null, profiles:[], connectionInfos:[]};
 let renders = 0, released = 0, closes = 0, diskFull = false;
+const renderTopics = [];
 const sinks = {};
 const listen = name => fn => {
   sinks[name] = fn;
   return () => { delete sinks[name]; released++; };
 };
 const host = {
-  filesDir:'', requestRender: () => renders++,
+  filesDir:'', requestRender: (topic) => { renders++; renderTopics.push(topic); },
   core:{onConnections:listen('conn'), onDns:listen('dns'), isConnected:()=>true}
 };
 const fs = {
@@ -132,6 +133,11 @@ usage.dispose();
 
 const requests = state('RequestsState', 'export const MAX_DNS_ENTRIES');
 requests.attach(host);
+assert.equal(sinks.conn, undefined, 'no connection sink before a requests screen is retained');
+requests.retainPage();
+assert.equal(typeof sinks.conn, 'function');
+assert.equal(typeof sinks.dns, 'function');
+assert.equal(renderTopics.at(-1), 'requests', 'requests renders use their own topic');
 sinks.conn([{}], null);
 const first = requests.connTotalsAll();
 assert.equal(requests.connTotalsAll(), first);
@@ -139,11 +145,28 @@ sinks.conn([], null);
 assert.equal(requests.connTotalsAll().active, 0);
 sinks.dns({});
 assert.deepEqual(delays(), [60]);
+// Leaving the last requests screen detaches both core sinks and cancels pending redraws.
+requests.releasePage();
+assert.equal(sinks.conn, undefined);
+assert.equal(sinks.dns, undefined);
+assert.deepEqual(delays(), []);
+const countAfterLeave = renders;
+requests.setConnStatus('active');
+assert.equal(renders, countAfterLeave, 'inactive requests state cannot trigger store redraws');
+// Re-entering restores sinks and reconciles with AppStore's always-on active snapshot.
+store.connectionInfos = [{ id: 'live1' }];
+requests.retainPage();
+assert.equal(typeof sinks.conn, 'function');
+assert.equal(typeof sinks.dns, 'function');
+assert.equal(requests.records.length, 1, 're-entry resyncs active connections from AppStore');
+assert.equal(requests.records[0].id, 'live1');
+assert.equal(renders, countAfterLeave + 1);
 requests.onForegroundChanged(false);
-sinks.dns({});
+assert.equal(sinks.conn, undefined);
 assert.deepEqual(delays(), []);
 const count = renders;
 requests.onForegroundChanged(true);
+assert.equal(typeof sinks.conn, 'function');
 assert.equal(renders, count + 1);
 const page = Promise.withResolvers();
 rpc.mitmQuery = () => page.promise;
@@ -160,7 +183,9 @@ dns.resolve({answer:'old'});
 await oldLookup;
 assert.equal(requests.dnsQueryResult, null);
 requests.dispose();
-assert.equal(released, 2);
+assert.equal(sinks.conn, undefined);
+assert.equal(sinks.dns, undefined);
+assert.equal(released, 6);
 assert.deepEqual(delays(), []);
 
 const mitm = state('MitmState', 'export class MitmState');

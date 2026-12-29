@@ -270,3 +270,20 @@ dashboard.aboutToDisappear();
 dashboard.area(true,1);
 assert.deepEqual(events.slice(7),[true,'timer','sync',false,'unsubscribe',true,'timer','sync',false,'unsubscribe']);
 console.log('PASS retained dashboard tab, pending timer cancellation, editor, return and teardown');
+
+// H2 static: retained sibling tabs gate subscriptions on visibility and scope topics.
+for (const [path, topics, gate] of [
+  ['components/ProxiesView', "['proxies', 'core']", /onVisibleAreaChange/],
+  ['components/ProfilesView', "['profiles', 'core']", /onVisibleAreaChange/],
+  ['components/proxies/ProxiesListView', "['proxies']", /onVisibleChanged/],
+  ['components/proxies/ProxiesTabView', "['proxies']", /onVisibleChanged/],
+]) {
+  const view = source(path);
+  assert.match(view, gate, path + ' gates hidden tab work');
+  assert.ok(view.includes(topics), path + ' subscribes to its own topics');
+}
+const requestsView = source('components/requests/RequestsView');
+assert.match(requestsView, /retainPage\(\)/);
+assert.match(requestsView, /releasePage\(\)/);
+assert.match(requestsView, /\['requests', 'core', 'route', 'events'\]/);
+console.log('PASS hidden tabs gate subscriptions and requests pages retain/release state');

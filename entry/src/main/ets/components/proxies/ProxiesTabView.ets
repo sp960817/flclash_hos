@@ -27,6 +27,7 @@ export struct ProxiesTabView {
   @State refreshing: boolean = false;
   @State rev: number = 0;
   @State hasRows: boolean = false;
+  @Prop @Watch('onVisibleChanged') visible: boolean = true;
   /** Bubbles long-press → proxy.definition up to ProxiesView's sheet. */
   onDefinition: (name: string) => void = () => {
   };
@@ -38,13 +39,35 @@ export struct ProxiesTabView {
 
   aboutToAppear(): void {
     this.rev = this.ps.revision;
+    if (this.visible) {
+      this.refreshRows();
+      this.subscribeStore();
+    }
+  }
+
+  onVisibleChanged(): void {
+    if (!this.visible) {
+      if (this.unsub !== null) {
+        this.unsub();
+        this.unsub = null;
+      }
+      return;
+    }
+    this.rev = this.ps.revision;
     this.refreshRows();
+    this.subscribeStore();
+  }
+
+  private subscribeStore(): void {
+    if (this.unsub !== null) {
+      return;
+    }
     this.unsub = this.store.subscribe(() => {
       if (this.rev !== this.ps.revision) {
         this.rev = this.ps.revision;
         this.refreshRows();
       }
-    });
+    }, ['proxies']);
   }
 
   aboutToDisappear(): void {

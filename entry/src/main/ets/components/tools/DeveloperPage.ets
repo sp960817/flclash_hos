@@ -57,7 +57,7 @@ export struct DeveloperPage {
       if (connected !== this.coreConnected) {
         this.coreConnected = connected;
       }
-    });
+    }, ['core']);
   }
 
   aboutToDisappear(): void {

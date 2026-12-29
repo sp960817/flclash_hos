@@ -32,8 +32,8 @@ export interface FeatureHost {
   readonly core: ConcordCore;
   /** App private files directory (may be '' before AppStore.init ran). */
   readonly filesDir: string;
-  /** Asks the store to notify every UI subscriber (cheap; coalesce in the feature). */
-  requestRender(): void;
+  /** Asks the store to notify UI subscribers for an optional event topic (coalesce in the feature). */
+  requestRender(topic?: string): void;
 }
 
 export abstract class FeatureState {

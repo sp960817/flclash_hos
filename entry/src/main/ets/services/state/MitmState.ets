@@ -107,7 +107,7 @@ export class MitmState extends FeatureState {
 
   private notify(): void {
     if (this.host !== null) {
-      this.host.requestRender();
+      this.host.requestRender('mitm');
     }
   }
 

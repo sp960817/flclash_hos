@@ -158,4 +158,31 @@ for (const chunk of [bytes.slice(0, 3), bytes.slice(3, 5219), bytes.slice(5219)]
   await rpc.pump;
 }
 assert.deepEqual(frames, Array.from({ length: 2000 }, (_, i) => i % 256));
-console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing');
+
+// H2: scoped topics filter high-frequency stream events; generic notify() stays global.
+const scopeEvents = [];
+const offAll = store.subscribe(() => scopeEvents.push('all'));
+const offProxy = store.subscribe(() => scopeEvents.push('proxy'), ['proxies']);
+const offTraffic = store.subscribe(() => scopeEvents.push('traffic'), ['traffic']);
+const offLogs = store.subscribe(() => scopeEvents.push('logs'), ['logs']);
+let offSelf = store.subscribe(() => { scopeEvents.push('self'); offSelf(); }, ['core']);
+const offAfterSelf = store.subscribe(() => scopeEvents.push('after'), ['core']);
+store.notify('proxies');
+assert.deepEqual(scopeEvents, ['all', 'proxy'], 'proxies topic only reaches proxies scope');
+scopeEvents.length = 0;
+store.notify('traffic');
+assert.deepEqual(scopeEvents, ['all', 'traffic'], 'traffic topic skips unrelated scopes');
+scopeEvents.length = 0;
+store.notify('logs');
+assert.deepEqual(scopeEvents, ['all', 'logs'], 'logs topic skips traffic/proxies scopes');
+scopeEvents.length = 0;
+store.notify('core');
+assert.deepEqual(scopeEvents, ['all', 'self', 'after'], 'unsubscribe during notify cannot skip later listeners');
+scopeEvents.length = 0;
+store.notify('core');
+assert.deepEqual(scopeEvents, ['all', 'after'], 'unsubscribed listener is gone');
+scopeEvents.length = 0;
+store.notify();
+assert.deepEqual(scopeEvents, ['all', 'proxy', 'traffic', 'logs', 'after'], 'generic notify still fans out');
+offAll(); offProxy(); offTraffic(); offLogs(); offAfterSelf();
+console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify');

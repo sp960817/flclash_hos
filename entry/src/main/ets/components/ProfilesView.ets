@@ -50,25 +50,41 @@ export struct ProfilesView {
   private state: ProfilesState = ProfilesState.ensure();
   private optionsProfileId: string = '';
   private unsub: (() => void) | null = null;
+  private mounted: boolean = false;
+  @State areaVisible: boolean = false;
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.state = ProfilesState.ensure();
-    this.unsub = this.store.subscribe(() => {
-      this.sync();
-    });
     ProfileNav.setHandler((route: string, param: string) => {
       this.overlayRoute = route;
       this.overlayParam = param;
     });
-    this.sync();
+    this.updateVisibility();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.areaVisible = false;
+    this.updateVisibility();
+    ProfileNav.setHandler(null);
+  }
+
+  /** Tabs keep inactive children mounted; only sync while this tab is on screen. */
+  private updateVisibility(): void {
+    if (this.mounted && this.areaVisible) {
+      if (this.unsub === null) {
+        this.unsub = this.store.subscribe(() => {
+          this.sync();
+        }, ['profiles', 'core']);
+      }
+      this.sync();
+      return;
+    }
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
     }
-    ProfileNav.setHandler(null);
   }
 
   private sync(): void {
@@ -523,5 +539,11 @@ export struct ProfilesView {
     .width('100%')
     .height('100%')
     .backgroundColor(this.theme.colors.background)
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
+      if (this.mounted) {
+        this.areaVisible = visible && ratio > 0;
+        this.updateVisibility();
+      }
+    })
   }
 }

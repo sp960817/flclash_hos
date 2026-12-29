@@ -52,15 +52,31 @@ export struct ProxiesView {
   private ps: ProxiesState = ensureProxiesState();
   private unsub: (() => void) | null = null;
   private revision: number = -1;
+  private mounted: boolean = false;
+  @State areaVisible: boolean = false;
 
   aboutToAppear(): void {
-    this.unsub = this.store.subscribe(() => {
-      this.sync();
-    });
-    this.sync();
+    this.mounted = true;
+    this.updateVisibility();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.areaVisible = false;
+    this.updateVisibility();
+  }
+
+  /** Tabs keep inactive children mounted; stop syncing while hidden. */
+  private updateVisibility(): void {
+    if (this.mounted && this.areaVisible) {
+      if (this.unsub === null) {
+        this.unsub = this.store.subscribe(() => {
+          this.sync();
+        }, ['proxies', 'core']);
+      }
+      this.sync();
+      return;
+    }
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -213,6 +229,7 @@ export struct ProxiesView {
         } else if (this.style.type === 'tab') {
           Column() {
             ProxiesTabView({
+              visible: this.areaVisible,
               onDefinition: (name: string) => {
                 this.openDefinition(name);
               }
@@ -223,6 +240,7 @@ export struct ProxiesView {
         } else {
           Column() {
             ProxiesListView({
+              visible: this.areaVisible,
               onDefinition: (name: string) => {
                 this.openDefinition(name);
               }
@@ -247,5 +265,11 @@ export struct ProxiesView {
     .width('100%')
     .height('100%')
     .backgroundColor(this.theme.colors.background)
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
+      if (this.mounted) {
+        this.areaVisible = visible && ratio > 0;
+        this.updateVisibility();
+      }
+    })
   }
 }

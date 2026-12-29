@@ -33,7 +33,7 @@ export struct PortPage {
   aboutToAppear(): void {
     this.unsub = AppStore.get().subscribe(() => {
       this.sync();
-    });
+    }, ['settings', 'core']);
     this.sync();
   }
 

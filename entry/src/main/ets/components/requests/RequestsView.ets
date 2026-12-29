@@ -122,15 +122,15 @@ export struct RequestsView {
   private cachedFacets: ConnFacets = { hosts: [], processes: [], rules: [], chains: [], apps: [] };
 
   aboutToAppear(): void {
+    this.state.retainPage();
     this.unsub = this.store.subscribe(() => {
-      // The shared store also emits per log entry and traffic sample.
       if (this.foreground && !this.showMemory && this.pending === -1) {
         this.pending = setTimeout(() => {
           this.pending = -1;
           this.refreshView();
         }, 100);
       }
-    });
+    }, ['requests', 'core', 'route', 'events']);
     this.syncActivity();
   }
 
@@ -184,6 +184,7 @@ export struct RequestsView {
     }
     this.stopPoll();
     this.state.stopDnsWatch();
+    this.state.releasePage();
     this.state.clearConnectionSelection();
     this.state.closeExchange();
     this.state.clearDnsSelection();

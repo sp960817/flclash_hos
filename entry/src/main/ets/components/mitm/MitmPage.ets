@@ -110,7 +110,7 @@ export struct MitmPage {
     this.mitm = ensureMitmState();
     this.unsub = AppStore.get().subscribe(() => {
       this.sync();
-    });
+    }, ['mitm', 'core']);
     this.sync();
     this.mitm.ensureLoaded();
   }

@@ -32,7 +32,7 @@ export struct ProxiesStyleSheet {
     this.sync();
     this.unsub = this.store.subscribe(() => {
       this.sync();
-    });
+    }, ['proxies']);
   }
 
   aboutToDisappear(): void {

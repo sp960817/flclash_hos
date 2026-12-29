@@ -70,6 +70,8 @@ export class RequestsState extends FeatureState {
   private host: FeatureHost | null = null;
   private renderTimer: number = -1;
   private foreground: boolean = true;
+  private activePages: number = 0;
+  private listenersAttached: boolean = false;
   private session: number = 0;
   private dnsId: number = 0;
   private queryId: number = 0;
@@ -144,22 +146,91 @@ export class RequestsState extends FeatureState {
 
   attach(host: FeatureHost): void {
     this.host = host;
+    this.syncListeners();
+  }
+
+  /** True while at least one Requests screen is mounted and the app is foreground. */
+  private isActive(): boolean {
+    return this.host !== null && this.foreground && this.activePages > 0;
+  }
+
+  private syncListeners(): void {
+    if (!this.isActive()) {
+      this.detachListeners();
+      return;
+    }
+    if (this.listenersAttached || this.host === null) {
+      return;
+    }
+    const host: FeatureHost = this.host;
+    this.listenersAttached = true;
     this.offConnections = host.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
-      if (this.host === host) {
+      if (this.host === host && this.isActive()) {
         this.onConnections(snapshot, delta);
       }
     });
     this.offDns = host.core.onDns((entry: DnsEntry) => {
-      if (this.host === host) {
+      if (this.host === host && this.isActive()) {
         this.onDnsEntry(entry);
       }
     });
   }
 
+  private detachListeners(): void {
+    this.offConnections?.();
+    this.offConnections = null;
+    this.offDns?.();
+    this.offDns = null;
+    this.listenersAttached = false;
+  }
+
+  /**
+   * Reconciles the run log with AppStore's always-on connection snapshot when
+   * a Requests screen opens again. Previously active records missing from the
+   * snapshot are marked closed; currently active connections are refreshed.
+   */
+  private refreshFromStore(): void {
+    if (this.host === null) {
+      return;
+    }
+    const store: AppStore = AppStore.get();
+    const infos: ConnectionInfo[] | undefined = store.connectionInfos;
+    if (infos === undefined || !Array.isArray(infos)) {
+      return;
+    }
+    const snap: ConnectionSnapshot = { connections: infos.slice() };
+    this.records = applyConnSnapshot(this.records, snap);
+    this.facets = null;
+    this.totals = null;
+  }
+
+  /** A RequestsView or detail route mounted; attaches sinks on the first page. */
+  retainPage(): void {
+    this.activePages++;
+    if (this.activePages === 1) {
+      this.syncListeners();
+      this.refreshFromStore();
+      this.renderNow();
+    }
+  }
+
+  /** Last Requests page left; stop background accumulation/redraw until re-entered. */
+  releasePage(): void {
+    if (this.activePages <= 0) {
+      return;
+    }
+    this.activePages--;
+    if (this.activePages === 0) {
+      this.cancelRender();
+      this.detachListeners();
+    }
+  }
+
   onCoreConnected(): void {
     this.lastError = '';
     this.rulesLoaded = false;
-    if (this.dnsWatchRequested) {
+    this.syncListeners();
+    if (this.dnsWatchRequested && this.isActive()) {
       RequestsApi.watchDns().catch(() => {
         // the stream layer retries on the next connection
       });
@@ -177,14 +248,14 @@ export class RequestsState extends FeatureState {
     this.exchangeLoading = false;
     this.bodyLoading = false;
     this.connExchangesLoading = false;
+    this.cancelRender();
+    this.detachListeners();
   }
 
   dispose(): void {
-    this.offConnections?.();
-    this.offConnections = null;
-    this.offDns?.();
-    this.offDns = null;
+    this.activePages = 0;
     this.cancelRender();
+    this.detachListeners();
     this.stopDnsWatch();
     this.onCoreDisconnected();
     this.host = null;
@@ -197,7 +268,10 @@ export class RequestsState extends FeatureState {
     this.foreground = active;
     if (!active) {
       this.cancelRender();
-    } else {
+      this.detachListeners();
+    } else if (this.isActive()) {
+      this.syncListeners();
+      this.refreshFromStore();
       this.renderNow();
     }
   }
@@ -210,7 +284,7 @@ export class RequestsState extends FeatureState {
   }
 
   private render(): void {
-    if (!this.foreground || this.host === null || this.renderTimer >= 0) {
+    if (!this.isActive() || this.renderTimer >= 0) {
       return;
     }
     this.renderTimer = setTimeout(() => {
@@ -221,8 +295,8 @@ export class RequestsState extends FeatureState {
 
   private renderNow(): void {
     this.cancelRender();
-    if (this.foreground && this.host !== null) {
-      this.host.requestRender();
+    if (this.isActive() && this.host !== null) {
+      this.host.requestRender('requests');
     }
   }
 

@@ -523,7 +523,7 @@ export class MeshState extends FeatureState {
   private render(): void {
     this.revision++;
     if (this.host !== null) {
-      this.host.requestRender();
+      this.host.requestRender('mesh');
     }
   }
 }

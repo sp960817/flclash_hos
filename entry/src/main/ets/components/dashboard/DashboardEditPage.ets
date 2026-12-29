@@ -47,7 +47,7 @@ export struct DashboardEditPage {
     DashboardState.ensure();
     this.unsub = this.store.subscribe(() => {
       this.sync();
-    });
+    }, ['dashboard', 'core']);
     this.sync();
   }
 

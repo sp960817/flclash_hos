@@ -77,7 +77,7 @@ export struct TailscalePage {
     MeshState.ensure();
     this.unsub = this.store.subscribe(() => {
       this.sync();
-    });
+    }, ['mesh', 'core']);
     this.sync();
   }
 

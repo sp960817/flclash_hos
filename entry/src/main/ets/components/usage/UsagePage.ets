@@ -187,7 +187,7 @@ export struct UsagePage {
         this.revision = this.usage.revision;
         this.recording = this.usage.statsOn;
       }
-    });
+    }, ['usage', 'core']);
     this.usage.collectNow();
   }
 

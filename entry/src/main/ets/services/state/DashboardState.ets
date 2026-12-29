@@ -340,7 +340,7 @@ export class DashboardState extends FeatureState {
 
   private render(): void {
     if (this.host !== null) {
-      this.host.requestRender();
+      this.host.requestRender('dashboard');
     }
   }
 

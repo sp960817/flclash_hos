@@ -72,7 +72,7 @@ export struct TailscaleStatusPanel {
       if (this.revision !== mesh.revision || this.coreConnected !== mesh.coreConnected) {
         this.sync();
       }
-    });
+    }, ['mesh', 'core']);
     this.sync();
   }
 

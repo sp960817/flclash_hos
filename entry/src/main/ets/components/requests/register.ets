@@ -41,12 +41,13 @@ struct ConnectionDetailRoute {
 
   aboutToAppear(): void {
     const state = RequestsState.get();
+    state.retainPage();
     if (this.param !== '') {
       state.selectConnection(this.param);
     }
     this.unsub = AppStore.get().subscribe(() => {
       this.rev++;
-    });
+    }, ['requests', 'core', 'route', 'events']);
   }
 
   aboutToDisappear(): void {
@@ -54,6 +55,7 @@ struct ConnectionDetailRoute {
       this.unsub();
       this.unsub = null;
     }
+    RequestsState.get().releasePage();
     RequestsState.get().clearConnectionSelection();
   }
 
@@ -70,9 +72,10 @@ struct DnsQueryRoute {
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
+    RequestsState.get().retainPage();
     this.unsub = AppStore.get().subscribe(() => {
       this.rev++;
-    });
+    }, ['requests', 'core', 'route', 'events']);
   }
 
   aboutToDisappear(): void {
@@ -80,6 +83,7 @@ struct DnsQueryRoute {
       this.unsub();
       this.unsub = null;
     }
+    RequestsState.get().releasePage();
   }
 
   build() {
@@ -101,6 +105,7 @@ struct ExchangeDetailRoute {
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
+    RequestsState.get().retainPage();
     const id = Number(this.param);
     if (isFinite(id) && id > 0) {
       RequestsState.get().openExchange(id).catch(() => {
@@ -109,7 +114,7 @@ struct ExchangeDetailRoute {
     }
     this.unsub = AppStore.get().subscribe(() => {
       this.rev++;
-    });
+    }, ['requests', 'core', 'route', 'events']);
   }
 
   aboutToDisappear(): void {
@@ -117,6 +122,7 @@ struct ExchangeDetailRoute {
       this.unsub();
       this.unsub = null;
     }
+    RequestsState.get().releasePage();
     RequestsState.get().closeExchange();
   }
 

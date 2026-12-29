@@ -181,7 +181,7 @@ export struct ProvidersPanel {
       if (this.rev !== this.ps.revision) {
         this.rev = this.ps.revision;
       }
-    });
+    }, ['proxies', 'core']);
     this.refresh();
   }
 

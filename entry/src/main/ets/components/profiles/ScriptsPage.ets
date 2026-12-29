@@ -55,7 +55,7 @@ export struct ScriptsPage {
     this.state = ProfilesState.ensure();
     this.unsub = this.store.subscribe(() => {
       this.sync();
-    });
+    }, ['profiles', 'core']);
     this.sync();
   }
 

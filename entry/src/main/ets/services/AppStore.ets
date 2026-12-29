@@ -46,7 +46,6 @@ import {
   ConnectionInfo,
   CoreEvent,
   CoreStats,
-  DnsEntry,
   EngineStatus,
   LogEntry,
   MeshStatus,
@@ -65,7 +64,6 @@ import {
 
 export const MAX_LOGS: number = 500;
 export const MAX_CONNECTIONS: number = 300;
-export const MAX_DNS_ENTRIES: number = 500;
 export const MAX_CORE_EVENTS: number = 100;
 /** How often the UI process follows the extension's session file. */
 export const OWNER_POLL_MS: number = 2000;
@@ -133,12 +131,23 @@ class StoreFeatureHost implements FeatureHost {
     return this.store.filesDir;
   }
 
-  requestRender(): void {
-    this.store.notify();
+  requestRender(topic: string = ''): void {
+    this.store.notify(topic);
   }
 }
 
 export type StoreListener = () => void;
+
+class StoreSubscription {
+  listener: StoreListener;
+  /** Empty = legacy subscriber receives every notification. */
+  topics: string[];
+
+  constructor(listener: StoreListener, topics: string[]) {
+    this.listener = listener;
+    this.topics = topics;
+  }
+}
 
 export class AppStore {
   private static instance: AppStore | null = null;
@@ -169,7 +178,6 @@ export class AppStore {
   connectionInfos: ConnectionInfo[] = [];
   connections: ConnectionItem[] = [];
   logs: LogItem[] = [];
-  dnsEntries: DnsEntry[] = [];
   coreEvents: CoreEvent[] = [];
   engineStatus: EngineStatus | null = null;
   route: RouteStamp | null = null;
@@ -184,7 +192,7 @@ export class AppStore {
   vpnActive: boolean = false;
   initDone: boolean = false;
 
-  private listeners: StoreListener[] = [];
+  private listeners: StoreSubscription[] = [];
   private lastEngineState: string = '';
   private sessionGeneration: number = 0;
   private refreshGeneration: number = 0;
@@ -218,19 +226,34 @@ export class AppStore {
   /** Count of network.update calls sent (diagnostics). */
   networkUpdatesSent: number = 0;
 
-  subscribe(listener: StoreListener): () => void {
-    this.listeners.push(listener);
+  /**
+   * Subscribes a UI listener. `topics` narrows high-frequency stream events
+   * (traffic, connections, logs, proxies, ...); an empty list keeps the
+   * legacy receive-everything behavior. Generic notify() calls (profiles,
+   * settings, feature changes without a topic) still reach every listener.
+   */
+  subscribe(listener: StoreListener, topics: string[] = []): () => void {
+    const subscription = new StoreSubscription(listener, topics.slice());
+    this.listeners.push(subscription);
     return () => {
-      const idx = this.listeners.indexOf(listener);
+      const idx = this.listeners.indexOf(subscription);
       if (idx >= 0) {
         this.listeners.splice(idx, 1);
       }
     };
   }
 
-  notify(): void {
-    for (const listener of this.listeners) {
-      listener();
+  /**
+   * Notifies listeners. An empty topic is a generic state change and fans out
+   * to everyone; a named topic only reaches listeners scoped to that topic
+   * (plus legacy unscoped listeners).
+   */
+  notify(topic: string = ''): void {
+    const current = this.listeners.slice();
+    for (const subscription of current) {
+      if (topic === '' || subscription.topics.length === 0 || subscription.topics.indexOf(topic) >= 0) {
+        subscription.listener();
+      }
     }
   }
 
@@ -295,7 +318,7 @@ export class AppStore {
     this.loadPersisted();
     this.wireCoreSinks();
     this.coreState = this.core.getState();
-    this.notify();
+    this.notify('core');
     if (role === 'extension') {
       this.vpnActive = true;
       await this.tryStartLocalCore(true);
@@ -326,7 +349,7 @@ export class AppStore {
     } else {
       this.coreOwner = 'none';
     }
-    this.notify();
+    this.notify('core');
     return ok;
   }
 
@@ -356,7 +379,7 @@ export class AppStore {
       }
       return;
     }
-    this.notify();
+    this.notify('core');
     if (this.core.isConnected()) {
       this.core.watchConnectionCounters().catch(() => {
         // A concurrent reconnect refreshes the streams itself.
@@ -431,7 +454,7 @@ export class AppStore {
     }
     if (this.attachReason === 'vpn-start' && !this.core.isExternalConnected()) {
       this.vpnActive = false;
-      this.notify();
+      this.notify('core');
     }
     this.syncPumpRunning = false;
     this.attachDeadline = 0;
@@ -566,7 +589,7 @@ export class AppStore {
           this.sessionAttempts = 0;
           this.coreOwner = 'extension';
           this.vpnActive = true;
-          this.notify();
+          this.notify('core');
           return;
         }
         if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
@@ -582,7 +605,7 @@ export class AppStore {
         this.core.closeExternal();
         this.vpnActive = false;
         this.coreOwner = 'none';
-        this.notify();
+        this.notify('core');
       }
       if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
         && this.core.getState() !== 'connected' && this.core.getState() !== 'connecting') {
@@ -596,7 +619,7 @@ export class AppStore {
   /** VpnManager.start() calls this right after the extension was asked to start. */
   onVpnStartRequested(): void {
     this.vpnActive = true;
-    this.notify();
+    this.notify('core');
     // Dial the extension's core as soon as it publishes its session file; do not
     // wait for the 2 s monitor timer to fire.
     this.requestOwnerSync('vpn-start');
@@ -618,7 +641,7 @@ export class AppStore {
     this.vpnActive = false;
     this.engineStatus = null;
     this.lastEngineState = '';
-    this.notify();
+    this.notify('core');
     this.log('onVpnStopRequested: vpnActive=false, engineStatus cleared');
   }
 
@@ -647,7 +670,7 @@ export class AppStore {
           // best effort; the next state change or refreshAll retries
         });
       }
-      this.notify();
+      this.notify('core');
     });
     this.core.onTraffic((traffic: Traffic) => {
       this.onTrafficEvent(traffic);
@@ -661,16 +684,13 @@ export class AppStore {
     this.core.onLog((entry: LogEntry) => {
       this.onLogEntry(entry);
     });
-    this.core.onDns((entry: DnsEntry) => {
-      this.onDnsEntry(entry);
-    });
     this.core.onRoute((stamp: RouteStamp) => {
       this.route = stamp;
-      this.notify();
+      this.notify('route');
     });
     this.core.onMesh((status: MeshStatus) => {
       this.meshStatus = status;
-      this.notify();
+      this.notify('mesh');
     });
     this.core.onEvents((event: CoreEvent) => {
       this.coreEvents.unshift(event);
@@ -678,7 +698,7 @@ export class AppStore {
         this.coreEvents.splice(MAX_CORE_EVENTS);
       }
       this.applySelectionEvent(event);
-      this.notify();
+      this.notify('events');
     });
   }
 
@@ -733,7 +753,7 @@ export class AppStore {
       } else if (this.core.isLocalActive()) {
         this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
       }
-      this.notify();
+      this.notify('core');
       if (this.role !== 'extension') {
         // The extension process owns the core but has no UI: it skips the
         // general/rules refresh and the live streams; it only applies config.
@@ -746,7 +766,7 @@ export class AppStore {
       });
       return;
     }
-    this.notify();
+    this.notify('core');
   }
 
   private onTrafficEvent(traffic: Traffic): void {
@@ -757,7 +777,7 @@ export class AppStore {
       this.trafficHistoryUp.splice(0, this.trafficHistoryUp.length - 60);
       this.trafficHistoryDown.splice(0, this.trafficHistoryDown.length - 60);
     }
-    this.notify();
+    this.notify('traffic');
   }
 
   private onProxiesState(state: ProxyGroups): void {
@@ -771,7 +791,7 @@ export class AppStore {
     } else {
       this.selectedGroupName = '';
     }
-    this.notify();
+    this.notify('proxies');
   }
 
   private onConnectionsEvent(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
@@ -793,7 +813,7 @@ export class AppStore {
       items.push(toConnectionItem(info));
     }
     this.connections = items;
-    this.notify();
+    this.notify('connections');
   }
 
   /**
@@ -844,17 +864,9 @@ export class AppStore {
     if (this.uiForeground && this.logNotifyTimer === -1) {
       this.logNotifyTimer = setTimeout(() => {
         this.logNotifyTimer = -1;
-        this.notify();
+        this.notify('logs');
       }, 100);
     }
-  }
-
-  private onDnsEntry(entry: DnsEntry): void {
-    this.dnsEntries.unshift(entry);
-    if (this.dnsEntries.length > MAX_DNS_ENTRIES) {
-      this.dnsEntries.splice(MAX_DNS_ENTRIES);
-    }
-    this.notify();
   }
 
   /**
@@ -880,13 +892,13 @@ export class AppStore {
     if (general !== null && generalToken === this.generalGeneration) {
       this.general = general;
     }
-    this.notify();
+    this.notify('core');
     const rules = await this.core.listRules();
     if (generation !== this.refreshGeneration) {
       return;
     }
     this.rules = rules;
-    this.notify();
+    this.notify('core');
     await this.ensureStreams(generation);
     if (generation !== this.refreshGeneration) {
       return;
@@ -895,7 +907,7 @@ export class AppStore {
       const warnings = await this.core.lastWarnings();
       if (generation === this.refreshGeneration) {
         this.lastWarnings = warnings;
-        this.notify();
+        this.notify('core');
       }
     } catch (err) {
       // lastWarnings is optional (P7)
@@ -1404,7 +1416,7 @@ export class AppStore {
       return false;
     }
     this.general = general;
-    this.notify();
+    this.notify('core');
     return true;
   }
 

@@ -89,7 +89,7 @@ export struct IpQualityPage {
     this.hideIp = st.hideIp;
     this.unsub = this.store.subscribe(() => {
       this.rev++;
-    });
+    }, ['dashboard', 'core']);
     this.start();
   }
 

@@ -65,7 +65,7 @@ export struct LogsView {
           this.refreshRows();
         }, 120);
       }
-    });
+    }, ['logs', 'core']);
     this.refreshRows();
   }
 

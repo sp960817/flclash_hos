@@ -112,7 +112,7 @@ export struct DashboardView {
       if (this.unsub === null) {
         this.unsub = this.store.subscribe(() => {
           this.scheduleSync();
-        });
+        }, ['traffic', 'connections', 'proxies', 'core', 'route', 'mesh', 'events', 'dashboard', 'usage']);
         state?.ensureTimer();
         this.sync();
       }

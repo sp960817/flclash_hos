@@ -35,7 +35,7 @@ class IconSetObserver {
           this.capture(state.iconSets);
           this.listeners.forEach((refresh: () => void) => refresh());
         }
-      });
+      }, ['profiles']);
     }
     this.listeners.add(listener);
     return () => {

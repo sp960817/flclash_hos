@@ -39,7 +39,7 @@ class LocationKeepAlive {
         this.sync();
       }
     };
-    this.unsubscribe = store.subscribe(update);
+    this.unsubscribe = store.subscribe(update, ['core']);
     update();
   }
 
