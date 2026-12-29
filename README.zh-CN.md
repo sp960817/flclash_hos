@@ -91,6 +91,14 @@ hdc install entry/build/default/outputs/default/entry-default-signed.hap
 - **已在 ACO-AL00（API 26）真机验证**（签名 HAP）：安装 / 冷启动、首次启动免责声明门禁、标签页与工具页冒烟、连接 → UI 自动附着到 VPN 扩展内核（会话 → TUN → `tun.start` → `engine.start`）、停止 → 会话/socket 清理且扩展退出、重复连接。详情见 [`docs/PARITY-REPORT.md`](docs/PARITY-REPORT.md) —— “Device verification (2026-12-28)”。
 - **运行时仍未验证**：真实订阅配置 —— `config.apply` compose 与实际流量（设备上未保存配置）；ScanKit、文件选择器、剪贴板、WebDAV 与分应用 VPN 仍仅通过编译验证。HarmonyOS 同时只允许一个 VPN：连接前请关闭其他 VPN 应用（如 MeshRoute），否则 `conn.create()` 会以 “tunnel start failed: unknown error” 失败。
 
-## 许可证
+## 许可
 
-GPL-3.0-or-later，与上游 FlClash 一致。
+本项目是 [FlClash](https://github.com/concord-net/FlClash)（GPL-3.0）的 HarmonyOS NEXT 非官方第三方移植，基于 [Concord](https://github.com/concord-net/concord) 核心（GPL-3.0，pin `75f4014`）。本项目与 FlClash、Concord 官方项目无关联，也未获其官方背书；原作品的版权归原作者所有。
+
+本仓库的所有修改同样以 GPL-3.0 发布。完整许可证文本见 [LICENSE](LICENSE)。
+
+## 致谢与出处
+
+- [FlClash](https://github.com/concord-net/FlClash) —— 本 HarmonyOS NEXT 移植所基于的原项目。
+- [Concord](https://github.com/concord-net/concord) —— 驱动本应用的 Rust 核心（pin `75f4014f32e149732979cf167485820199263400`）。
+- 感谢所有上游作者与贡献者；原版权归其所有。

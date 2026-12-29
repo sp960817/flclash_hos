@@ -97,4 +97,12 @@ Implemented in the port (all rewritten in ArkTS/ArkUI, no Flutter):
 
 ## License
 
-GPL-3.0-or-later, matching upstream FlClash.
+This project is an unofficial third-party port of [FlClash](https://github.com/concord-net/FlClash) to HarmonyOS NEXT. FlClash is licensed under GPL-3.0. It is built on the [Concord](https://github.com/concord-net/concord) core (GPL-3.0, pinned at `75f4014`), and is not affiliated with or endorsed by the FlClash or Concord projects; copyright in the original work remains with its respective authors.
+
+All changes in this repository are also released under the GPL-3.0. See [LICENSE](LICENSE) for the full license text.
+
+## Acknowledgments
+
+- [FlClash](https://github.com/concord-net/FlClash) — the original project this HarmonyOS NEXT port is based on.
+- [Concord](https://github.com/concord-net/concord) — the Rust core powering the app (pinned at `75f4014f32e149732979cf167485820199263400`).
+- All upstream authors and contributors; original copyright belongs to them.
