@@ -1,6 +1,6 @@
 # FlClash HarmonyOS 性能与能耗审查
 
-基线为 `bc3a66d` 后的 `e67c9c5`。下表行号固定指向后者，路径相对 `entry/src/main/ets`。扫描了 183 个 ArkTS 文件，沿生命周期、定时器、订阅、渲染和原生调用回查重点路径。审查范围包括仓内 C++ 桥、类型声明和链接配置。外部核心按 `core/concord.pin` 固定版本，仓内没有其 Rust 和 Go 实现。
+基线为 `bc3a66d` 后的 `e67c9c5`。基线各节行号指向后者，路径相对 `entry/src/main/ets`。扫描了 183 个 ArkTS 文件，沿生命周期、定时器、订阅、渲染和原生调用回查重点路径。审查范围包括仓内 C++ 桥、类型声明和链接配置。外部核心按 `core/concord.pin` 固定版本，仓内没有其 Rust 和 Go 实现。
 
 **基线结论**　优先处理不可见页面仍在工作的采样、两进程重复自动更新、每条事件触发全局刷新。基线建议与下方提交复核分列。所有间隔、条数和并发数均为源码配置。没有执行构建、真机测试或功耗采样，无法据此推算续航、实际唤醒次数或帧率。
 
@@ -46,25 +46,40 @@
 | 编辑、访问控制与工具 | `editor/EditorPage.ets:1124` 替换开关为文字图标，可换有标签的按钮。保留只读高亮预览，避免逐键高亮全文。`access/AccessPage.ets:93–117,540` 批量补齐缺失应用时反复线性查找，适合按包名建立索引。`tools/BackupPage.ets:232` 圆点仅显示连接状态。 |
 | 组网与动效 | `mesh/TailscaleStatusPanel.ets:426–443` 圆点表示连接阶段，对照只读参考 `lib/views/dashboard/widgets/tailnet_hero.dart` 的 TailnetScene，属示意图。`common/Dialog.ets`、`MoreSheet.ets` 和配置弹层的 140–160 毫秒进退动画由交互触发，保留短过渡。 |
 
-## 提交复核
+## 集成复核 · 6a1ec6b
 
-以下内容按 Git 对象回读，区分已集成与分支候选。基线行号不随改动漂移。
+本节行号指向集成提交。回查 186 个 ArkTS 文件，发现 5 处 setInterval 和 19 处 setTimeout。内存采样改用延时调度，新增日志广播、日志页面、请求页面三处合并更新。定时器调用点总数增加，实际触发次数取决于可见性、事件频率和请求耗时。
 
-| 版本 | 已核实的变化 | 仍需注意 |
+### 已修复与保留的成本
+
+| 集成证据 | 已核实的变化 | 取舍与剩余风险 |
 | --- | --- | --- |
-| 已集成 `dcd015c` | Shell 清除主题重试，按窗口代次过滤过期回调，过滤无关避让区事件。ThemeManager 比较偏好差异后写入。色样改为圆形 Button 与 SymbolGlyph，保留颜色预览。 | ChoiceChips 的自定义文字交互仍在，换行多选可保留布局。 |
-| 候选 `e32b49e` | WidgetCards 使用 dashBarHeights 统一换算，行键含柱高。首页启停和模式切换使用 Button。ProxyDisplayCache 按 revision 缓存分组和节点。 | GroupIcon 仍逐实例订阅。需核对筛选、测速和选中变化时的缓存失效。 |
-| 候选 `2f13845` | AppStore 增加会话目录监听，监听可用时后台兜底间隔改为 30 秒，失败保留 2 秒。后台取消流量订阅，保留连接开闭并关闭计数，日志通知前台按 100 毫秒合并。JsonRpc 空缓冲直接接收，尾部用 subarray 推进。 | DNS 仍逐条广播。跨片残帧仍会拼接。会话交接、连接计数恢复和定位保活需联测。 |
+| `2f13845`、`06c372c`，AppStore:333–410、844–859、949–951 | 会话目录监听可用时后台兜底为 30 秒，前台或监听不可用时保持 2 秒。后台停止流量和连接计数流，连接开闭历史独立订阅，保留短交接重试。扩展接管后 UI 停止默认网络监控。 | 历史、引擎事件和兜底唤醒仍存在。文件监听失败、短连接跨前后台与计数恢复需联测。定位保活及仓内 C++ 桥与基线相同，上述限制仍适用。 |
+| `06d1a51`、`e779938`，DashboardView:103–136、338，DashboardState:155–220 | 首页按挂载、可见面积和编辑状态切换订阅。状态层还检查前台、宿主和连接，隐藏时停止定时器，重连采样可推迟到返回后。按卡片决定统计和内网地址查询。 | 页面可见时仍有 2 秒检查。真实 Tabs 缓存、页面遮挡时的可见面积回调需实机确认。停止调度不能保证已发出的探测立即取消。 |
+| `e779938`，ProfilesState:1388–1448，UsageState:235–277、390–437 | 自动更新只由前台 UI 调度，3 秒首查后按分钟检查，扩展仍读取和应用配置。用量周期仅在前台、已连接且开启统计时存在，后台新连接仍触发首次取批启动记录。写失败不确认，同会话重取按批号去重。 | 长期处于后台会延后订阅更新和用量落盘。每批仍同步写全量桶。断连清空待确认批号，重连或进程退出后没有持久去重保证。 |
+| `26229ed`，RequestsView:125–225，MemoryDetailPage:31–86 | HTTP 仅在前台对应分段轮询，内存页打开时停表，交换详情和加载中跳过请求。内存采样完成后再等 2 秒，按代次丢弃迟到结果。 | HTTP 查看交换详情时仍有定时回调。DNS 为保留页内历史，首次进入分段后持续至退出请求页，AppStore 仍逐条通知。 |
+| `2f13845`、`26229ed`，LogsView:56–80、516，RequestsView:1466、1632、1828，MitmExchangesPage:617 | 日志前台广播按 100 毫秒合并，日志页另有 120 毫秒合并，请求页为 100 毫秒。日志、连接、HTTP、DNS 和 MITM 交换列表使用 LazyForEach。 | 合并会增加显示延迟。LiveListSource.replace 仍发送整表重载，快照构造、筛选及排序有成本。 |
+| `2f13845`、`06c372c`，JsonRpc:310–336，AppStore:1357 | 空缓冲直接接收，连包使用 subarray 推进尾部。兼容下载路径在 finally 释放请求。 | 跨片残帧仍需拼接，每帧仍复制负载、解码和解析。 |
+| `e32b49e`、`06d1a51`，WidgetCards:519、ProxyDisplayCache、GroupIcon:29–44 | 每组统一计算柱高，行键含高度。分组和节点按 revision 缓存，图标集共用订阅，直链无需监听图标集。 | 缓存正确性依赖筛选、测速和选中状态及时变更版本。大分组仍需观察首次渲染和滚动。 |
+| `93d6fb9`，AccessPage、EditorPage.updateText | 包名用 Set 查找，缓存可见列表并忽略过期加载结果。编辑、撤销和替换共用行数更新。 | 文本变动仍扫描换行，查找开启时还需更新匹配，大文件输入耗时未测。 |
+| `dcd015c`、`048e40f`，Shell、ThemeManager、ThemePage:525 | 清理启动重试，按窗口代次过滤迟到回调，忽略无关避让区变化，按偏好差异写入。主题色按钮用单个 Stack 包含色样和勾选符号。 | 结构已回读，不能代替 ArkTS 编译或深浅色与长译文目检。 |
+
+### 仍有自定义绘制或交互的地方
+
+- **可继续原生化**　`components/common/SegmentedControl.ets:124–139` 的 ChoiceChips 和 `components/requests/RequestsView.ets:1014,1183` 的删除条件仍由 Text 接收点击。换行与多选需要保留，点击可由 Button 承载，删除符号可独立标注。`components/usage/UsagePage.ets:660,676` 仍用 Stack 和文字翻页，禁用靠点击判断，824 的详情箭头是文字。建议分别采用带禁用态的按钮和系统指示符。编辑器替换开关已使用 Button 与 SymbolGlyph，首页启停和模式已使用 Button。
+- **保留业务图形**　评分表盘、趋势柱、请求时长条、组网阶段点、备份状态点和主题色样表达比例、颜色或连接状态。保留 Path、Rect、Circle，检查文字信息和可访问性即可。Shell 自定义实色浮栏承载不使用材质时的主题选择，需和系统材质路径分别验收底部避让。
 
 ## 复核方法
 
-在仓库根目录用下列只读命令回查基线，集成后以集成提交替换版本号并对照变更。命中次数只用于定位，需继续追踪调用条件和释放路径。
+在仓库根目录按固定 Git 对象复查，避免当前工作树版本影响结果。命中次数只用于定位，需继续追踪调用条件和释放路径。
 
 ```sh
-git ls-files 'entry/src/main/ets/*.ets' | wc -l
-git grep -nE 'setInterval\(|setTimeout\(' e67c9c5 -- entry/src/main/ets
-git grep -nE 'Circle\(|Rect\(|Path\(|Canvas\(|\.onClick\(' e67c9c5 -- entry/src/main/ets/components
-git diff --stat e67c9c5 HEAD -- entry/src/main/ets entry/src/main/cpp
+for rev in e67c9c5 6a1ec6b; do
+  git ls-tree -r --name-only "$rev" entry/src/main/ets | grep -c '\.ets$'
+  git grep -ohE 'setInterval\(|setTimeout\(' "$rev" -- entry/src/main/ets | sort | uniq -c
+done
+git diff --check e67c9c5 6a1ec6b
+git diff --stat e67c9c5 6a1ec6b -- entry/src/main/cpp
 ```
 
-集成验收应分别覆盖首页切走再返回、后台再前台、慢 RPC 期间离页、断线重连、UI 和扩展并存、保活启停、深浅主题及长译文。耗电比较需固定设备、配置、亮度、网络和负载，分开记录空闲与持续流量下的唤醒、CPU、内存及帧耗时。尚无本轮测量结果。
+本次静态复核中，差异空白检查通过，仓内 C++ 目录无改动。未独立执行集成脚本、构建、安装或设备操作。集成验收应分别覆盖首页切走再返回、后台再前台、慢 RPC 期间离页、断线重连、UI 和扩展并存、保活启停、深浅主题及长译文。耗电比较需固定设备、配置、亮度、网络和负载，分开记录空闲与持续流量下的唤醒、CPU、内存及帧耗时。尚无本轮测量结果。
