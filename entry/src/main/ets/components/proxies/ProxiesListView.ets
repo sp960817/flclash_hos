@@ -6,16 +6,17 @@
  * delay-test button beside the rotating chevron. Collapsed groups show their
  * type label in that slot instead. Tapping the header toggles the block.
  *
- * Subscribes to AppStore and mirrors `ProxiesState.revision` into `@State rev`;
- * the getters read `rev` so the list, the unfold state, the group spinners and
- * each card's latency re-evaluate on every ProxiesState render.
+ * Subscribes to AppStore and mirrors `ProxiesState.revision` into `@State rev`.
+ * Group headers, node-card rows and empty hints are flattened into one
+ * LazyForEach, with all per-node probe/delay state precomputed once per
+ * revision in ProxyDisplayCache.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { AppStore } from '../../services/AppStore';
-import { ProxyGroup, ProxyNode } from '../../services/Models';
 import { ProxiesState, ensureProxiesState } from '../../services/state/ProxiesState';
-import { ProxyDisplayCache } from './ProxyDisplayCache';
+import { LiveListSource } from '../requests/LiveListSource';
+import { ProxyCardSpec, ProxyDisplayCache, ProxyListRow } from './ProxyDisplayCache';
 import { ProxyNodeCard } from './ProxyCard';
 import { HeaderAction } from '../common/HeaderAction';
 import { GroupIcon } from './GroupIcon';
@@ -25,18 +26,22 @@ export struct ProxiesListView {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @State rev: number = 0;
+  @State hasRows: boolean = false;
   onDefinition: (name: string) => void = () => {
   };
   private store: AppStore = AppStore.get();
   private display: ProxyDisplayCache = new ProxyDisplayCache();
   private ps: ProxiesState = ensureProxiesState();
+  private rows: LiveListSource<ProxyListRow> = new LiveListSource<ProxyListRow>();
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
     this.rev = this.ps.revision;
+    this.refreshRows();
     this.unsub = this.store.subscribe(() => {
       if (this.rev !== this.ps.revision) {
         this.rev = this.ps.revision;
+        this.refreshRows();
       }
     });
   }
@@ -48,54 +53,10 @@ export struct ProxiesListView {
     }
   }
 
-  // ---- rev-bound getters (read `rev` so ArkUI tracks ProxiesState renders) --
-
-  private groupsList(): ProxyGroup[] {
-    return this.display.filteredGroups(this.ps, this.rev);
-  }
-
-  private pinned(group: string, node: string): boolean {
-    return this.rev >= 0 && this.ps.groupInfo(group)?.fixed === node;
-  }
-
-  private groupNow(name: string): string {
-    return this.display.selected(this.ps, this.rev, name);
-  }
-
-  private isUnfolded(name: string): boolean {
-    return this.rev >= 0 && (this.ps.searchText.trim() !== '' || this.ps.isUnfolded(name));
-  }
-
-  private nodesOf(name: string): ProxyNode[] {
-    return this.display.nodesOf(this.ps, this.rev, name);
-  }
-
-  private delayOf(name: string, group: string): number {
-    return this.rev >= 0 ? this.ps.delayOf(name, group) : 0;
-  }
-
-  private hasDelay(name: string, group: string): boolean {
-    return this.rev >= 0 ? this.ps.hasDelay(name, group) : false;
-  }
-
-  private isTesting(name: string, group: string): boolean {
-    return this.rev >= 0 ? this.ps.isTesting(name, group) : false;
-  }
-
-  private isGroupTesting(name: string): boolean {
-    return this.rev >= 0 ? this.ps.isGroupTesting(name) : false;
-  }
-
-  private cardType(): string {
-    return this.rev >= 0 ? this.ps.style.cardType : 'standard';
-  }
-
-  private iconStyle(): string {
-    return this.rev >= 0 ? this.ps.style.iconStyle : 'filled';
-  }
-
-  private layout(): string {
-    return this.rev >= 0 ? this.ps.style.layout : 'standard';
+  private refreshRows(): void {
+    const next: ProxyListRow[] = this.display.listRows(this.ps, this.ps.revision);
+    this.hasRows = next.length > 0;
+    this.rows.replace(next);
   }
 
   private toggleGroup(name: string): void {
@@ -110,13 +71,13 @@ export struct ProxiesListView {
   }
 
   @Builder
-  groupDelayButton(name: string) {
+  groupDelayButton(name: string, busy: boolean) {
     HeaderAction({
       symbol: $r('sys.symbol.bolt'),
       label: Strings.t(K.delayTest),
       tone: 'accent',
       buttonSize: 36,
-      busy: this.isGroupTesting(name),
+      busy: busy,
       onTap: () => {
         this.ps.testGroup(name);
       }
@@ -124,17 +85,126 @@ export struct ProxiesListView {
   }
 
   @Builder
-  groupChevron(name: string) {
-    SymbolGlyph(this.isUnfolded(name) ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_forward'))
+  groupChevron(unfolded: boolean) {
+    SymbolGlyph(unfolded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_forward'))
       .fontSize(18)
       .fontColor([this.theme.colors.onSurfaceVariant])
       .margin({ left: 8, right: 8 })
-      .accessibilityText(this.isUnfolded(name) ? Strings.t(K.showLess) : Strings.t(K.showMore))
+      .accessibilityText(unfolded ? Strings.t(K.showLess) : Strings.t(K.showMore))
+  }
+
+  @Builder
+  headerRow(row: ProxyListRow) {
+    Row({ space: 10 }) {
+      if (row.iconStyle !== 'hidden') {
+        GroupIcon({
+          src: row.groupIcon,
+          groupName: row.groupName,
+          iconStyle: row.iconStyle,
+          boxSize: 40
+        })
+      }
+      Column({ space: 2 }) {
+        Text(row.groupName)
+          .fontSize(this.theme.scaled(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.theme.colors.onSurface)
+          .fontFamily(this.theme.fontFamily)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (row.groupNow !== '') {
+          Text(row.groupNow)
+            .fontSize(this.theme.scaled(12))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Row({ space: 4 }) {
+        if (row.unfolded) {
+          this.groupDelayButton(row.groupName, row.groupTesting)
+        } else if (row.groupType !== '') {
+          Text(row.groupType)
+            .fontSize(this.theme.scaled(12))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.theme.colors.onSurfaceVariant)
+            .fontFamily(this.theme.fontFamily)
+            .maxLines(1)
+            .padding({ right: 2 })
+        }
+        this.groupChevron(row.unfolded)
+      }
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ left: 10, right: 10, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(this.groupBg())
+    .borderRadius({ topLeft: 26, topRight: 26, bottomLeft: row.bottomRounded ? 26 : 0, bottomRight: row.bottomRounded ? 26 : 0 })
+    .clip(true)
+    .onClick(() => {
+      this.toggleGroup(row.groupName);
+    })
+  }
+
+  @Builder
+  nodeRow(row: ProxyListRow) {
+    Row() {
+      ForEach(row.cards, (card: ProxyCardSpec) => {
+        ProxyNodeCard({
+          name: card.name,
+          nodeType: card.nodeType,
+          groupName: row.groupName,
+          pinned: card.pinned,
+          selected: card.selected,
+          cardType: row.cardType,
+          iconStyle: row.iconStyle,
+          layout: row.layout,
+          delay: card.delay,
+          hasDelay: card.hasDelay,
+          testing: card.testing,
+          onSelect: (name: string) => {
+            this.ps.select(row.groupName, name);
+          },
+          onTest: (name: string) => {
+            this.ps.testNode(name, row.groupName);
+          },
+          onDefinition: (name: string) => {
+            this.onDefinition(name);
+          }
+        })
+      }, (card: ProxyCardSpec) => card.key)
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.SpaceBetween)
+    .alignItems(VerticalAlign.Top)
+    .padding({ left: 10, right: 10, top: 2, bottom: 2 })
+    .backgroundColor(this.groupBg())
+    .borderRadius({ topLeft: 0, topRight: 0, bottomLeft: row.bottomRounded ? 26 : 0, bottomRight: row.bottomRounded ? 26 : 0 })
+    .clip(true)
+  }
+
+  @Builder
+  emptyRow() {
+    Text(Strings.t(K.noData))
+      .fontSize(this.theme.scaled(12))
+      .fontColor(this.theme.colors.onSurfaceVariant)
+      .fontFamily(this.theme.fontFamily)
+      .width('100%')
+      .padding({ left: 10, right: 10, bottom: 12 })
+      .backgroundColor(this.groupBg())
+      .borderRadius({ topLeft: 0, topRight: 0, bottomLeft: 26, bottomRight: 26 })
+      .clip(true)
   }
 
   build() {
-    List({ space: 8 }) {
-      if (this.groupsList().length === 0) {
+    if (!this.hasRows) {
+      List() {
         ListItem() {
           Text(Strings.t(K.noData))
             .width('100%')
@@ -144,116 +214,31 @@ export struct ProxiesListView {
             .padding(16)
         }
       }
-      ForEach(this.groupsList(), (g: ProxyGroup) => {
-        ListItem() {
-          Column() {
-            // ---- header row: icon · name/pick · type or actions · chevron ----
-            Row({ space: 10 }) {
-              if (this.iconStyle() !== 'hidden') {
-                GroupIcon({
-                  src: g.icon !== undefined ? g.icon : '',
-                  groupName: g.name,
-                  iconStyle: this.iconStyle(),
-                  boxSize: 40
-                })
-              }
-              Column({ space: 2 }) {
-                Text(g.name)
-                  .fontSize(this.theme.scaled(16))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.theme.colors.onSurface)
-                  .fontFamily(this.theme.fontFamily)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (this.groupNow(g.name) !== '') {
-                  Text(this.groupNow(g.name))
-                    .fontSize(this.theme.scaled(12))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.theme.colors.onSurfaceVariant)
-                    .fontFamily(this.theme.fontFamily)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Row({ space: 4 }) {
-                if (this.isUnfolded(g.name)) {
-                  this.groupDelayButton(g.name)
-                } else if (g.type !== '') {
-                  Text(g.type)
-                    .fontSize(this.theme.scaled(12))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.theme.colors.onSurfaceVariant)
-                    .fontFamily(this.theme.fontFamily)
-                    .maxLines(1)
-                    .padding({ right: 2 })
-                }
-                this.groupChevron(g.name)
-              }
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .padding({ left: 10, right: 10, top: 12, bottom: 12 })
-            .alignItems(VerticalAlign.Center)
-            .borderRadius(22)
-            .onClick(() => {
-              this.toggleGroup(g.name);
-            })
-
-            // ---- unfolded node grid ----
-            if (this.isUnfolded(g.name)) {
-              if (this.nodesOf(g.name).length === 0) {
-                Text(Strings.t(K.noData))
-                  .fontSize(this.theme.scaled(12))
-                  .fontColor(this.theme.colors.onSurfaceVariant)
-                  .fontFamily(this.theme.fontFamily)
-                  .width('100%')
-                  .padding({ left: 10, right: 10, bottom: 12 })
-              } else {
-                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Start }) {
-                  ForEach(this.nodesOf(g.name), (node: ProxyNode) => {
-                    ProxyNodeCard({
-                      name: node.name,
-                      nodeType: node.type,
-                      groupName: g.name,
-                      pinned: this.pinned(g.name, node.name),
-                      selected: this.groupNow(g.name) === node.name,
-                      cardType: this.cardType(),
-                      iconStyle: this.iconStyle(),
-                      layout: this.layout(),
-                      delay: this.delayOf(node.name, g.name),
-                      hasDelay: this.hasDelay(node.name, g.name),
-                      testing: this.isTesting(node.name, g.name),
-                      onSelect: (name: string) => {
-                        this.ps.select(g.name, name);
-                      },
-                      onTest: (name: string) => {
-                        this.ps.testNode(name, g.name);
-                      },
-                      onDefinition: (name: string) => {
-                        this.onDefinition(name);
-                      }
-                    })
-                  }, (node: ProxyNode) => JSON.stringify([node.name, node.type]))
-                }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 2, bottom: 2 })
-              }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    } else {
+      List() {
+        LazyForEach(this.rows, (row: ProxyListRow) => {
+          ListItem() {
+            if (row.kind === 'header') {
+              this.headerRow(row)
+            } else if (row.kind === 'nodes') {
+              this.nodeRow(row)
+            } else {
+              this.emptyRow()
             }
           }
-          .width('100%')
-          .backgroundColor(this.groupBg())
-          .borderRadius(26)
-          .clip(true)
-        }
-      }, (g: ProxyGroup) => g.name)
+          .margin({ bottom: row.marginBottom ? 8 : 0 })
+        }, (row: ProxyListRow) => row.key)
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 16, right: 16, top: 6, bottom: this.theme.navFloating() ? 104 : 16 })
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
   }
 }

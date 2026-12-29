@@ -29,6 +29,8 @@ writeFileSync(join(tempDir, 'ProxyModels.ts'), proxySource);
 // services and type-only imports are unavailable under Node.
 const service = name => readFileSync(join(modelsDir, '..', name + '.ets'), 'utf8');
 const body = name => service(name).replace(/^import [^;]+;$/gm, '');
+const displayCache = readFileSync(join(here, '..', 'entry', 'src', 'main', 'ets', 'components', 'proxies', 'ProxyDisplayCache.ets'), 'utf8')
+  .replace(/^import [^;]+;$/gm, '');
 writeFileSync(join(tempDir, 'Session.ts'), `
 import { asRecord, emptyProxyGroups, parseProxyGroups, parseProxyStates, parseDelayResult,
   proxyGroupsToUi, RpcError } from './CoreModels.ts';
@@ -51,6 +53,7 @@ class Params {
 }
 ${body('ProxyApi')}
 ${body('state/ProxiesState')}
+${displayCache}
 `);
 let M, session;
 try {
@@ -276,7 +279,7 @@ check('emptyProviderInfo has neutral defaults', () => {
 
 // Transport-level regressions. Use actual wire groups, including a hidden
 // subgroup, a cyclic group and two different probe URLs for the same node.
-const { ProxiesState, ProxyApi, transport } = session;
+const { ProxiesState, ProxyApi, ProxyDisplayCache, transport } = session;
 const state = new ProxiesState();
 const groups = [
   { name: 'main', type: 'Selector', now: 'auto', all: ['auto', 'A', 'loop'], testUrl: 'https://main' },
@@ -417,6 +420,65 @@ await switched.testNode('A');
 switched.applyState({ order: [], groups: [], nodes: [] });
 switched.applyState(one('Socks5', 'q'));
 check('removed and reintroduced node starts fresh', () => eq(switched.hasDelay('A'), false));
+
+// H1: per-revision row cache, layout chunking and batch render coalescing.
+{
+  const big = new ProxiesState();
+  const bigNodes = [];
+  const bigNames = [];
+  for (let i = 0; i < 1000; i++) {
+    bigNodes.push({ name: 'N' + i, type: i % 2 ? 'Shadowsocks' : 'Vmess' });
+    bigNames.push('N' + i);
+  }
+  big.applyState({ order: ['g'], groups: [{ name: 'g', type: 'Selector', now: 'N1', all: bigNames, testUrl: '' }], nodes: bigNodes });
+  big.connected = true;
+  let probeCalls = 0;
+  const realProbeKey = big.probeKey.bind(big);
+  big.probeKey = (name, group) => { probeCalls++; return realProbeKey(name, group); };
+  const cache = new ProxyDisplayCache();
+  const rows = cache.tabRows(big, big.revision);
+  eq(rows.length, 500, 'standard layout packs 1000 nodes into 500 two-card rows');
+  eq(rows[0].cards.length, 2);
+  eq(probeCalls, 1000, 'one probe-key lookup per node per revision');
+  const cachedAgain = cache.tabRows(big, big.revision);
+  eq(cachedAgain.length, 500);
+  eq(probeCalls, 1000, 'same revision reuses row cache');
+  big.style.layout = 'tight';
+  eq(new ProxyDisplayCache().tabRows(big, big.revision + 1).length, 334, 'tight layout packs three cards');
+  big.style.layout = 'loose';
+  eq(new ProxyDisplayCache().tabRows(big, big.revision + 2).length, 1000, 'loose layout is one card per row');
+
+  const batchState = new ProxiesState();
+  batchState.applyState({
+    order: [],
+    groups: [{ name: 'g', type: 'Selector', now: 'A', all: ['A', 'B', 'C'], testUrl: '' }],
+    nodes: ['A', 'B', 'C'].map(name => ({ name, type: 'Direct' }))
+  });
+  batchState.connected = true;
+  let batchRenders = 0;
+  batchState.host = { filesDir: '', requestRender: () => { batchRenders++; } };
+  const queue = [];
+  transport.request = (method, params) => new Promise(resolve => queue.push({ method, params, resolve }));
+  const batch = batchState.testGroup('g');
+  eq(queue.length, 3);
+  const revBefore = batchState.revision;
+  queue[0].resolve({ value: 10 });
+  queue[1].resolve({ value: 20 });
+  await new Promise(resolve => setImmediate(resolve));
+  eq(batchState.revision, revBefore, 'batch results wait for the coalesced timer');
+  await new Promise(resolve => setTimeout(resolve, 130));
+  eq(batchState.revision, revBefore + 1, 'coalesced batch timer bumps revision once');
+  queue[2].resolve({ value: 30 });
+  await batch;
+  eq(batchState.delayRunning, false);
+  eq(batchState.delayOf('A', 'g'), 10);
+  eq(batchState.delayOf('B', 'g'), 20);
+  eq(batchState.delayOf('C', 'g'), 30);
+  const finalRev = batchState.revision;
+  await new Promise(resolve => setTimeout(resolve, 130));
+  eq(batchState.revision, finalRev, 'batch end leaves no pending render timer');
+  passed++;
+}
 
 if (failures.length > 0) {
   console.error('FAILED ' + failures.length + ' check(s):');

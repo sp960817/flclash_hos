@@ -62,6 +62,8 @@ const PREF_LAYOUT: string = 'proxies.layout';
 const PREF_ICON_STYLE: string = 'proxies.iconStyle';
 const PREF_CARD_TYPE: string = 'proxies.cardType';
 const PREF_HIDE_TIMEOUT: string = 'proxies.hideTimeoutProxies';
+/** Coalesce per-node delay.result revisions during a batch test. */
+const DELAY_RENDER_INTERVAL_MS: number = 100;
 
 /**
  * Returns the singleton ProxiesState, registering it with AppStore on first
@@ -110,11 +112,14 @@ export class ProxiesState extends FeatureState {
 
   private nodeType: Map<string, string> = new Map<string, string>();
   private nodeProvider: Map<string, string> = new Map<string, string>();
+  /** Probe keys depend on group topology + defaultUrl, not delay results. */
+  private probeCache: Map<string, Probe> = new Map<string, Probe>();
   private delays: Map<string, number> = new Map<string, number>();
   private testing: Set<string> = new Set<string>();
   private testingGroups: Set<string> = new Set<string>();
   private unfoldSet: Set<string> = new Set<string>();
   private unfoldSeeded: boolean = false;
+  private delayRenderTimer: number = -1;
 
   // ---- FeatureState -------------------------------------------------------
 
@@ -131,7 +136,7 @@ export class ProxiesState extends FeatureState {
 
   onCoreConnected(): void {
     this.connected = true;
-    this.defaultUrl = this.delaySettings().url;
+    this.updateDefaultUrl(this.delaySettings().url);
     if (this.host !== null) {
       this.applyState(this.host.core.getProxyState());
     }
@@ -149,12 +154,21 @@ export class ProxiesState extends FeatureState {
   }
 
   private resetProbes(): void {
+    this.cancelDelayRender();
     this.testing.clear();
     this.testingGroups.clear();
     this.delayRunning = false;
     this.delayRunLabel = '';
     this.session++;
     this.delays.clear();
+    this.probeCache.clear();
+  }
+
+  private updateDefaultUrl(url: string): void {
+    if (this.defaultUrl !== url) {
+      this.defaultUrl = url;
+      this.probeCache.clear();
+    }
   }
 
   dispose(): void {
@@ -191,6 +205,8 @@ export class ProxiesState extends FeatureState {
       this.defaultUrl = this.delaySettings().url;
       this.profileId = profile;
     }
+    // Groups' now/testUrl/fixed and the node map below can change in place.
+    this.probeCache.clear();
     this.proxyState = state;
     const ui: ProxyGroup[] = proxyGroupsToUi(state);
     this.probesByGroup.clear();
@@ -253,6 +269,23 @@ export class ProxiesState extends FeatureState {
     if (this.host !== null) {
       this.host.requestRender();
     }
+  }
+
+  private cancelDelayRender(): void {
+    if (this.delayRenderTimer !== -1) {
+      clearTimeout(this.delayRenderTimer);
+      this.delayRenderTimer = -1;
+    }
+  }
+
+  private scheduleDelayRender(): void {
+    if (this.delayRenderTimer !== -1) {
+      return;
+    }
+    this.delayRenderTimer = setTimeout(() => {
+      this.delayRenderTimer = -1;
+      this.render();
+    }, DELAY_RENDER_INTERVAL_MS);
   }
 
   // ---- style prefs (FlClash ProxiesStyleProps) ----------------------------
@@ -432,17 +465,34 @@ export class ProxiesState extends FeatureState {
 
   // ---- delay state --------------------------------------------------------
 
-  hasDelay(name: string, group: string = ''): boolean {
-    return this.delays.has(this.probe(name, group).key);
+  /** Probe key for a node in its group; one traversal shared by card views. */
+  probeKey(name: string, group: string = ''): string {
+    return this.probe(name, group).key;
   }
 
-  delayOf(name: string, group: string = ''): number {
-    const d: number | undefined = this.delays.get(this.probe(name, group).key);
+  hasDelayForKey(key: string): boolean {
+    return this.delays.has(key);
+  }
+
+  delayForKey(key: string): number {
+    const d: number | undefined = this.delays.get(key);
     return d !== undefined ? d : 0;
   }
 
+  isTestingKey(key: string): boolean {
+    return this.testing.has(key);
+  }
+
+  hasDelay(name: string, group: string = ''): boolean {
+    return this.delays.has(this.probeKey(name, group));
+  }
+
+  delayOf(name: string, group: string = ''): number {
+    return this.delayForKey(this.probeKey(name, group));
+  }
+
   isTesting(name: string, group: string = ''): boolean {
-    return this.testing.has(this.probe(name, group).key);
+    return this.testing.has(this.probeKey(name, group));
   }
 
   isGroupTesting(name: string): boolean {
@@ -594,6 +644,11 @@ export class ProxiesState extends FeatureState {
 
   // Both cards and tests follow nested groups to the active outbound.
   private probe(name: string, group: string): Probe {
+    const cacheKey: string = group + '\u0000' + name;
+    const cached: Probe | undefined = this.probeCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
     let info = this.groupInfo(group);
     let url = info !== null && info.testUrl !== '' ? info.testUrl : this.defaultUrl;
     let expected = info?.expectedStatus ?? '';
@@ -613,7 +668,9 @@ export class ProxiesState extends FeatureState {
     if (!this.nodeType.has(leaf) || this.isGroupName(leaf)) {
       leaf = '';
     }
-    return { name: leaf, url: url, expected: expected, key: url + '\u0000' + expected + '\u0000' + leaf };
+    const out: Probe = { name: leaf, url: url, expected: expected, key: url + '\u0000' + expected + '\u0000' + leaf };
+    this.probeCache.set(cacheKey, out);
+    return out;
   }
 
   async testNode(name: string, groupName: string = ''): Promise<void> {
@@ -621,7 +678,7 @@ export class ProxiesState extends FeatureState {
       return;
     }
     const settings = this.delaySettings();
-    this.defaultUrl = settings.url;
+    this.updateDefaultUrl(settings.url);
     const target = this.probe(name, groupName);
     if (target.name === '' || this.testing.has(target.key)) {
       return;
@@ -647,7 +704,11 @@ export class ProxiesState extends FeatureState {
     if (session === this.session) {
       this.delays.set(target.key, value);
       this.testing.delete(target.key);
-      this.render();
+      if (this.delayRunning) {
+        this.scheduleDelayRender();
+      } else {
+        this.render();
+      }
     }
   }
 
@@ -669,7 +730,7 @@ export class ProxiesState extends FeatureState {
       return;
     }
     const settings = this.delaySettings();
-    this.defaultUrl = settings.url;
+    this.updateDefaultUrl(settings.url);
     const pending: Probe[] = [];
     for (const group of groups) {
       for (const node of this.displayNodes(group, true)) {
@@ -697,6 +758,7 @@ export class ProxiesState extends FeatureState {
     }
     await Promise.all(workers);
     if (session === this.session) {
+      this.cancelDelayRender();
       this.testingGroups.clear();
       this.delayRunning = false;
       this.delayRunLabel = '';
