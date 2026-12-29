@@ -411,6 +411,37 @@ export class ProfilesState extends FeatureState {
     return false;
   }
 
+  /**
+   * Records an accepted proxy.select into the selected profile's persisted
+   * selection mirror. VPN-extension startup applies this mirror before any
+   * live core state exists, so a pick made on the Proxies page must reach
+   * profiles_meta.json immediately. proxy='' drops the group (computed pin
+   * clear); an emptied map stays authoritative.
+   */
+  recordSelection(group: string, proxy: string): void {
+    if (group === '') {
+      return;
+    }
+    this.tryLoad();
+    const id: string = this.store.selectedProfileId;
+    if (id === '' || this.find(id) === undefined) {
+      return;
+    }
+    const current: Record<string, Object> = this.selections[id] ?? {};
+    const next: Record<string, Object> = {};
+    const keys: string[] = Object.keys(current);
+    for (const k of keys) {
+      if (k !== group) {
+        next[k] = current[k];
+      }
+    }
+    if (proxy !== '') {
+      next[group] = proxy;
+    }
+    this.selections[id] = next;
+    this.persist();
+  }
+
   /** Never pass another profile's live picks or fall back to an unpatched whole config. */
   private async applyOnline(item: ProfileItem, startup: boolean = false): Promise<boolean> {
     const previous: string = this.store.selectedProfileId;

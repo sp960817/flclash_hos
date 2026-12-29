@@ -39,6 +39,7 @@ class FeatureState {}
 const SettingsStore = { get: () => ({ getNumber: () => 0 }) };
 export const app = { selectedProfileId: '', general: null };
 const AppStore = { get: () => app };
+const ProfilesState = { ensure: () => ({ recordSelection() {} }) };
 const Strings = { t: key => key };
 const K = { notSelectedTip: 'unsupported' };
 export const transport = {};

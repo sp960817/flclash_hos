@@ -185,7 +185,7 @@ const snapshot = (mainNow, autoFixed, autoNow) => ({
   nodes: ['A', 'B', 'C', 'D'].map(name => ({ name, type: 'Direct' }))
 });
 
-const profiles = new ProfilesState();
+const profiles = ProfilesState.ensure();
 profiles.tryLoad();
 const proxies = new ProxiesState();
 proxies.connected = true;
@@ -375,4 +375,45 @@ coreState.selections = { main: 'OTHER' };
 assert.equal(await profiles.applySelectedForCore(), true);
 assert.deepEqual(coreState.applies.at(-1), { main: 'C' });
 
-console.log('PASS selection refresh on pin/clear, failed-select isolation, apply and persistence');
+// 8. Regression: a pick made on the Proxies page survives a VPN reconnect.
+// The extension restarts with a fresh process/core, so applySelectedForCore
+// must use the persisted mirror updated by proxy.select (not the snapshot
+// from the last profile apply).
+await seedCore({ main: '自动选择' }, '自动选择', '', '自动选择');
+await proxies.select('main', '故障转移');
+assert.deepEqual(coreState.selections, { main: '故障转移' });
+assert.deepEqual(JSON.parse(files.get('/app/profiles_meta.json')).selections.p1,
+  { main: '故障转移' }, 'proxy.select persists the pick to profiles_meta.json');
+const reconnected = new ProfilesState();
+reconnected.tryLoad();
+store.general = null;
+coreState.selections = {};
+assert.equal(await reconnected.applySelectedForCore(), true);
+assert.deepEqual(coreState.applies.at(-1), { main: '故障转移' },
+  'reconnect startup apply keeps 故障转移 instead of the old snapshot');
+
+// A rejected select must not rewrite the persisted selection.
+const persistedBeforeReject = files.get('/app/profiles_meta.json');
+await seedCore({ main: '故障转移' }, '故障转移', '', 'A');
+coreState.rejectSelect = true;
+await proxies.select('main', 'B');
+assert.equal(proxies.lastMessage, 'select rejected');
+assert.equal(files.get('/app/profiles_meta.json'), persistedBeforeReject,
+  'rejected select leaves profiles_meta.json untouched');
+coreState.rejectSelect = false;
+
+// Clear selection persists an authoritative empty map across reconnect too.
+await seedCore({ main: '故障转移' }, '故障转移', '', 'A');
+await proxies.clearSelection('main');
+assert.deepEqual(store.general.selections, {});
+assert.deepEqual(JSON.parse(files.get('/app/profiles_meta.json')).selections.p1, {},
+  'clearSelection persists the empty selection');
+const afterClear = new ProfilesState();
+afterClear.tryLoad();
+store.general = null;
+coreState.selections = { main: 'STALE' };
+assert.equal(await afterClear.applySelectedForCore(), true);
+assert.deepEqual(coreState.applies.at(-1), {},
+  'reconnect after clear does not resurrect the old pick');
+
+console.log('PASS selection refresh on pin/clear, failed-select isolation, apply and persistence, reconnect resume');

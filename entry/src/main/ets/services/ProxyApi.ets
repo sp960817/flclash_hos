@@ -22,6 +22,7 @@
  */
 import { AppStore } from './AppStore';
 import { ConcordCore, Params } from './ConcordCore';
+import { ProfilesState } from './state/ProfilesState';
 import {
   DelayResult,
   ProxyGroups,
@@ -82,6 +83,10 @@ export class ProxyApi {
     const result = await this.core().request('proxy.select', params, SELECT_TIMEOUT_MS);
     const rec = asRecord(result);
     const changed = rec !== null && rec['changed'] === true;
+    // Persist the accepted pick before any refresh so a VPN-extension restart
+    // (fresh process/core, startup apply reads profiles_meta.json) reapplies it
+    // instead of the stale snapshot from the last config.apply.
+    ProfilesState.ensure().recordSelection(group, proxy);
     // proxy.select is not reflected in the cached config.general snapshot
     // until it is re-read. Refresh on every accepted select (changed or not:
     // pinning the live member can report changed=false) so both copies of
