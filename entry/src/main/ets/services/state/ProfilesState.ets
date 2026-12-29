@@ -55,6 +55,11 @@ class StoredProfiles extends ProfilesMetaFile {
   selections: Record<string, Record<string, Object>> = {};
 }
 
+class StoredSelections {
+  version: number = 1;
+  profiles: Record<string, Record<string, Object>> = {};
+}
+
 export class ImportOutcome {
   ok: boolean = false;
   message: string = '';
@@ -149,6 +154,58 @@ export class ProfilesState extends FeatureState {
     return this.store.filesDir + '/profiles_meta.json';
   }
 
+  /** Fast-path selection mirror: only picks, never metas/scripts/icon sets. */
+  private selectionPath(): string {
+    return this.store.filesDir + '/profiles_selections.json';
+  }
+
+  private writeSelections(): boolean {
+    if (this.store.filesDir === '') {
+      return false;
+    }
+    const payload = new StoredSelections();
+    payload.profiles = this.selections;
+    const temp: string = this.selectionPath() + '.' + util.generateRandomUUID(false);
+    try {
+      if (!writeProfileFile(temp, JSON.stringify(payload))) {
+        return false;
+      }
+      fs.renameSync(temp, this.selectionPath());
+      return true;
+    } catch (err) {
+      return false;
+    } finally {
+      this.unlinkQuiet(temp);
+    }
+  }
+
+  private loadSelectionsSidecar(): void {
+    const text: string = readTextFile(this.selectionPath());
+    if (text === '') {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(text) as StoredSelections;
+      if (parsed !== null && typeof parsed === 'object' && parsed.profiles !== undefined &&
+        parsed.profiles !== null && typeof parsed.profiles === 'object') {
+        this.selections = parsed.profiles;
+      }
+    } catch (err) {
+      // Corrupt sidecar: keep selections from profiles_meta.json.
+    }
+  }
+
+  private clearSelectionsSidecar(): void {
+    try {
+      const path: string = this.selectionPath();
+      if (fs.accessSync(path)) {
+        fs.unlinkSync(path);
+      }
+    } catch (err) {
+      // best effort; a later full persist rewrites the canonical meta file
+    }
+  }
+
   private tryLoad(): void {
     if (this.loaded || this.store.filesDir === '') {
       return;
@@ -206,6 +263,8 @@ export class ProfilesState extends FeatureState {
     file.items = items;
     this.selectedId = selected;
     this.order = order.slice();
+    // A fast-path selection write since the last full meta persist wins.
+    this.loadSelectionsSidecar();
     this.applyMetaToStore();
   }
 
@@ -271,6 +330,8 @@ export class ProfilesState extends FeatureState {
         return false;
       }
       fs.renameSync(temp, this.metaPath());
+      // The full meta now carries the same selections; drop the fast-path copy.
+      this.clearSelectionsSidecar();
       return true;
     } catch (err) {
       return false;
@@ -439,7 +500,7 @@ export class ProfilesState extends FeatureState {
       next[group] = proxy;
     }
     this.selections[id] = next;
-    this.persist();
+    this.writeSelections();
   }
 
   /** Never pass another profile's live picks or fall back to an unpatched whole config. */

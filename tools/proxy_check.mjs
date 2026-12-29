@@ -39,7 +39,21 @@ import { defaultProxiesStyle, normalizeProxiesStyle, cloneProxiesStyle, latestHi
   from './ProxyModels.ts';
 class FeatureState {}
 const SettingsStore = { get: () => ({ getNumber: () => 0 }) };
-export const app = { selectedProfileId: '', general: null };
+export const app = {
+  selectedProfileId: '', general: null, refreshCalls: 0, localSelections: [],
+  async refreshGeneral() {
+    app.refreshCalls++;
+    app.general = { selections: {} };
+    return true;
+  },
+  recordLocalSelection(group, proxy) {
+    app.localSelections.push([group, proxy]);
+    if (app.general !== null) {
+      if (proxy === '') { delete app.general.selections[group]; }
+      else { app.general.selections[group] = proxy; }
+    }
+  }
+};
 const AppStore = { get: () => app };
 const ProfilesState = { ensure: () => ({ recordSelection() {} }) };
 const Strings = { t: key => key };
@@ -310,6 +324,16 @@ check('pin current, unpin fixed even when inactive, select, reject unsupported',
     ['proxy.select', { group: 'main', proxy: 'A' }]
   ]);
   eq(state.lastMessage, 'unsupported');
+});
+calls.splice(0);
+session.app.general = { selections: { main: 'A' } };
+session.app.refreshCalls = 0;
+session.app.localSelections = [];
+await state.select('main', 'A');
+check('accepted select updates cached picks locally without config.general RPC', () => {
+  eq(calls.splice(0), [['proxy.select', { group: 'main', proxy: 'A' }]]);
+  eq(session.app.refreshCalls, 0);
+  eq(session.app.localSelections, [['main', 'A']]);
 });
 await state.testAll();
 check('nested probes use effective URL, deduplicate, skip cycles and isolate results', () => {

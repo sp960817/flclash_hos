@@ -62,6 +62,7 @@ const coreState = {
   rejectSelect: false,
   changed: true,
   generalFails: false,
+  generalCalls: 0,
   requests: [],
   applies: [],
   applyConfigs: []
@@ -69,12 +70,15 @@ const coreState = {
 const clone = value => JSON.parse(JSON.stringify(value));
 const core = {
   isConnected: () => coreState.connected,
-  general: async () => coreState.generalFails ? null : {
-    seq: 1,
-    mode: 'rule',
-    mixedPort: 7890,
-    selections: { ...coreState.selections },
-    raw: JSON.stringify({ selections: { ...coreState.selections } })
+  general: async () => {
+    coreState.generalCalls++;
+    return coreState.generalFails ? null : {
+      seq: 1,
+      mode: 'rule',
+      mixedPort: 7890,
+      selections: { ...coreState.selections },
+      raw: JSON.stringify({ selections: { ...coreState.selections } })
+    };
   },
   request: async (method, params) => {
     coreState.requests.push({ method, params: clone(params) });
@@ -208,7 +212,10 @@ async function seedCore(selections, mainNow = 'A', autoFixed = '', autoNow = 'A'
 await seedCore({ main: 'A', auto: 'B' }, 'A', 'B', 'B');
 assert.deepEqual(profiles.currentSelection(), { main: 'A', auto: 'B' });
 assert.deepEqual(store.currentSelection(), { main: 'A', auto: 'B' });
+const generalCallsBeforeSelect = coreState.generalCalls;
 await proxies.select('main', 'B');
+assert.equal(coreState.generalCalls, generalCallsBeforeSelect,
+  'select reuses cached general selections without an extra config.general RPC');
 assert.deepEqual(coreState.requests.at(-1), {
   method: 'proxy.select', params: { group: 'main', proxy: 'B' }
 });
@@ -224,6 +231,8 @@ assert.deepEqual(coreState.applies.at(-1), { main: 'B', auto: 'B' },
   'Edit -> Save re-applies the fresh pick, not the old snapshot');
 assert.deepEqual(JSON.parse(files.get('/app/profiles_meta.json')).selections.p1,
   { main: 'B', auto: 'B' }, 'selection persistence keeps the fresh pick');
+assert.equal(files.has('/app/profiles_selections.json'), false,
+  'full meta persist clears the selection sidecar');
 
 // Raw whole-profile apply (AppStore.applyProfile) uses its own currentSelection copy.
 assert.equal(await store.applyProfile('p1'), true);
@@ -380,10 +389,18 @@ assert.deepEqual(coreState.applies.at(-1), { main: 'C' });
 // must use the persisted mirror updated by proxy.select (not the snapshot
 // from the last profile apply).
 await seedCore({ main: '自动选择' }, '自动选择', '', '自动选择');
+const metaBeforePick = files.get('/app/profiles_meta.json');
+const callsBeforePick = coreState.generalCalls;
 await proxies.select('main', '故障转移');
 assert.deepEqual(coreState.selections, { main: '故障转移' });
-assert.deepEqual(JSON.parse(files.get('/app/profiles_meta.json')).selections.p1,
-  { main: '故障转移' }, 'proxy.select persists the pick to profiles_meta.json');
+assert.equal(coreState.generalCalls, callsBeforePick,
+  'proxy.select does not refetch config.general when a snapshot exists');
+assert.equal(files.get('/app/profiles_meta.json'), metaBeforePick,
+  'proxy.select does not rewrite the full profiles_meta.json');
+const pickSidecar = JSON.parse(files.get('/app/profiles_selections.json'));
+assert.deepEqual(pickSidecar.profiles.p1, { main: '故障转移' },
+  'proxy.select persists only selections to the sidecar');
+assert.equal(pickSidecar.iconSets, undefined, 'selection sidecar omits metadata/icon sets/scripts');
 const reconnected = new ProfilesState();
 reconnected.tryLoad();
 store.general = null;
@@ -394,20 +411,23 @@ assert.deepEqual(coreState.applies.at(-1), { main: '故障转移' },
 
 // A rejected select must not rewrite the persisted selection.
 const persistedBeforeReject = files.get('/app/profiles_meta.json');
+const sidecarBeforeReject = files.get('/app/profiles_selections.json');
 await seedCore({ main: '故障转移' }, '故障转移', '', 'A');
 coreState.rejectSelect = true;
 await proxies.select('main', 'B');
 assert.equal(proxies.lastMessage, 'select rejected');
 assert.equal(files.get('/app/profiles_meta.json'), persistedBeforeReject,
   'rejected select leaves profiles_meta.json untouched');
+assert.equal(files.get('/app/profiles_selections.json'), sidecarBeforeReject,
+  'rejected select leaves the selection sidecar untouched');
 coreState.rejectSelect = false;
 
 // Clear selection persists an authoritative empty map across reconnect too.
 await seedCore({ main: '故障转移' }, '故障转移', '', 'A');
 await proxies.clearSelection('main');
 assert.deepEqual(store.general.selections, {});
-assert.deepEqual(JSON.parse(files.get('/app/profiles_meta.json')).selections.p1, {},
-  'clearSelection persists the empty selection');
+assert.deepEqual(JSON.parse(files.get('/app/profiles_selections.json')).profiles.p1, {},
+  'clearSelection persists the authoritative empty selection sidecar');
 const afterClear = new ProfilesState();
 afterClear.tryLoad();
 store.general = null;

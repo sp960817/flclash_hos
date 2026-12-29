@@ -1401,9 +1401,34 @@ export class AppStore {
   }
 
   /**
+   * Applies an accepted proxy.select to the cached general selections without
+   * an extra config.general RPC. Bumping generalGeneration also fences any
+   * older in-flight snapshot from overwriting this local pick.
+   */
+  recordLocalSelection(group: string, proxy: string): void {
+    if (this.general === null || group === '') {
+      return;
+    }
+    if (proxy === '') {
+      const next: Record<string, string> = {};
+      const keys = Object.keys(this.general.selections);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k !== group) {
+          next[k] = this.general.selections[k];
+        }
+      }
+      this.general.selections = next;
+    } else {
+      this.general.selections[group] = proxy;
+    }
+    this.generalGeneration++;
+  }
+
+  /**
    * Re-reads config.general only (selections + settings), keeping the snapshot
-   * fence so an older reply cannot overwrite a newer one. Used after a
-   * successful proxy.select so both currentSelection() copies see the new pick.
+   * fence so an older reply cannot overwrite a newer one. Used when no cached
+   * snapshot exists yet (cold/offline UI) and by explicit refreshes.
    */
   async refreshGeneral(): Promise<boolean> {
     if (!this.core.isConnected()) {

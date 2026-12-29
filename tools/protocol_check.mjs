@@ -704,11 +704,28 @@ writeFileSync(runtime, [
   '  createSymKeyGenerator: () => ({ convertKey: async b => b }),',
   '  createMac: () => ({ init() {}, update() {}, doFinal: () => ({ data: new Uint8Array(32) }) })',
   '};',
-  'const util = { TextEncoder: class { encodeInto(s) { return new TextEncoder().encode(s); } },',
-  '  TextDecoder: { create: () => ({ decodeToString: b => new TextDecoder().decode(b) }) } };',
+  'export const utilStats = { encoders: 0, decoders: 0 };',
+  'const util = { TextEncoder: class { constructor() { utilStats.encoders++; } encodeInto(s) { return new TextEncoder().encode(s); } },',
+  '  TextDecoder: { create: () => { utilStats.decoders++; return { decodeToString: b => new TextDecoder().decode(b) }; } } };',
   source('JsonRpc'), source('ConcordCore')
 ].join('\n'));
-const { ConcordCore, JsonRpcClient, frameBytes, publications } = await import(pathToFileURL(runtime).href);
+const { ConcordCore, JsonRpcClient, frameBytes, publications, utilStats } = await import(pathToFileURL(runtime).href);
+{
+  const body = Uint8Array.from([1, 2, 3]);
+  const frame = frameBytes(body);
+  eq(frame.length, 7, 'frameBytes allocates header+body once');
+  eq(frame.byteOffset, 0, 'frameBytes view starts at buffer offset 0');
+  eq(frame.buffer.byteLength, 7, 'frameBytes owns an exact-sized buffer');
+  eq(Array.from(frame), [3, 0, 0, 0, 1, 2, 3], 'frameBytes writes little-endian length + body');
+  const raw = new JsonRpcClient();
+  let sent = null;
+  raw.local = { send: async ({ data }) => { sent = data; } };
+  await raw.rawSend(frame);
+  eq(sent === frame.buffer, true, 'rawSend reuses full frame buffer without slicing');
+  await raw.rawSend(frame.subarray(2, 5));
+  eq(sent === frame.buffer, false, 'subarray view is copied to exact ArrayBuffer');
+  eq(sent.byteLength, 3, 'subarray copy keeps view length');
+}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const clients = [];
@@ -974,6 +991,12 @@ await sessionCheck('delay.run replaces prior run and stops at done without repla
   ok(await next.ready);
 });
 
+try {
+  eq(utilStats.encoders, 1, 'TextEncoder is created once and reused');
+  eq(utilStats.decoders, 1, 'TextDecoder is created once and reused');
+} catch (err) {
+  failures.push('util codec reuse :: ' + (err && err.message ? err.message : String(err)));
+}
 try {
   rmSync(tempDir, { recursive: true, force: true });
 } catch (err) {

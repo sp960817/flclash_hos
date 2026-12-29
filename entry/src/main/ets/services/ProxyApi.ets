@@ -88,16 +88,20 @@ export class ProxyApi {
     // instead of the stale snapshot from the last config.apply.
     ProfilesState.ensure().recordSelection(group, proxy);
     // proxy.select is not reflected in the cached config.general snapshot
-    // until it is re-read. Refresh on every accepted select (changed or not:
-    // pinning the live member can report changed=false) so both copies of
-    // currentSelection() send the new pick on the next config.apply. A
-    // rejected select threw above and leaves the cache untouched.
+    // until it is updated. Apply the accepted pick locally so both copies of
+    // currentSelection() send it on the next config.apply without an extra
+    // config.general RPC; only seed from the core when no snapshot exists.
+    // A rejected select threw above and leaves the cache untouched.
     const store: AppStore = AppStore.get();
-    try {
-      await store.refreshGeneral();
-    } catch (err) {
-      // The selection is already accepted; keep the last snapshot until
-      // the next refresh succeeds.
+    if (store.general === null) {
+      try {
+        await store.refreshGeneral();
+      } catch (err) {
+        // The selection is already accepted; keep the last snapshot until the
+        // next refresh succeeds.
+      }
+    } else {
+      store.recordLocalSelection(group, proxy);
     }
     return changed;
   }

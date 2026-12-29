@@ -84,26 +84,36 @@ export function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-function u32le(value: number): Uint8Array {
-  const out = new Uint8Array(4);
-  out[0] = value & 0xff;
-  out[1] = (value >>> 8) & 0xff;
-  out[2] = (value >>> 16) & 0xff;
-  out[3] = (value >>> 24) & 0xff;
-  return out;
-}
-
 function readU32le(buf: Uint8Array, offset: number): number {
   return (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0;
 }
 
 export function frameBytes(body: Uint8Array): Uint8Array {
-  return concatBytes([u32le(body.length), body]);
+  const out = new Uint8Array(body.length + 4);
+  out[0] = body.length & 0xff;
+  out[1] = (body.length >>> 8) & 0xff;
+  out[2] = (body.length >>> 16) & 0xff;
+  out[3] = (body.length >>> 24) & 0xff;
+  out.set(body, 4);
+  return out;
 }
 
+// Text codecs are stateless and thread-bound to the JS thread; create once.
+let sharedEncoder: util.TextEncoder | null = null;
+let sharedDecoder: util.TextDecoder | null = null;
+
 function utf8Encode(text: string): Uint8Array {
-  const encoder = new util.TextEncoder();
-  return encoder.encodeInto(text);
+  if (sharedEncoder === null) {
+    sharedEncoder = new util.TextEncoder();
+  }
+  return sharedEncoder.encodeInto(text);
+}
+
+function utf8Decode(payload: Uint8Array): string {
+  if (sharedDecoder === null) {
+    sharedDecoder = util.TextDecoder.create('utf-8');
+  }
+  return sharedDecoder.decodeToString(payload);
 }
 
 export async function hmacSha256(keyAscii: string, data: Uint8Array): Promise<Uint8Array> {
@@ -297,7 +307,11 @@ export class JsonRpcClient {
   }
 
   private async rawSend(data: Uint8Array): Promise<void> {
-    const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    // frameBytes() already returns a fresh full-buffer view; only subarray
+    // views need a copy to get an exact ArrayBuffer.
+    const buf: ArrayBuffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+      ? data.buffer as ArrayBuffer
+      : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
     if (this.local !== null) {
       await this.local.send({ data: buf });
     } else if (this.tcp !== null) {
@@ -339,7 +353,7 @@ export class JsonRpcClient {
   private onRpcFrame(payload: Uint8Array): void {
     let text = '';
     try {
-      text = util.TextDecoder.create('utf-8').decodeToString(payload);
+      text = utf8Decode(payload);
     } catch (err) {
       return;
     }
