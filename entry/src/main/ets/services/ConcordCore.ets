@@ -59,6 +59,7 @@ import {
   WatchEventBatch,
   applyProxyDelta,
   asRecord,
+  emptyConnectionDelta,
   emptyProxyGroups,
   parseConnectionDelta,
   parseConnectionSnapshot,
@@ -119,7 +120,7 @@ export type DelayRunSink = (event: DelayRunEvent) => void;
 
 /** Every stream the core session can hold (one active subscription per kind). */
 export type StreamKind =
-  'engineState' | 'traffic' | 'proxies' | 'connections' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
+  'engineState' | 'traffic' | 'proxies' | 'connections' | 'connectionCounters' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
 
 // RpcCoreApi.applyConfig inherits CoreClient's three-minute default.
 const CONFIG_APPLY_TIMEOUT_MS: number = 180000;
@@ -250,24 +251,38 @@ export class ConcordCore {
     this.trafficSinks.push(sink);
   }
 
-  onProxies(sink: ProxiesStateSink): void {
-    this.proxyStateSinks.push(sink);
+  private addSink<T>(sinks: T[], sink: T): () => void {
+    sinks.push(sink);
+    let subscribed = true;
+    return () => {
+      if (subscribed) {
+        subscribed = false;
+        const index = sinks.indexOf(sink);
+        if (index >= 0) {
+          sinks.splice(index, 1);
+        }
+      }
+    };
   }
 
-  onConnections(sink: ConnectionsSink): void {
-    this.connectionSinks.push(sink);
+  onProxies(sink: ProxiesStateSink): () => void {
+    return this.addSink(this.proxyStateSinks, sink);
   }
 
-  onDns(sink: DnsSink): void {
-    this.dnsSinks.push(sink);
+  onConnections(sink: ConnectionsSink): () => void {
+    return this.addSink(this.connectionSinks, sink);
+  }
+
+  onDns(sink: DnsSink): () => void {
+    return this.addSink(this.dnsSinks, sink);
   }
 
   onRoute(sink: RouteSink): void {
     this.routeSinks.push(sink);
   }
 
-  onMesh(sink: MeshSink): void {
-    this.meshSinks.push(sink);
+  onMesh(sink: MeshSink): () => void {
+    return this.addSink(this.meshSinks, sink);
   }
 
   /** A local eventsResynced marker signals that consumers must reload derived state. */
@@ -650,7 +665,8 @@ export class ConcordCore {
     }
     params['credit'] = 0;
     const existing = this.watchDefs.get(kind);
-    if (existing !== undefined && existing.active && (existing.sub >= 0 || existing.resyncing) && this.rpc.connected &&
+    if (existing !== undefined && existing.active && (existing.sub >= 0 || existing.resyncing ||
+      ((kind === 'connections' || kind === 'connectionCounters') && existing.requestId > 0)) && this.rpc.connected &&
       kind !== 'delayRun' && JSON.stringify(existing.params) === JSON.stringify(params)) {
       return existing.sub >= 0;
     }
@@ -933,6 +949,29 @@ export class ConcordCore {
       });
   }
 
+  // A second, disposable feed only updates counters. The session-long
+  // history feed remains authoritative for opens, closes and end reasons.
+  async watchConnectionCounters(): Promise<boolean> {
+    const params = new Params().set('counters', true).build();
+    return await this.subscribe('connectionCounters', 'connection.watch', params,
+      (snapshot: Object | null) => {
+        const delta = emptyConnectionDelta();
+        for (const info of parseConnectionSnapshot(snapshot).connections) {
+          delta.counters.push({ id: info.id, idNum: info.idNum, upload: info.upload, download: info.download });
+        }
+        if (delta.counters.length > 0) {
+          this.emitConnections(null, delta);
+        }
+      },
+      (event: Object) => {
+        const delta = emptyConnectionDelta();
+        delta.counters = parseConnectionDelta(event).counters;
+        if (delta.counters.length > 0) {
+          this.emitConnections(null, delta);
+        }
+      });
+  }
+
   async watchLogs(level?: string, ignoreLogLevel: boolean = false): Promise<boolean> {
     // refreshAll ensures logging exists. Only an explicit replacement (or restoreLogs
     // after unwatch) should change a filter selected in LogsView.
@@ -1072,13 +1111,13 @@ export class ConcordCore {
   }
 
   private emitProxies(state: ProxyGroups): void {
-    for (const sink of this.proxyStateSinks) {
+    for (const sink of this.proxyStateSinks.slice()) {
       sink(state);
     }
   }
 
   private emitConnections(snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null): void {
-    for (const sink of this.connectionSinks) {
+    for (const sink of this.connectionSinks.slice()) {
       sink(snapshot, delta);
     }
   }
@@ -1090,7 +1129,7 @@ export class ConcordCore {
   }
 
   private emitDns(entry: DnsEntry): void {
-    for (const sink of this.dnsSinks) {
+    for (const sink of this.dnsSinks.slice()) {
       sink(entry);
     }
   }
@@ -1102,7 +1141,7 @@ export class ConcordCore {
   }
 
   private emitMesh(status: MeshStatus): void {
-    for (const sink of this.meshSinks) {
+    for (const sink of this.meshSinks.slice()) {
       sink(status);
     }
   }

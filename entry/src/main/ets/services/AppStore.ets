@@ -254,6 +254,9 @@ export class AppStore {
       existing.dispose();
     }
     this.features.set(state.key, state);
+    if (!this.uiForeground) {
+      state.onForegroundChanged(false);
+    }
     state.attach(this.featureHost);
     if (this.coreState === 'connected') {
       state.onCoreConnected();
@@ -340,12 +343,12 @@ export class AppStore {
     if (!changed) {
       return;
     }
-    // Keep open/close history even while per-connection counters are hidden.
-    this.core.watchConnections(value).catch(() => {
-      // ensureStreams retries on refresh or reconnect.
+    this.features.forEach((feature: FeatureState) => {
+      feature.onForegroundChanged(value);
     });
     if (!value) {
       // Keep log history, engine events and the bounded VPN attach pump alive.
+      this.core.unwatch('connectionCounters');
       this.core.unwatch('traffic');
       if (this.logNotifyTimer !== -1) {
         clearTimeout(this.logNotifyTimer);
@@ -355,6 +358,9 @@ export class AppStore {
     }
     this.notify();
     if (this.core.isConnected()) {
+      this.core.watchConnectionCounters().catch(() => {
+        // A concurrent reconnect refreshes the streams itself.
+      });
       this.watchTrafficPreference().catch(() => {
         // A concurrent reconnect refreshes the streams itself.
       });
@@ -938,7 +944,12 @@ export class AppStore {
       return;
     }
     try {
-      await this.core.watchConnections(this.uiForeground);
+      // Never replace the history stream on visibility changes. Its next
+      // snapshot cannot recover connections that closed in the meantime.
+      await this.core.watchConnections(false);
+      if (generation === this.refreshGeneration && this.uiForeground) {
+        await this.core.watchConnectionCounters();
+      }
     } catch (err) {
       // optional
     }
@@ -1331,17 +1342,20 @@ export class AppStore {
   private async fetchProfile(url: string): Promise<string | null> {
     try {
       const request = http.createHttp();
-      const response = await request.request(url, {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.STRING,
-        connectTimeout: 15000,
-        readTimeout: 20000
-      });
-      request.destroy();
-      if (response.responseCode >= 200 && response.responseCode < 300) {
-        return typeof response.result === 'string' ? response.result as string : JSON.stringify(response.result);
+      try {
+        const response = await request.request(url, {
+          method: http.RequestMethod.GET,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 15000,
+          readTimeout: 20000
+        });
+        if (response.responseCode >= 200 && response.responseCode < 300) {
+          return typeof response.result === 'string' ? response.result as string : JSON.stringify(response.result);
+        }
+        return null;
+      } finally {
+        request.destroy();
       }
-      return null;
     } catch (err) {
       return null;
     }
