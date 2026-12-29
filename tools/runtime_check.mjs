@@ -14,10 +14,16 @@ const env = {
     watcher = cb;
     return { start: noop, stop: () => stops++ };
   } },
-  setInterval(cb, ms) { intervals.set(++id, ms); return id; },
+  setInterval(cb, ms) { intervals.set(++id, { callback: cb, ms }); return id; },
   clearInterval: key => intervals.delete(key),
-  setTimeout(cb) { timers.set(++id, cb); return id; },
+  setTimeout(cb, ms) { timers.set(++id, { callback: cb, ms: ms ?? 0 }); return id; },
   clearTimeout: key => timers.delete(key),
+  hilog: { info: noop, warn: noop, error: noop },
+  Params: class {
+    constructor() { this.values = {}; }
+    set(key, value) { this.values[key] = value; return this; }
+    build() { return this.values; }
+  },
   SettingsStore: { get: () => ({ init: noop, getBoolean: (_, fallback) => fallback }) },
   http: { RequestMethod: {}, HttpDataType: {}, createHttp: () => ({
     async request() {
@@ -32,6 +38,32 @@ function load(name, exports) {
     .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '');
   return runInNewContext(stripTypeScriptTypes(source) + '\n' + exports, env);
 }
+const intervalMs = () => [...intervals.values()].map(entry => entry.ms);
+async function fireTimerByMs(ms) {
+  for (const [key, entry] of timers) {
+    if (entry.ms === ms) {
+      timers.delete(key);
+      entry.callback();
+      await tick();
+      return true;
+    }
+  }
+  return false;
+}
+async function fireInterval() {
+  const first = intervals.entries().next();
+  if (first.done) return false;
+  const [key, entry] = first.value;
+  intervals.delete(key);
+  entry.callback();
+  await tick();
+  await tick();
+  if (intervals.size === 0) {
+    // A real setInterval keeps firing when the callback leaves the interval unchanged.
+    intervals.set(key, entry);
+  }
+  return true;
+}
 const models = readFileSync(new URL('../entry/src/main/ets/services/models/CoreModels.ets', import.meta.url), 'utf8');
 Object.assign(env, await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(models)).toString('base64')));
 const { applyConnDelta, applyConnSnapshot } = load('models/RequestsModels', '({applyConnDelta,applyConnSnapshot})');
@@ -42,6 +74,7 @@ const core = env.ConcordCore.get();
 const store = new Store();
 store.initDone = true;
 store.filesDir = '/dir';
+store.wireCoreSinks();
 let reads = 0;
 store.syncCoreOwner = async () => { reads++; };
 const events = [];
@@ -52,7 +85,7 @@ const feature = key => ({
 store.registerFeature(feature('a'));
 store.setUiForeground(true);
 assert.deepEqual(events, ['a:attach']);
-assert.deepEqual([...intervals.values()], [2000]);
+assert.deepEqual(intervalMs(), [2000]);
 
 let sub = 0, gate, upload = 1;
 core.state = 'connected';
@@ -77,19 +110,33 @@ const history = core.watchDefs.get('connections');
 assert.equal(history.params.counters, false);
 assert.equal(core.watchDefs.get('connectionCounters').params.counters, true);
 assert.equal(core.watchDefs.get('traffic').params.intervalMs, 1000);
+let connNotices = 0;
+const offConnNotice = store.subscribe(() => { connNotices++; }, ['connections']);
 store.setUiForeground(false);
 store.setUiForeground(false);
 store.registerFeature(feature('b'));
 assert.deepEqual(events, ['a:attach', 'a:false', 'b:false', 'b:attach']);
-assert.deepEqual([...intervals.values()], [30000]);
+assert.deepEqual(intervalMs(), [30000]);
 watcher({ fileName: '/dir/settings' });
 watcher({ fileName: '/dir/concord-session.json' });
 assert.equal(reads, 1);
 await store.ensureStreams(0);
 assert.equal(core.watchDefs.has('connectionCounters'), false);
 assert.equal(core.watchDefs.has('traffic'), false);
+connNotices = 0;
 core.onWatchEvent({ sub: history.sub, seq: 1, data: [{ opened: [{ id: 9 }] }, { closed: [9] }] });
 assert.equal(records.find(r => r.info.id === '9').status, 'closed');
+core.onWatchEvent({ sub: history.sub, seq: 2, data: [{ opened: [{ id: 11, upload: 5 }] }] });
+assert.equal(store.connectionInfos.some(info => info.id === '11'), true,
+  'background raw connection delta is retained');
+assert.equal(store.connections.some(item => item.id === '11'), false,
+  'UI connection rows are deferred in background');
+assert.equal(connNotices, 0, 'no connections notification in background');
+store.onLogEntry({ text: 'bg-log' });
+assert.equal(store.logs[0].message, 'bg-log', 'background log history still records');
+await store.ensureStreams(0);
+assert.equal(store.connectionInfos.some(info => info.id === '11'), true,
+  're-ensuring streams does not drop the raw connection book');
 gate = Promise.withResolvers();
 store.setUiForeground(true);
 store.setUiForeground(false);
@@ -106,6 +153,12 @@ assert.equal(core.watchDefs.get('connections'), history);
 assert.equal(core.watchDefs.has('traffic'), true);
 assert.equal(records.find(r => r.info.id === '7').info.upload, 42);
 assert.equal(records.find(r => r.info.id === '9').status, 'closed');
+assert.equal(store.connections.some(item => item.id === '11'), true,
+  'return to foreground projects raw connections immediately');
+assert.equal(connNotices > 0, true, 'return to foreground notifies connections');
+assert.equal(store.logs.some(entry => entry.message === 'bg-log'), true,
+  'background log history survives foreground resume');
+offConnNotice();
 store.stopOwnerMonitor();
 assert.equal(stops, 1);
 assert.equal(intervals.size, 0);
@@ -121,6 +174,190 @@ store.stopNetworkMonitor();
 store.netAvailableCb();
 assert.equal(timers.size, 0);
 assert.equal(released, 1);
+
+// Network report state machine: successful baseline, A -> offline -> B,
+// bounded retry, serialized requests, and old-session fencing/replay.
+{
+  const netUpdates = [];
+  let netMode = 'online';
+  let netFailRead = false;
+  let netHandler = null;
+  let netRegistered = null;
+  let netUnregisters = 0;
+  const netEnv = { id: 1, iface: 'wlan0', dns: ['1.1.1.1'] };
+  env.connection = {
+    createNetConnection: () => ({
+      on: noop,
+      register: cb => { netRegistered = cb; },
+      unregister: () => netUnregisters++
+    }),
+    getDefaultNetSync: () => {
+      if (netFailRead) throw new Error('net read failed');
+      if (netMode === 'offline') return { netId: 0 };
+      return { netId: netEnv.id };
+    },
+    getConnectionPropertiesSync: () => ({
+      interfaceName: netEnv.iface,
+      dnses: netEnv.dns.map(address => ({ address, family: 1, port: 53 }))
+    })
+  };
+  const netCore = {
+    state: 'connected',
+    isConnected() { return this.state === 'connected'; },
+    getState() { return this.state; },
+    isExternalActive() { return false; },
+    isExternalConnected() { return false; },
+    isLocalActive() { return this.state === 'connected'; },
+    closeExternal() {},
+    async request(method, params) {
+      assert.equal(method, 'network.update');
+      netUpdates.push(params);
+      if (netHandler) return await netHandler(params);
+      return null;
+    }
+  };
+  const netStore = new Store();
+  netStore.core = netCore;
+  netStore.initDone = true;
+  netStore.filesDir = '/dir';
+  netStore.refreshAll = async () => {};
+  netStore.startNetworkMonitor();
+  netRegistered();
+  assert.equal(timers.size, 1, 'registration debounces once');
+  assert.equal(await fireTimerByMs(300), true);
+  assert.equal(netUpdates.length, 0, 'primed network does not send');
+  // A -> offline -> B: the reported baseline survives the offline phase.
+  netMode = 'offline';
+  await netStore.reportNetworkChange();
+  assert.equal(netUpdates.length, 0, 'offline observation sends nothing');
+  netMode = 'online';
+  Object.assign(netEnv, { id: 2, iface: 'rmnet0', dns: ['2.2.2.2'] });
+  await netStore.reportNetworkChange();
+  assert.equal(netUpdates.length, 1);
+  assert.equal(netUpdates[0].interfaceChanged, true);
+  assert.deepEqual([...netUpdates[0].dnsServers], ['2.2.2.2:53']);
+  assert.equal(netStore.netReportedUplink, '2:rmnet0');
+  // offline -> same interface still counts as an interface change.
+  netMode = 'offline';
+  await netStore.reportNetworkChange();
+  netMode = 'online';
+  await netStore.reportNetworkChange();
+  assert.equal(netUpdates.length, 2);
+  assert.equal(netUpdates[1].interfaceChanged, true);
+  assert.equal(netUpdates[1].dnsServers, undefined);
+  // Bounded exponential retry on failure: 1s, 2s, 4s, then stop.
+  Object.assign(netEnv, { id: 3, iface: 'eth0' });
+  let attempts = 0;
+  netHandler = async () => { attempts++; throw new Error('rpc failed'); };
+  await netStore.reportNetworkChange();
+  assert.equal(attempts, 1);
+  assert.equal(netUpdates[2].interfaceChanged, true);
+  assert.equal(await fireTimerByMs(1000), true);
+  assert.equal(attempts, 2);
+  assert.equal(await fireTimerByMs(2000), true);
+  assert.equal(attempts, 3);
+  assert.equal(await fireTimerByMs(4000), true);
+  assert.equal(attempts, 4);
+  assert.equal([...timers.values()].some(timer => timer.ms >= 1000), false,
+    'retry budget is finite');
+  assert.equal(netStore.netReportedUplink, '2:rmnet0',
+    'failed reports never advance the reported baseline');
+  // A new network event resets the budget and a successful report advances it.
+  netHandler = null;
+  netStore.netAvailableCb();
+  assert.equal(await fireTimerByMs(300), true);
+  assert.equal(netStore.netReportedUplink, '3:eth0', 'event retry succeeds and records baseline');
+  // A read failure retries with the same bounded budget instead of sending stale data.
+  Object.assign(netEnv, { id: 4, iface: 'wlan1' });
+  netFailRead = true;
+  await netStore.reportNetworkChange();
+  assert.equal(netUpdates.length, 7, 'no RPC while default network cannot be read');
+  assert.equal([...timers.values()].some(timer => timer.ms === 1000), true);
+  netFailRead = false;
+  assert.equal(await fireTimerByMs(1000), true);
+  assert.equal(netStore.netReportedUplink, '4:wlan1', 'recovered read reports the pending change');
+  // Concurrent calls are serialized: the second change waits for the first.
+  Object.assign(netEnv, { id: 5, iface: 'rmnet1' });
+  const gateE = Promise.withResolvers();
+  netHandler = () => gateE.promise;
+  const callBase = netUpdates.length;
+  const p1 = netStore.reportNetworkChange();
+  await tick();
+  assert.equal(netUpdates.length, callBase + 1, 'first change in flight');
+  Object.assign(netEnv, { id: 6, iface: 'wlan2' });
+  const p2 = netStore.reportNetworkChange();
+  await tick();
+  assert.equal(netUpdates.length, callBase + 1, 'second change waits while first is in flight');
+  gateE.resolve(null);
+  await Promise.all([p1, p2]);
+  assert.equal(netUpdates.length, callBase + 2, 'second change sent after first completes');
+  assert.equal(netUpdates[callBase + 1].interfaceChanged, true);
+  assert.equal(netStore.netReportedUplink, '6:wlan2');
+  // An old session reply must not update the baseline; reconnect replays.
+  Object.assign(netEnv, { id: 7, iface: 'wlan3' });
+  const gateOld = Promise.withResolvers();
+  netHandler = () => gateOld.promise;
+  const pOld = netStore.reportNetworkChange();
+  await tick();
+  const oldCalls = netUpdates.length;
+  netCore.state = 'disconnected';
+  netStore.onCoreState('disconnected', 'drop');
+  netCore.state = 'connected';
+  netStore.onCoreState('connected', 'reconnect');
+  netHandler = async () => null;
+  gateOld.resolve(null);
+  await pOld;
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(netUpdates.length, oldCalls + 1, 'reconnect replays the current network');
+  assert.equal(netStore.netReportedUplink, '7:wlan3', 'old session reply did not poison baseline');
+  netStore.stopNetworkMonitor();
+  assert.equal(netUnregisters, 1);
+  assert.equal([...timers.values()].some(timer => timer.ms === 300), false);
+}
+
+// Owner monitor without a filesystem watcher: stable background ticks back
+// off exponentially to the cap, foreground returns to 2s, and reconnect fast
+// recovery is bounded to MAX_SESSION_ATTEMPTS before backing off.
+{
+  const savedCreateWatcher = env.fs.createWatcher;
+  env.fs.createWatcher = () => { throw new Error('watcher unavailable'); };
+  const bgCore = {
+    getState() { return 'connected'; },
+    isExternalConnected() { return false; },
+    isConnected() { return false; },
+    unwatch: noop,
+    watchConnectionCounters: async () => false,
+    watchTraffic: async () => false
+  };
+  const bgStore = new Store();
+  bgStore.core = bgCore;
+  bgStore.initDone = true;
+  bgStore.filesDir = '/dir';
+  bgStore.syncCoreOwner = async () => {};
+  bgStore.setUiForeground(false);
+  assert.deepEqual(intervalMs(), [2000], 'watcher-less background starts at base fallback');
+  for (const next of [4000, 8000, 16000, 32000, 60000, 60000]) {
+    assert.equal(await fireInterval(), true);
+    assert.deepEqual(intervalMs(), [next], 'stable background backoff doubles to cap');
+  }
+  bgStore.setUiForeground(true);
+  assert.deepEqual(intervalMs(), [2000], 'foreground restores the 2s cadence');
+  bgStore.setUiForeground(false);
+  assert.deepEqual(intervalMs(), [2000]);
+  bgStore.sessionAttemptKey = 'tok';
+  bgStore.stoppedSessionKey = '';
+  bgStore.syncCoreOwner = async () => { bgStore.sessionAttempts++; };
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(await fireInterval(), true);
+    if (i < 5) {
+      assert.deepEqual(intervalMs(), [2000], 'limited fast recovery attempt ' + i);
+    }
+  }
+  assert.ok(intervalMs()[0] >= 4000, 'fast recovery is bounded then backed off');
+  bgStore.stopOwnerMonitor();
+  assert.equal(intervals.size, 0);
+  env.fs.createWatcher = savedCreateWatcher;
+}
 
 const extension = new Store();
 extension.role = 'extension';
@@ -196,10 +433,28 @@ const keepSettingsWrites = [];
 let keepWantGate = Promise.resolve(1);
 let wantCalls = 0;
 let keepStartGate;
+let keepTimerId = 0;
+const keepTimers = new Map();
+let keepLocRequest = null;
+let keepListener = null;
+const keepStore = {
+  vpnActive: true,
+  coreOwner: 'extension',
+  vpnStopEpoch: 0,
+  vpnSessionKey: 'A',
+  subscribe(fn) {
+    keepListener = fn;
+    return () => { if (keepListener === fn) keepListener = null; };
+  },
+  emit(patch) {
+    Object.assign(this, patch);
+    if (keepListener) keepListener();
+  }
+};
 const keepContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' } };
 const keepSandbox = {
   AppStorage: { setOrCreate: (k, v) => { keepStorage[k] = v; } },
-  AppStore: { get: () => ({ vpnActive: true, coreOwner: 'extension', subscribe: () => () => {} }) },
+  AppStore: { get: () => keepStore },
   SettingsStore: { get: () => ({ getBoolean: () => false, setBoolean: (_k, v) => keepSettingsWrites.push(v) }) },
   abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
   wantAgent: { getWantAgent: () => { wantCalls++; return keepWantGate; }, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
@@ -214,11 +469,13 @@ const keepSandbox = {
   },
   geoLocationManager: {
     isLocationEnabled: () => true,
-    on: () => keepCalls.push('locOn'),
+    on: (type, request) => { keepCalls.push('locOn'); keepLocRequest = request; },
     off: () => keepCalls.push('locOff'),
     PowerConsumptionScenario: { LOW_POWER_CONSUMPTION: 1 }
   },
-  canIUse: () => true
+  canIUse: () => true,
+  setTimeout: (cb, ms) => { keepTimers.set(++keepTimerId, { callback: cb, ms }); return keepTimerId; },
+  clearTimeout: key => { keepTimers.delete(key); }
 };
 const keep = runInNewContext(stripTypeScriptTypes(keepSource) + '\nlocationKeepAlive', keepSandbox);
 keep.bind(keepContext);
@@ -343,4 +600,141 @@ keep.destroy();
 await tick();
 await tick();
 assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:14']);
-console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive cleanup');
+
+// Short control-link drops and session replacement keep an already-granted
+// task (bounded grace); real stop/destroy/toggle release it immediately.
+keepCalls.length = 0;
+keepTimers.clear();
+wantCalls = 0;
+Object.assign(keepStore, { vpnActive: true, coreOwner: 'extension', vpnStopEpoch: 0, vpnSessionKey: 'A' });
+keepWantGate = Promise.resolve(31);
+keep.bind(keepContext);
+keep.setForeground(true);
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 20 }) };
+await keep.toggle(true);
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start']);
+assert.equal(keep.task, 20);
+assert.equal(keepLocRequest.interval, 15, 'location report interval stays 15 seconds');
+assert.equal(keepLocRequest.locationScenario, 1, 'low power consumption scenario unchanged');
+
+// Background short control drop: retain task and arm one bounded grace timer.
+keep.setForeground(false);
+await tick();
+keepStore.emit({ vpnActive: false, coreOwner: 'none' });
+await tick();
+await tick();
+assert.equal(keep.task, 20, 'short control drop retains acquired task');
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'no immediate release on short drop');
+assert.equal(keepTimers.size, 1, 'grace timer armed');
+assert.equal([...keepTimers.values()][0].ms, 30000, 'grace lifetime is bounded');
+
+// Duplicate inactive notifications neither extend nor duplicate the grace timer.
+keepStore.emit({ vpnActive: false, coreOwner: 'none' });
+await tick();
+assert.equal(keepTimers.size, 1, 'inactive updates do not extend grace');
+
+// Control link recovers in background: reuse the granted task, no new request.
+keepStore.emit({ vpnActive: true, coreOwner: 'extension' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 0, 'grace cleared on recovery');
+assert.equal(keep.task, 20);
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'background recovery keeps task without re-request');
+
+// Session replacement (drop then new session key): still keeps the task.
+keepStore.emit({ vpnActive: false, coreOwner: 'none', vpnSessionKey: '' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 1);
+keepStore.emit({ vpnActive: true, coreOwner: 'extension', vpnSessionKey: 'B' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 0, 'replacement cancels grace');
+assert.equal(keep.task, 20);
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'session replacement keeps granted task');
+
+// Bounded abnormal lifetime: grace expiry releases task/listeners; background
+// recovery afterwards must not request a new task.
+keepStore.emit({ vpnActive: false, coreOwner: 'none' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 1);
+const [graceKey, graceEntry] = keepTimers.entries().next().value;
+keepTimers.delete(graceKey);
+graceEntry.callback();
+await tick();
+await tick();
+await tick();
+assert.equal(keep.task, undefined, 'grace expiry releases task');
+assert.deepEqual(keepCalls.slice(3), ['locOff', 'cancelOff', 'stop:20'], 'grace expiry unsubscribes and stops');
+assert.equal(keep.enabled, true, 'abnormal loss preserves the user setting');
+keepStore.emit({ vpnActive: true, coreOwner: 'extension', vpnSessionKey: 'C' });
+await tick();
+await tick();
+assert.equal(keep.task, undefined, 'background never requests a new task');
+assert.deepEqual(keepCalls.slice(3), ['locOff', 'cancelOff', 'stop:20']);
+
+// Foreground allows a new request again.
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 21 }) };
+keep.setForeground(true);
+await tick();
+await tick();
+assert.equal(keep.task, 21, 'foreground starts a fresh task');
+assert.deepEqual(keepCalls.slice(6), ['cancelOn', 'locOn', 'start']);
+
+// Real stop signal (vpnStopEpoch) releases immediately with no grace.
+keep.setForeground(false);
+await tick();
+const beforeRealStop = keepCalls.length;
+keepStore.emit({ vpnActive: false, coreOwner: 'none', vpnStopEpoch: 1 });
+await tick();
+await tick();
+assert.deepEqual(keepCalls.slice(beforeRealStop), ['locOff', 'cancelOff', 'stop:21'],
+  'real stop releases immediately');
+assert.equal(keepTimers.size, 0, 'real stop does not arm grace');
+assert.equal(keep.task, undefined);
+
+// Destroy during grace clears the timer and releases the task.
+keepStore.emit({ vpnActive: true, coreOwner: 'extension', vpnSessionKey: 'D' });
+await tick();
+await tick();
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 22 }) };
+keep.setForeground(true);
+await tick();
+await tick();
+assert.equal(keep.task, 22);
+keepStore.emit({ vpnActive: false, coreOwner: 'none' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 1);
+const beforeKeepDestroy = keepCalls.length;
+keep.destroy();
+await tick();
+await tick();
+assert.equal(keepTimers.size, 0, 'destroy clears grace timer');
+assert.deepEqual(keepCalls.slice(beforeKeepDestroy), ['locOff', 'cancelOff', 'stop:22']);
+
+// Toggle off during grace releases immediately and clears the timer.
+keepCalls.length = 0;
+keepTimers.clear();
+Object.assign(keepStore, { vpnActive: true, coreOwner: 'extension', vpnStopEpoch: 1, vpnSessionKey: 'E' });
+keep.bind(keepContext);
+keep.setForeground(true);
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 23 }) };
+await keep.toggle(true);
+await tick();
+await tick();
+assert.equal(keep.task, 23);
+keepStore.emit({ vpnActive: false, coreOwner: 'none' });
+await tick();
+await tick();
+assert.equal(keepTimers.size, 1);
+keep.disable('user-off');
+await tick();
+await tick();
+assert.equal(keepTimers.size, 0, 'toggle off clears grace');
+assert.equal(keep.task, undefined);
+assert.deepEqual(keepCalls.slice(-3), ['locOff', 'cancelOff', 'stop:23']);
+console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive grace/stop/replacement');

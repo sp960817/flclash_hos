@@ -79,6 +79,16 @@ export const FLCLASH_LOG_DOMAIN: number = 0x0f1c;
 export const FLCLASH_LOG_TAG: string = 'FlClash';
 /** Debounce of @ohos.net.connection default-network events before network.update. */
 export const NET_REPORT_DEBOUNCE_MS: number = 300;
+/** Background fallback cadence while the session watcher handles events. */
+export const OWNER_BG_POLL_MS: number = 30000;
+/** Upper bound of the watcher-less background backoff. */
+export const OWNER_BG_MAX_POLL_MS: number = 60000;
+/** Upper bound of reconnect backoff after the fast attempts are exhausted. */
+export const OWNER_RECONNECT_MAX_MS: number = 30000;
+/** Bounded retry delays after a failed network.update. */
+export const NET_RETRY_BASE_MS: number = 1000;
+export const NET_RETRY_MAX_MS: number = 8000;
+export const NET_RETRY_MAX_ATTEMPTS: number = 3;
 
 /** Default network snapshot read from @ohos.net.connection. */
 interface NetStateInfo {
@@ -191,6 +201,10 @@ export class AppStore {
   lastWarnings: WarningInfo[] = [];
   lastApplyError: string = '';
   vpnActive: boolean = false;
+  /** Increments on an explicit stop request (not on a transient link drop). */
+  vpnStopEpoch: number = 0;
+  /** Session key the UI is currently attached to ('' when none). */
+  vpnSessionKey: string = '';
   /** Start stamps of the active extension session (0 = unknown / not running). */
   sessionStartedAt: number = 0;
   sessionStartedUptimeMs: number = 0;
@@ -208,6 +222,10 @@ export class AppStore {
   private ownerWatcher: fs.Watcher | null = null;
   private logNotifyTimer: number = -1;
   private ownerTimer: number = -1;
+  private ownerTimerMs: number = -1;
+  private ownerBackoffMs: number = OWNER_POLL_MS;
+  private ownerReadErrorLogged: boolean = false;
+  private connectionsDirty: boolean = false;
   private syncingOwner: boolean = false;
   private attachTimer: number = -1;
   private attachDeadline: number = 0;
@@ -219,9 +237,16 @@ export class AppStore {
   private nextSessionRetry: number = 0;
   // ---- default-network monitor (network.update, FIX-C gap 13) -------------
   private netMonitorStarted: boolean = false;
-  private lastNetUplink: string = '';
-  private lastNetDnsKey: string = '';
+  private netEpoch: number = 0;
+  private netReportedUplink: string = '';
+  private netReportedDnsKey: string = '';
+  private netOfflinePending: boolean = false;
+  private netDirty: boolean = false;
+  private netFlushRunning: boolean = false;
+  private netWaiters: (() => void)[] = [];
   private netDebounceTimer: number = -1;
+  private netRetryTimer: number = -1;
+  private netRetryAttempts: number = 0;
   private netConn: connection.NetConnection | null = null;
   private netAvailableCb: ((data: connection.NetHandle) => void) | null = null;
   private netLostCb: ((data: connection.NetHandle) => void) | null = null;
@@ -392,10 +417,24 @@ export class AppStore {
     }
     const changed = this.uiForeground !== value;
     this.uiForeground = value;
+    if (value) {
+      this.nextSessionRetry = 0;
+      if (this.connectionsDirty) {
+        // Project the raw connection book immediately on return to foreground.
+        this.projectConnections();
+      }
+    } else {
+      this.connectionsDirty = true;
+    }
     if (changed) {
       this.pauseOwnerPolling();
     }
-    this.startOwnerMonitor();
+    this.ownerBackoffMs = OWNER_POLL_MS;
+    if (this.ownerTimer === -1) {
+      this.startOwnerMonitor();
+    } else {
+      this.refreshOwnerTimerInterval();
+    }
     if (!changed) {
       return;
     }
@@ -404,6 +443,7 @@ export class AppStore {
     });
     if (!value) {
       // Keep log history, engine events and the bounded VPN attach pump alive.
+      // UI connection projection is deferred; raw deltas still update connectionInfos.
       this.core.unwatch('connectionCounters');
       this.core.unwatch('traffic');
       if (this.logNotifyTimer !== -1) {
@@ -421,6 +461,9 @@ export class AppStore {
         // A concurrent reconnect refreshes the streams itself.
       });
     }
+    if (this.netMonitorStarted) {
+      this.replayNetworkChange();
+    }
   }
 
   private pauseOwnerPolling(): void {
@@ -428,6 +471,64 @@ export class AppStore {
       clearInterval(this.ownerTimer);
       this.ownerTimer = -1;
     }
+    this.ownerTimerMs = -1;
+  }
+
+  /** True while a bounded fast reconnect/attach attempt should use the short cadence. */
+  private ownerFastRecovery(): boolean {
+    if (this.core.getState() === 'connecting' || this.syncPumpRunning) {
+      return true;
+    }
+    if (this.sessionAttempts > 0 && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
+      return true;
+    }
+    const recoveringExternal = this.sessionAttemptKey !== '' &&
+      this.sessionAttemptKey !== this.stoppedSessionKey && !this.core.isExternalConnected();
+    return recoveringExternal && this.sessionAttempts < MAX_SESSION_ATTEMPTS;
+  }
+
+  /** Current owner-monitor cadence: foreground takes priority over bounded recovery/backoff. */
+  private ownerPollDelay(): number {
+    if (this.uiForeground) {
+      return OWNER_POLL_MS;
+    }
+    if (this.ownerFastRecovery()) {
+      return OWNER_POLL_MS;
+    }
+    if (this.ownerWatcher !== null) {
+      return OWNER_BG_POLL_MS;
+    }
+    return this.ownerBackoffMs;
+  }
+
+  private refreshOwnerTimerInterval(): void {
+    if (this.ownerTimer === -1) {
+      return;
+    }
+    const delay = this.ownerPollDelay();
+    if (delay === this.ownerTimerMs) {
+      return;
+    }
+    this.pauseOwnerPolling();
+    this.startOwnerMonitor();
+  }
+
+  private onOwnerTimerTick(): void {
+    const run: Promise<void> = this.syncPumpRunning
+      ? Promise.resolve()
+      : this.syncCoreOwner().catch(() => {
+        // monitor retries on the next tick
+      });
+    run.then(() => {
+      if (!this.uiForeground && this.ownerWatcher === null) {
+        if (this.ownerFastRecovery()) {
+          this.ownerBackoffMs = OWNER_POLL_MS;
+        } else {
+          this.ownerBackoffMs = Math.min(this.ownerBackoffMs * 2, OWNER_BG_MAX_POLL_MS);
+        }
+      }
+      this.refreshOwnerTimerInterval();
+    });
   }
 
   private startOwnerMonitor(): void {
@@ -450,16 +551,13 @@ export class AppStore {
         watcher.start();
         this.ownerWatcher = watcher;
       } catch {
-        // Preserve the original polling fallback when file events are unavailable.
+        // Watcher unavailable: keep the periodic fallback (with background backoff).
       }
     }
-    const interval = !this.uiForeground && this.ownerWatcher !== null ? 30000 : OWNER_POLL_MS;
+    const interval = this.ownerPollDelay();
+    this.ownerTimerMs = interval;
     this.ownerTimer = setInterval(() => {
-      if (!this.syncPumpRunning) {
-        this.syncCoreOwner().catch(() => {
-          // monitor retries on the next tick
-        });
-      }
+      this.onOwnerTimerTick();
     }, interval);
   }
 
@@ -475,6 +573,8 @@ export class AppStore {
     }
     this.attachReason = reason;
     this.attachDeadline = Date.now() + windowMs;
+    this.ownerBackoffMs = OWNER_POLL_MS;
+    this.refreshOwnerTimerInterval();
     this.log('requestOwnerSync reason=' + reason + ' windowMs=' + windowMs.toString()
       + ' owner=' + this.coreOwner + ' state=' + this.core.getState());
     this.pumpOwnerSync();
@@ -531,6 +631,7 @@ export class AppStore {
   /** Stops the session-file monitor + any fast hand-over pump (tests / teardown). */
   stopOwnerMonitor(): void {
     this.pauseOwnerPolling();
+    this.ownerBackoffMs = OWNER_POLL_MS;
     if (this.ownerWatcher !== null) {
       try {
         this.ownerWatcher.stop();
@@ -558,7 +659,18 @@ export class AppStore {
     }
     this.syncingOwner = true;
     try {
-      const session = CoreSession.read(this.filesDir);
+      const read = CoreSession.inspect(this.filesDir);
+      if (read.status === 'error') {
+        // A present-but-unreadable/malformed file is not an absent session.
+        // Keep any attached external core and its timing intact; retry later.
+        if (!this.ownerReadErrorLogged) {
+          this.log('syncCoreOwner: session read error (' + read.error + ')');
+          this.ownerReadErrorLogged = true;
+        }
+        return;
+      }
+      this.ownerReadErrorLogged = false;
+      const session = read.status === 'ok' ? read.info : null;
       if (session !== null) {
         const key = CoreSession.key(session);
         const timingChanged = key !== this.stoppedSessionKey ? this.applySessionTiming(session) : false;
@@ -604,14 +716,20 @@ export class AppStore {
             } catch (err) {
               // Unknown socket state: keep retrying the published session.
             }
-            if (missing && key === CoreSession.key(CoreSession.read(this.filesDir))) {
+            const again = CoreSession.inspect(this.filesDir);
+            if (missing && again.status === 'ok' && again.info !== null &&
+              key === CoreSession.key(again.info)) {
               await this.tryStartLocalCore(false);
               return;
             }
           }
         }
         this.sessionAttempts++;
-        this.nextSessionRetry = Date.now() + OWNER_POLL_MS;
+        // Bound the fast retries: the first MAX_SESSION_ATTEMPTS stay at the
+        // base interval, later attempts back off exponentially up to the cap.
+        const overflow = Math.max(0, this.sessionAttempts - MAX_SESSION_ATTEMPTS);
+        const retryDelay = Math.min(OWNER_POLL_MS * Math.pow(2, overflow), OWNER_RECONNECT_MAX_MS);
+        this.nextSessionRetry = Date.now() + retryDelay;
         this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
           + '), dialling ' + session.socket);
         if (this.core.isLocalActive()) {
@@ -625,11 +743,13 @@ export class AppStore {
           // Validate the session and read its start stamps from ONE snapshot;
           // a replacement between two reads must not transfer the old link's
           // identity onto the new session's timing.
-          const verified = CoreSession.read(this.filesDir);
+          const verifiedRead = CoreSession.inspect(this.filesDir);
+          const verified = verifiedRead.status === 'ok' ? verifiedRead.info : null;
           if (verified !== null && CoreSession.key(verified) === key) {
             this.sessionAttempts = 0;
             this.coreOwner = 'extension';
             this.vpnActive = true;
+            this.vpnSessionKey = key;
             this.applySessionTiming(verified);
             this.notify('core');
             return;
@@ -643,6 +763,7 @@ export class AppStore {
       // No session file: VPN is off (or the extension is tearing down).
       this.sessionAttemptKey = '';
       this.sessionAttempts = 0;
+      this.vpnSessionKey = '';
       const timingCleared = this.applySessionTiming(null);
       if (this.core.isExternalActive()) {
         this.log('syncCoreOwner: no session file, closing external session');
@@ -659,12 +780,15 @@ export class AppStore {
       }
     } finally {
       this.syncingOwner = false;
+      this.refreshOwnerTimerInterval();
     }
   }
 
   /** VpnManager.start() calls this right after the extension was asked to start. */
   onVpnStartRequested(): void {
     this.vpnActive = true;
+    this.ownerBackoffMs = OWNER_POLL_MS;
+    this.refreshOwnerTimerInterval();
     this.notify('core');
     // Dial the extension's core as soon as it publishes its session file; do not
     // wait for the 2 s monitor timer to fire.
@@ -681,6 +805,10 @@ export class AppStore {
     }
     this.stopAttachPump('vpn-stop');
     this.stoppedSessionKey = accepted ? currentKey : '';
+    this.vpnStopEpoch++;
+    this.vpnSessionKey = '';
+    this.ownerBackoffMs = OWNER_POLL_MS;
+    this.refreshOwnerTimerInterval();
     if (this.core.isExternalConnected()) {
       this.core.closeExternal();
     }
@@ -757,6 +885,10 @@ export class AppStore {
       + ' extActive=' + (this.core.isExternalActive() ? '1' : '0')
       + ' external=' + (this.core.isExternalConnected() ? '1' : '0')
       + ' local=' + (this.core.isLocalActive() ? '1' : '0'));
+    // A state transition starts a fresh owner-monitor cadence: bounded fast
+    // recovery after a drop, then the normal background watcher/backoff rate.
+    this.ownerBackoffMs = OWNER_POLL_MS;
+    this.refreshOwnerTimerInterval();
     // resubscribeAll can deliver snapshots while connecting. Clear on
     // teardown, before feature callbacks, never over the next handshake.
     if (state === 'disconnected' || state === 'error' || (previous === 'connected' && state !== 'connected')) {
@@ -776,6 +908,8 @@ export class AppStore {
       this.selectedGroupName = '';
       this.connectionInfos = [];
       this.connections = [];
+      this.connectionsDirty = false;
+      this.vpnSessionKey = '';
       this.route = null;
       this.meshStatus = null;
       this.coreEvents = [];
@@ -800,12 +934,19 @@ export class AppStore {
         }
         this.coreOwner = 'extension';
         this.vpnActive = true;
+        this.vpnSessionKey = CoreSession.key(session);
         this.applySessionTiming(session);
       } else if (this.core.isLocalActive()) {
         this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
+        this.vpnSessionKey = '';
         this.applySessionTiming(null);
       }
       this.notify('core');
+      if (this.netMonitorStarted) {
+        // Replay any network change observed while disconnected (and refresh a
+        // failed previous report) after this session is fully validated.
+        this.replayNetworkChange();
+      }
       if (this.role !== 'extension') {
         // The extension process owns the core but has no UI: it skips the
         // general/rules refresh and the live streams; it only applies config.
@@ -860,11 +1001,23 @@ export class AppStore {
       infos = infos.slice(0, MAX_CONNECTIONS);
     }
     this.connectionInfos = infos;
+    if (!this.uiForeground) {
+      // Keep the raw connection book current (history stays lossless) but
+      // defer the UI row projection/notification until return to foreground.
+      this.connectionsDirty = true;
+      return;
+    }
+    this.projectConnections();
+  }
+
+  /** Projects the raw connection book into legacy UI rows and notifies once. */
+  private projectConnections(): void {
     const items: ConnectionItem[] = [];
-    for (const info of infos) {
+    for (const info of this.connectionInfos) {
       items.push(toConnectionItem(info));
     }
     this.connections = items;
+    this.connectionsDirty = false;
     this.notify('connections');
   }
 
@@ -1069,12 +1222,18 @@ export class AppStore {
       return;
     }
     this.netMonitorStarted = true;
-    try {
-      const primed = this.readNetState();
-      this.lastNetUplink = primed.uplink;
-      this.lastNetDnsKey = primed.dnsKey;
-    } catch (err) {
-      // no permission / no SDK support: leave primed empty
+    this.netEpoch++;
+    this.netDirty = false;
+    this.netOfflinePending = false;
+    this.netRetryAttempts = 0;
+    this.netReportedUplink = '';
+    this.netReportedDnsKey = '';
+    // Prime the reported baseline without sending; a null read (API failure)
+    // leaves it empty so the first successful observation reports itself.
+    const primed = this.readNetState();
+    if (primed !== null) {
+      this.netReportedUplink = primed.uplink;
+      this.netReportedDnsKey = primed.dnsKey;
     }
     try {
       // createNetConnection() without a specifier listens to the default network.
@@ -1119,9 +1278,17 @@ export class AppStore {
 
   private stopNetworkMonitor(): void {
     this.netMonitorStarted = false;
+    this.netEpoch++;
+    this.netDirty = false;
+    this.netOfflinePending = false;
+    this.netRetryAttempts = 0;
     if (this.netDebounceTimer !== -1) {
       clearTimeout(this.netDebounceTimer);
       this.netDebounceTimer = -1;
+    }
+    if (this.netRetryTimer !== -1) {
+      clearTimeout(this.netRetryTimer);
+      this.netRetryTimer = -1;
     }
     const nc = this.netConn;
     this.netConn = null;
@@ -1140,7 +1307,13 @@ export class AppStore {
     }
     if (this.netDebounceTimer !== -1) {
       clearTimeout(this.netDebounceTimer);
+      this.netDebounceTimer = -1;
     }
+    if (this.netRetryTimer !== -1) {
+      clearTimeout(this.netRetryTimer);
+      this.netRetryTimer = -1;
+    }
+    this.netRetryAttempts = 0;
     this.netDebounceTimer = setTimeout(() => {
       this.netDebounceTimer = -1;
       this.reportNetworkChange().catch(() => {
@@ -1149,12 +1322,12 @@ export class AppStore {
     }, NET_REPORT_DEBOUNCE_MS);
   }
 
-  private readNetState(): NetStateInfo {
-    const empty: NetStateInfo = { uplink: '', dns: [], dnsKey: '' };
+  /** Null when the SDK/query failed; an offline state returns empty strings. */
+  private readNetState(): NetStateInfo | null {
     try {
       const handle: connection.NetHandle = connection.getDefaultNetSync();
       if (handle === undefined || handle.netId === 0) {
-        return empty;
+        return { uplink: '', dns: [], dnsKey: '' };
       }
       const props: connection.ConnectionProperties = connection.getConnectionPropertiesSync(handle);
       const iface = props.interfaceName !== undefined ? props.interfaceName : '';
@@ -1171,29 +1344,136 @@ export class AppStore {
       }
       return { uplink: uplink, dns: dns, dnsKey: dns.join(',') };
     } catch (err) {
-      return empty;
+      return null;
     }
   }
 
   /**
-   * Compares the current default network with the last reported one and sends
-   * network.update when the uplink or the resolvers changed. Never throws.
+   * Reconciles the current default network with the last *successfully
+   * reported* one. Serialized (one RPC in flight), retries failures with
+   * bounded backoff, retains the reported baseline through offline phases
+   * (A -> offline -> B is detected), and never lets an old core session's
+   * reply update the baseline. Never throws.
    */
   async reportNetworkChange(): Promise<void> {
+    this.netDirty = true;
+    if (!this.netMonitorStarted) {
+      return;
+    }
+    while (this.netDirty && this.netMonitorStarted) {
+      if (this.netFlushRunning) {
+        await new Promise<void>((resolve: () => void) => {
+          this.netWaiters.push(resolve);
+        });
+        continue;
+      }
+      this.netDirty = false;
+      this.netFlushRunning = true;
+      try {
+        await this.flushNetworkChange();
+      } catch (err) {
+        // best effort; retry/event/reconnect reconciles
+      } finally {
+        this.netFlushRunning = false;
+        const waiters = this.netWaiters;
+        this.netWaiters = [];
+        for (const wake of waiters) {
+          wake();
+        }
+      }
+    }
+  }
+
+  private async flushNetworkChange(): Promise<void> {
+    const epoch = this.netEpoch;
     const state = this.readNetState();
-    const prevUplink = this.lastNetUplink;
-    const prevDnsKey = this.lastNetDnsKey;
-    this.lastNetUplink = state.uplink;
-    this.lastNetDnsKey = state.dnsKey;
-    if (!this.core.isConnected()) {
+    if (state === null) {
+      this.scheduleNetRetry(epoch);
       return;
     }
-    const uplinkChanged = prevUplink !== '' && state.uplink !== '' && state.uplink !== prevUplink;
-    const dnsChanged = state.dns.length > 0 && state.dnsKey !== prevDnsKey;
+    if (state.uplink === '') {
+      // Offline observation: keep the last reported baseline; the next online
+      // observation is still an interface change even if it looks like A again.
+      if (this.netReportedUplink !== '') {
+        this.netOfflinePending = true;
+      }
+      return;
+    }
+    const uplinkChanged = state.uplink !== this.netReportedUplink ||
+      (this.netOfflinePending && this.netReportedUplink !== '');
+    const dnsChanged = state.dns.length > 0 && state.dnsKey !== this.netReportedDnsKey;
     if (!uplinkChanged && !dnsChanged) {
+      this.netRetryAttempts = 0;
       return;
     }
-    await this.sendNetworkUpdate(dnsChanged ? state.dns : null, uplinkChanged);
+    if (!this.core.isConnected()) {
+      // The connected hook replays from the last reported baseline.
+      return;
+    }
+    const session = this.sessionGeneration;
+    const payloadDns: string[] | null = dnsChanged ? state.dns : null;
+    let ok = false;
+    try {
+      ok = await this.sendNetworkUpdate(payloadDns, uplinkChanged);
+    } catch (err) {
+      ok = false;
+    }
+    if (epoch !== this.netEpoch || !this.netMonitorStarted) {
+      return;
+    }
+    if (session !== this.sessionGeneration || !this.core.isConnected()) {
+      // Old session reply: never write the reported baseline. The reconnect
+      // hook or a newer event re-reads and reports the current state.
+      return;
+    }
+    if (!ok) {
+      this.scheduleNetRetry(epoch);
+      return;
+    }
+    this.netReportedUplink = state.uplink;
+    if (payloadDns !== null || this.netReportedDnsKey === '') {
+      this.netReportedDnsKey = state.dnsKey;
+    }
+    this.netOfflinePending = false;
+    this.netRetryAttempts = 0;
+  }
+
+  /** Foreground/reconnect entry: gives a pending change a fresh bounded retry budget. */
+  private replayNetworkChange(): void {
+    if (!this.netMonitorStarted) {
+      return;
+    }
+    this.netRetryAttempts = 0;
+    if (this.netRetryTimer !== -1) {
+      clearTimeout(this.netRetryTimer);
+      this.netRetryTimer = -1;
+    }
+    this.reportNetworkChange().catch(() => {
+      // network.update failures are best effort
+    });
+  }
+
+  private scheduleNetRetry(epoch: number): void {
+    if (!this.netMonitorStarted || epoch !== this.netEpoch) {
+      return;
+    }
+    if (this.netRetryAttempts >= NET_RETRY_MAX_ATTEMPTS) {
+      return;
+    }
+    const delay = Math.min(NET_RETRY_BASE_MS * Math.pow(2, this.netRetryAttempts), NET_RETRY_MAX_MS);
+    this.netRetryAttempts++;
+    if (this.netRetryTimer !== -1) {
+      clearTimeout(this.netRetryTimer);
+    }
+    this.netRetryTimer = setTimeout(() => {
+      this.netRetryTimer = -1;
+      if (epoch !== this.netEpoch || !this.netMonitorStarted) {
+        return;
+      }
+      this.reportNetworkChange().catch(() => {
+        // network.update failures are best effort
+      });
+    }, delay);
   }
 
   /**

@@ -93,6 +93,7 @@ export struct RequestsView {
   @StorageProp('appForeground') @Watch('syncActivity') foreground: boolean = true;
   @State hasRows: boolean = false;
   @State rev: number = 0;
+  @State areaVisible: boolean = false;
   @State segment: string = SEGMENT_CONNECTIONS;
   @State filterOpen: boolean = false;
   @State showMemory: boolean = false;
@@ -124,7 +125,7 @@ export struct RequestsView {
   aboutToAppear(): void {
     this.state.retainPage();
     this.unsub = this.store.subscribe(() => {
-      if (this.foreground && !this.showMemory && this.pending === -1) {
+      if (this.foreground && this.areaVisible && !this.showMemory && this.pending === -1) {
         this.pending = setTimeout(() => {
           this.pending = -1;
           this.refreshView();
@@ -178,6 +179,7 @@ export struct RequestsView {
 
   aboutToDisappear(): void {
     this.cancelRefresh();
+    this.areaVisible = false;
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -203,13 +205,14 @@ export struct RequestsView {
   private syncActivity(): void {
     this.cancelRefresh();
     this.stopPoll();
-    if (!this.foreground || this.showMemory || this.unsub === null) {
+    const active = this.foreground && this.areaVisible && !this.showMemory && this.unsub !== null;
+    // Remote DNS watch follows real foreground + page + segment visibility.
+    this.state.setDnsSegmentVisible(active && this.segment === SEGMENT_DNS);
+    if (!active) {
       return;
     }
     this.refreshView();
-    if (this.segment === SEGMENT_DNS) {
-      this.state.ensureDnsWatch();
-    } else if (this.segment === SEGMENT_HTTP) {
+    if (this.segment === SEGMENT_HTTP) {
       this.pollHttp();
       this.pollTimer = setInterval(() => this.pollHttp(), HTTP_POLL_MS);
     }
@@ -1993,5 +1996,12 @@ export struct RequestsView {
     }
     .width('100%')
     .height('100%')
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
+      const next: boolean = visible && ratio > 0;
+      if (this.areaVisible !== next) {
+        this.areaVisible = next;
+        this.syncActivity();
+      }
+    })
   }
 }

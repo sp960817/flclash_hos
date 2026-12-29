@@ -6,8 +6,9 @@
  * Streams:
  *  - connection.watch: consumed via ConcordCore.onConnections (snapshot + deltas)
  *    and folded into a run log of ConnRecord (open + closed, newest first).
- *  - dns.watch: consumed via ConcordCore.onDns; the watch itself is opened
- *    on demand by the DNS segment (ensureDnsWatch) and kept while viewing.
+ *  - dns.watch: consumed via ConcordCore.onDns; the remote subscription is
+ *    reconciled from foreground + page + segment visibility and unsubscribed
+ *    as soon as any of them stops being true (async open replies are fenced).
  *  - log.watch: LogsView owns the level chip (RequestsApi.watchLogs).
  *
  * RPCs go through services/RequestsApi.ets.
@@ -74,6 +75,13 @@ export class RequestsState extends FeatureState {
   private listenersAttached: boolean = false;
   private session: number = 0;
   private dnsId: number = 0;
+  private dnsSegmentVisible: boolean = false;
+  private dnsWanted: boolean = false;
+  private dnsDesiredGen: number = 0;
+  private dnsApplied: boolean = false;
+  private dnsRemote: boolean = false;
+  private dnsBusy: boolean = false;
+  private dnsDirty: boolean = false;
   private queryId: number = 0;
   private detailId: number = 0;
   private facets: ConnFacets | null = null;
@@ -95,7 +103,6 @@ export class RequestsState extends FeatureState {
   dns: DnsEntry[] = [];
   dnsQuery: string = '';
   dnsStatus: string = 'all';
-  dnsWatchRequested: boolean = false;
   selectedDnsId: number = -1;
   /** dns.query {name, qtype?} result shown by DnsDetail. */
   dnsQueryLoading: boolean = false;
@@ -212,6 +219,7 @@ export class RequestsState extends FeatureState {
       this.refreshFromStore();
       this.renderNow();
     }
+    this.refreshDnsWant();
   }
 
   /** Last Requests page left; stop background accumulation/redraw until re-entered. */
@@ -223,6 +231,7 @@ export class RequestsState extends FeatureState {
     if (this.activePages === 0) {
       this.cancelRender();
       this.detachListeners();
+      this.refreshDnsWant();
     }
   }
 
@@ -230,11 +239,10 @@ export class RequestsState extends FeatureState {
     this.lastError = '';
     this.rulesLoaded = false;
     this.syncListeners();
-    if (this.dnsWatchRequested && this.isActive()) {
-      RequestsApi.watchDns().catch(() => {
-        // the stream layer retries on the next connection
-      });
-    }
+    this.dnsDesiredGen++;
+    this.dnsApplied = false;
+    this.dnsDirty = true;
+    this.pumpDnsWatch();
   }
 
   onCoreDisconnected(): void {
@@ -248,6 +256,8 @@ export class RequestsState extends FeatureState {
     this.exchangeLoading = false;
     this.bodyLoading = false;
     this.connExchangesLoading = false;
+    this.dnsDesiredGen++;
+    this.dnsApplied = false;
     this.cancelRender();
     this.detachListeners();
   }
@@ -256,7 +266,8 @@ export class RequestsState extends FeatureState {
     this.activePages = 0;
     this.cancelRender();
     this.detachListeners();
-    this.stopDnsWatch();
+    this.dnsSegmentVisible = false;
+    this.refreshDnsWant();
     this.onCoreDisconnected();
     this.host = null;
     if (RequestsState.instance === this) {
@@ -274,6 +285,8 @@ export class RequestsState extends FeatureState {
       this.refreshFromStore();
       this.renderNow();
     }
+    this.dnsDesiredGen++;
+    this.refreshDnsWant();
   }
 
   private cancelRender(): void {
@@ -670,23 +683,117 @@ export class RequestsState extends FeatureState {
 
   // ---- DNS ----------------------------------------------------------------
 
-  /** Opens dns.watch once (kept for the page's lifetime). */
-  ensureDnsWatch(): void {
-    if (this.dnsWatchRequested) {
-      return;
-    }
-    this.dnsWatchRequested = true;
-    RequestsApi.watchDns().catch(() => {
-      // stream layer retries after reconnect; keep the flag
-    });
+  /** Called by the DNS segment with its actual visibility (foreground + page + segment). */
+  setDnsSegmentVisible(visible: boolean): void {
+    this.dnsSegmentVisible = visible;
+    this.refreshDnsWant();
   }
 
+  /** Opens dns.watch for the visible DNS segment (idempotent while wanted). */
+  ensureDnsWatch(): void {
+    this.setDnsSegmentVisible(true);
+  }
+
+  /** Unsubscribes the remote DNS watch as soon as the segment/app/page is hidden. */
   stopDnsWatch(): void {
-    if (!this.dnsWatchRequested) {
+    this.setDnsSegmentVisible(false);
+  }
+
+  private dnsDesiredNow(): boolean {
+    return this.dnsSegmentVisible && this.foreground && this.activePages > 0 && this.host !== null;
+  }
+
+  private refreshDnsWant(): void {
+    const want = this.dnsDesiredNow();
+    if (want !== this.dnsWanted) {
+      this.dnsWanted = want;
+      this.dnsDesiredGen++;
+      this.dnsDirty = true;
+    }
+    if (!want) {
+      // Actual remote unsubscribe immediately, even while an open RPC is in flight.
+      if (this.dnsRemote) {
+        this.dnsRemote = false;
+        this.dnsApplied = false;
+        RequestsApi.unwatchDns();
+      }
+    }
+    this.pumpDnsWatch();
+  }
+
+  /**
+   * Serializes dns.watch open/cancel so a late open reply from an older
+   * foreground/segment/core state can never resurrect the remote stream.
+   */
+  private pumpDnsWatch(): void {
+    if (this.dnsBusy) {
       return;
     }
-    this.dnsWatchRequested = false;
-    RequestsApi.unwatchDns();
+    this.dnsBusy = true;
+    this.dnsDirty = false;
+    const step = async (): Promise<void> => {
+      while (true) {
+        if (!this.dnsDesiredNow()) {
+          if (this.dnsRemote) {
+            this.dnsRemote = false;
+            this.dnsApplied = false;
+            RequestsApi.unwatchDns();
+          } else {
+            this.dnsApplied = false;
+          }
+          return;
+        }
+        if (this.dnsApplied) {
+          return;
+        }
+        const host = this.host;
+        if (host === null || !host.core.isConnected()) {
+          return; // onCoreConnected resumes when still wanted
+        }
+        const gen = this.dnsDesiredGen;
+        this.dnsRemote = true;
+        let ok = false;
+        try {
+          ok = await RequestsApi.watchDns();
+        } catch (err) {
+          ok = false;
+        }
+        const stillDesired = this.dnsDesiredNow();
+        const sameRequest = gen === this.dnsDesiredGen && this.host === host;
+        if (!sameRequest || !stillDesired || !host.core.isConnected()) {
+          if (this.dnsRemote) {
+            this.dnsRemote = false;
+            this.dnsApplied = false;
+            RequestsApi.unwatchDns();
+          }
+          if (this.dnsDirty || (stillDesired && this.host === host && host.core.isConnected())) {
+            // Visibility toggled or the core reconnected while open was in flight.
+            this.dnsDirty = false;
+            continue;
+          }
+          return;
+        }
+        if (ok) {
+          this.dnsApplied = true;
+          return;
+        }
+        // Failed while connected: clear any deferred def so a later reconnect
+        // cannot revive collection for a hidden segment; retry on next trigger.
+        this.dnsRemote = false;
+        this.dnsApplied = false;
+        RequestsApi.unwatchDns();
+        return;
+      }
+    };
+    step().catch(() => {
+      // best effort; the next trigger reconciles again
+    }).finally(() => {
+      this.dnsBusy = false;
+      if (this.dnsDirty) {
+        this.dnsDirty = false;
+        this.pumpDnsWatch();
+      }
+    });
   }
 
   setDnsQuery(query: string): void {

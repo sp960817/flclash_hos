@@ -42,6 +42,13 @@ export interface CoreSessionInfo {
   startedUptimeMs: number;
 }
 
+/** Result of inspecting the hand-over file: distinguishes absence from read errors. */
+export interface CoreSessionReadResult {
+  status: 'ok' | 'missing' | 'error';
+  info: CoreSessionInfo | null;
+  error: string;
+}
+
 function safeNumber(value: Object | undefined): number {
   if (typeof value === 'number') {
     const n: number = value as number;
@@ -114,48 +121,68 @@ export class CoreSession {
     }
   }
 
-  /** Reads the hand-over file; null when absent or malformed. */
-  static read(filesDir: string): CoreSessionInfo | null {
+  /**
+   * Distinguishes an absent session file ('missing') from a present but
+   * unreadable or malformed one ('error'). Callers that retire live state on
+   * absence must not treat a transient read error as a torn-down VPN.
+   */
+  static inspect(filesDir: string): CoreSessionReadResult {
     if (filesDir === '') {
-      return null;
+      return { status: 'missing', info: null, error: '' };
     }
     const target = CoreSession.path(filesDir);
+    let exists = false;
+    try {
+      exists = fs.accessSync(target);
+    } catch (err) {
+      return { status: 'error', info: null, error: 'access failed' };
+    }
+    if (!exists) {
+      return { status: 'missing', info: null, error: '' };
+    }
     let text = '';
     try {
-      if (!fs.accessSync(target)) {
-        return null;
-      }
       text = fs.readTextSync(target);
     } catch (err) {
-      return null;
+      return { status: 'error', info: null, error: 'read failed' };
     }
     if (text === '') {
-      return null;
+      return { status: 'error', info: null, error: 'empty session file' };
     }
     try {
       const parsed = JSON.parse(text) as Record<string, Object>;
       if (parsed === null || parsed === undefined) {
-        return null;
+        return { status: 'error', info: null, error: 'invalid session payload' };
       }
       const socketRaw = parsed['socket'];
       const tokenRaw = parsed['token'];
       if (socketRaw === undefined || tokenRaw === undefined || socketRaw === null || tokenRaw === null) {
-        return null;
+        return { status: 'error', info: null, error: 'missing session fields' };
       }
       const socketPath = String(socketRaw);
       const token = String(tokenRaw);
       if (socketPath === '' || token === '') {
-        return null;
+        return { status: 'error', info: null, error: 'empty session fields' };
       }
       return {
-        socket: socketPath,
-        token: token,
-        startedAt: safeNumber(parsed['startedAt']),
-        startedUptimeMs: safeNumber(parsed['startedUptimeMs'])
+        status: 'ok',
+        info: {
+          socket: socketPath,
+          token: token,
+          startedAt: safeNumber(parsed['startedAt']),
+          startedUptimeMs: safeNumber(parsed['startedUptimeMs'])
+        },
+        error: ''
       };
     } catch (err) {
-      return null;
+      return { status: 'error', info: null, error: 'malformed session file' };
     }
+  }
+
+  /** Reads the hand-over file; null when absent or malformed. */
+  static read(filesDir: string): CoreSessionInfo | null {
+    const result = CoreSession.inspect(filesDir);
+    return result.status === 'ok' ? result.info : null;
   }
 
   /**

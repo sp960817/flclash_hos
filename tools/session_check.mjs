@@ -36,6 +36,10 @@ const kit = {
   CoreSession: {
     socketPath: () => dir + '/concord.sock',
     read: () => token ? { socket: dir + '/concord.sock', token, startedAt: startAt, startedUptimeMs: startUptime } : null,
+    inspect: () => {
+      const info = kit.CoreSession.read();
+      return info ? { status: 'ok', info, error: '' } : { status: 'missing', info: null, error: '' };
+    },
     key: info => info?.token ?? '',
     clear: noop, clearSocket: noop, markRunning: () => true
   },
@@ -148,6 +152,8 @@ gate.resolve(true);
 await pending;
 await store.syncCoreOwner();
 assert.equal(store.vpnActive, false, 'stop beats pending dial');
+assert.equal(store.vpnStopEpoch, 1, 'real stop bumps the stop epoch');
+assert.equal(store.vpnSessionKey, '', 'real stop clears the attached session key');
 assert.equal(store.sessionStartedAt, 0, 'stop clears session start');
 assert.equal(store.sessionStartedUptimeMs, 0);
 assert.equal(store.sessionElapsedMs(), -1);
@@ -167,8 +173,11 @@ await store.syncCoreOwner();
 stop.resolve();
 await stopping;
 assert.equal(store.vpnActive, true, 'late stop acknowledgement cannot retire a replacement');
+assert.equal(store.vpnStopEpoch, 1, 'stale stop acknowledgement cannot bump the stop epoch');
+assert.equal(store.vpnSessionKey, 'replacement', 'stale stop keeps the replacement session key');
 core.set('disconnected');
 assert.equal(store.coreOwner, 'none');
+assert.equal(store.vpnSessionKey, '', 'disconnect clears the attached session key');
 assert.equal(store.sessionStartedAt, 0, 'disconnect clears session start');
 assert.equal(store.sessionStartedUptimeMs, 0);
 const offlineCount = traffic.length;
@@ -379,6 +388,56 @@ await retry.syncCoreOwner();
 assert.equal(localStarts, 1, 'no additional local listener over a present socket');
 assert.equal(retry.vpnActive, true);
 
+// A present-but-unreadable session file is not an absent one: keep the
+// attached external session/timing/key and do not dial or start local.
+{
+  const beforeDials = dials.length;
+  const beforeLocal = localStarts;
+  const savedInspect = kit.CoreSession.inspect;
+  kit.CoreSession.inspect = () => ({ status: 'error', info: null, error: 'io' });
+  await retry.syncCoreOwner();
+  assert.equal(dials.length, beforeDials, 'read error does not dial');
+  assert.equal(localStarts, beforeLocal, 'read error does not start local');
+  assert.equal(retry.vpnActive, true, 'read error keeps attached session');
+  assert.equal(retry.vpnSessionKey, 'slow', 'read error keeps validated session key');
+  assert.equal(core.external, true);
+  kit.CoreSession.inspect = () => ({ status: 'missing', info: null, error: '' });
+  await retry.syncCoreOwner();
+  assert.equal(retry.vpnActive, false, 'missing session closes external');
+  assert.equal(retry.coreOwner, 'none');
+  assert.equal(retry.vpnSessionKey, '', 'missing session clears session key');
+  assert.equal(core.external, false);
+  kit.CoreSession.inspect = savedInspect;
+}
+
+// Verification after a successful dial still requires an ok snapshot with the
+// same token; an unreadable file must close the unverified connection.
+{
+  const vStore = new Store();
+  vStore.filesDir = dir;
+  vStore.wireCoreSinks();
+  vStore.loadPersisted = vStore.startNetworkMonitor = vStore.startOwnerMonitor = noop;
+  vStore.refreshAll = async () => {};
+  core.state = 'disconnected';
+  core.external = false;
+  core.isLocalRetired = () => true;
+  token = 'verify';
+  let calls = 0;
+  const savedInspect = kit.CoreSession.inspect;
+  kit.CoreSession.inspect = () => {
+    calls++;
+    return calls === 1
+      ? { status: 'ok', info: { socket: dir + '/concord.sock', token: 'verify', startedAt: 1, startedUptimeMs: 1 }, error: '' }
+      : { status: 'error', info: null, error: 'io' };
+  };
+  await vStore.syncCoreOwner();
+  assert.equal(calls, 2, 'verification uses a second snapshot');
+  assert.equal(core.external, false, 'unverifiable session cannot stay attached');
+  assert.equal(vStore.vpnActive, false);
+  kit.CoreSession.inspect = savedInspect;
+  core.isLocalRetired = () => false;
+}
+
 // CoreSession file: running stamp survives re-read, legacy files load safely, markRunning is idempotent.
 const files = new Map();
 let fsClock = 700000;
@@ -426,8 +485,18 @@ files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/co
 info = CS.read(sdir);
 assert.equal(info.startedAt, 0, 'legacy session without stamp stays unknown');
 assert.equal(info.startedUptimeMs, 0);
+files.delete('/sandbox/concord-session.json');
+assert.equal(CS.inspect(sdir).status, 'missing', 'absent session file is missing');
 files.set('/sandbox/concord-session.json', 'not json');
 assert.equal(CS.read(sdir), null);
+assert.equal(CS.inspect(sdir).status, 'error', 'malformed JSON is a read error');
+assert.equal(CS.inspect(sdir).info, null);
+files.set('/sandbox/concord-session.json', '');
+assert.equal(CS.inspect(sdir).status, 'error', 'empty file is a read error');
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/concord.sock' }));
+assert.equal(CS.inspect(sdir).status, 'error', 'missing token is a read error');
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '', token: 'x' }));
+assert.equal(CS.inspect(sdir).status, 'error', 'empty socket is a read error');
 
 // A session replacement between validation and timing must not leak the new
 // session's start into the old connection: one snapshot serves both.

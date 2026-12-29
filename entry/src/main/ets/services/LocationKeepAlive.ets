@@ -6,6 +6,9 @@ import { SettingsStore } from './SettingsStore';
 
 const PREF = 'settings.locationKeepAlive';
 const PERMISSION = 'ohos.permission.APPROXIMATELY_LOCATION';
+/** Bounded lifetime of an acquired task after its control link disappears. */
+const KEEPALIVE_GRACE_MS = 30000;
+const LOCATION_INTERVAL_SECONDS = 15;
 
 // Owned by EntryAbility. Never request permission on VPN start or on foreground.
 class LocationKeepAlive {
@@ -14,11 +17,16 @@ class LocationKeepAlive {
   private enabled = false;
   private vpn = false;
   private foreground = false;
+  private stopEpoch = 0;
+  private handledStopEpoch = 0;
+  private sessionKey = '';
+  private graceTimer: number = -1;
   private task?: number;
   private queue: Promise<void> = Promise.resolve();
   private readonly ignorePosition = (): void => {};
   private readonly cancelled = (event: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
     if (event.id === this.task) {
+      this.clearGrace();
       this.task = undefined;
       this.owner = undefined;
       this.unsubscribeLocation();
@@ -32,10 +40,24 @@ class LocationKeepAlive {
     AppStorage.setOrCreate('locationKeepAlive', this.enabled);
     AppStorage.setOrCreate('locationKeepAliveStatus', '');
     const store = AppStore.get();
+    const epoch = typeof store.vpnStopEpoch === 'number' ? store.vpnStopEpoch : 0;
+    const key = typeof store.vpnSessionKey === 'string' ? store.vpnSessionKey : '';
+    this.stopEpoch = epoch;
+    this.handledStopEpoch = epoch;
+    this.sessionKey = key;
     const update = (): void => {
       const active = store.vpnActive && store.coreOwner === 'extension';
-      if (this.vpn !== active) {
-        this.vpn = active;
+      const nextEpoch = typeof store.vpnStopEpoch === 'number' ? store.vpnStopEpoch : 0;
+      const nextKey = typeof store.vpnSessionKey === 'string' ? store.vpnSessionKey : '';
+      const changed = this.vpn !== active || this.stopEpoch !== nextEpoch || this.sessionKey !== nextKey;
+      if (this.stopEpoch !== nextEpoch) {
+        // Real stop: release immediately, never wait for the grace timer.
+        this.clearGrace();
+      }
+      this.vpn = active;
+      this.stopEpoch = nextEpoch;
+      this.sessionKey = nextKey;
+      if (changed) {
         this.sync();
       }
     };
@@ -56,6 +78,7 @@ class LocationKeepAlive {
     this.context = undefined;
     this.foreground = false;
     this.vpn = false;
+    this.clearGrace();
     this.sync();
   }
 
@@ -92,6 +115,7 @@ class LocationKeepAlive {
 
   private disable(reason: string): void {
     this.enabled = false;
+    this.clearGrace();
     SettingsStore.get().setBoolean(PREF, false);
     AppStorage.setOrCreate('locationKeepAlive', false);
     AppStorage.setOrCreate('locationKeepAliveStatus', reason);
@@ -113,15 +137,68 @@ class LocationKeepAlive {
     }
   }
 
-  // Serialize changes so a disconnect during start also releases the returned task.
-  private sync(): void {
-    const context = this.context;
-    const run = this.enabled && this.vpn && context !== undefined;
-    this.queue = this.queue.then(async () => {
-      if (!run) {
+  private clearGrace(): void {
+    if (this.graceTimer !== -1) {
+      clearTimeout(this.graceTimer);
+      this.graceTimer = -1;
+    }
+  }
+
+  /**
+   * Keeps a granted task alive across a short control-link loss (socket drop
+   * or session replacement hand-over) but bounds the abnormal lifetime so an
+   * extension that truly vanished cannot hold the location task forever.
+   */
+  private armGrace(context: common.UIAbilityContext): void {
+    if (this.graceTimer !== -1) {
+      return;
+    }
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = -1;
+      this.queue = this.queue.then(async () => {
+        if (this.enabled && this.vpn && this.context === context) {
+          return;
+        }
+        if (this.task === undefined) {
+          return;
+        }
         await this.stop();
-      } else if (context && context === this.context && this.enabled && this.vpn && this.foreground
-        && this.task === undefined) {
+      }).catch(() => {
+        AppStorage.setOrCreate('locationKeepAliveStatus', 'keepAliveFailed');
+      });
+    }, KEEPALIVE_GRACE_MS);
+  }
+
+  // Serialize changes so a disconnect during start also releases the returned
+  // task, and so grace expiry cannot race a real stop or a recovered session.
+  private sync(): void {
+    this.queue = this.queue.then(async () => {
+      if (this.stopEpoch !== this.handledStopEpoch) {
+        // Real stop/disable of the previous session: release immediately.
+        this.handledStopEpoch = this.stopEpoch;
+        this.clearGrace();
+        await this.stop();
+      }
+      const context = this.context;
+      if (!this.enabled || context === undefined) {
+        this.clearGrace();
+        await this.stop();
+        return;
+      }
+      if (!this.vpn) {
+        // Short control drop or session replacement: retain an acquired task
+        // for a bounded grace period; never request a new one in background.
+        if (this.task !== undefined) {
+          this.armGrace(context);
+        } else {
+          this.clearGrace();
+        }
+        return;
+      }
+      // Active session: cancel any pending grace and keep the granted task.
+      // Only a foreground process may request a new task.
+      this.clearGrace();
+      if (this.foreground && this.task === undefined) {
         await this.start(context);
       }
     }).catch(() => {
@@ -151,7 +228,7 @@ class LocationKeepAlive {
       }
       backgroundTaskManager.on('continuousTaskCancel', this.cancelled);
       geoLocationManager.on('locationChange', {
-        interval: 15,
+        interval: LOCATION_INTERVAL_SECONDS,
         locationScenario: geoLocationManager.PowerConsumptionScenario.LOW_POWER_CONSUMPTION
       }, this.ignorePosition);
       const request = new backgroundTaskManager.ContinuousTaskRequest();
@@ -189,6 +266,7 @@ class LocationKeepAlive {
   }
 
   private async stop(): Promise<void> {
+    this.clearGrace();
     if (this.task === undefined || !this.owner) {
       return;
     }
