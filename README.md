@@ -1,3 +1,5 @@
+[简体中文说明](README.zh-CN.md) | English
+
 # FlClash for HarmonyOS NEXT
 
 ArkTS/ArkUI native port of [FlClash v0.9.7](https://github.com/concord-net/FlClash) for **HarmonyOS NEXT (API 26, Stage model, phone)**, powered by the [Concord](https://github.com/concord-net/concord) core (Rust, pinned at `75f4014f32e149732979cf167485820199263400` — the exact commit FlClash v0.9.7 pins).
