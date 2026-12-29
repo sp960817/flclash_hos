@@ -192,14 +192,17 @@ const keepSource = readFileSync(new URL('../entry/src/main/ets/services/Location
   .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '');
 const keepCalls = [];
 const keepStorage = {};
+const keepSettingsWrites = [];
+let keepWantGate = Promise.resolve(1);
+let wantCalls = 0;
 let keepStartGate;
 const keepContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' } };
 const keepSandbox = {
   AppStorage: { setOrCreate: (k, v) => { keepStorage[k] = v; } },
   AppStore: { get: () => ({ vpnActive: true, coreOwner: 'extension', subscribe: () => () => {} }) },
-  SettingsStore: { get: () => ({ getBoolean: () => false, setBoolean: () => {} }) },
+  SettingsStore: { get: () => ({ getBoolean: () => false, setBoolean: (_k, v) => keepSettingsWrites.push(v) }) },
   abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
-  wantAgent: { getWantAgent: async () => 1, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
+  wantAgent: { getWantAgent: () => { wantCalls++; return keepWantGate; }, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
   backgroundTaskManager: {
     ContinuousTaskRequest: class { backgroundTaskModes = []; backgroundTaskSubmodes = []; },
     BackgroundTaskMode: { MODE_LOCATION: 1 },
@@ -304,4 +307,40 @@ await tick();
 assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:13'],
   'VPN disconnect during pending start releases task');
 assert.equal(keep.task, undefined);
+
+// Going to background while getWantAgent is still pending must abort before
+// listener registration and task request without disabling the setting; back
+// in foreground a later sync starts normally.
+keepCalls.length = 0;
+keepSettingsWrites.length = 0;
+wantCalls = 0;
+keep.bind({ ...keepContext });
+keep.setForeground(true);
+const wantGate = Promise.withResolvers();
+keepWantGate = wantGate.promise;
+const wantEnabling = keep.toggle(true);
+await tick();
+assert.equal(wantCalls, 1, 'WantAgent request in flight');
+keep.setForeground(false);
+wantGate.resolve(21);
+await wantEnabling;
+await tick();
+await tick();
+assert.deepEqual(keepCalls, [], 'background wait registers no listeners and requests no task');
+assert.deepEqual(keepSettingsWrites, [true], 'background wait does not disable the persisted setting');
+assert.equal(keep.task, undefined);
+assert.equal(keepStorage.locationKeepAlive, true);
+keepWantGate = Promise.resolve(22);
+keepStartGate = { promise: Promise.resolve({ continuousTaskId: 14 }) };
+keep.setForeground(true);
+await tick();
+await tick();
+assert.equal(wantCalls, 2, 'foreground retry resolves WantAgent again');
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'foreground retry starts keepalive');
+assert.equal(keep.task, 14);
+assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveRunning');
+keep.destroy();
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:14']);
 console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive cleanup');

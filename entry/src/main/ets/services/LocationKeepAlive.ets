@@ -139,9 +139,10 @@ class LocationKeepAlive {
         requestCode: 0,
         wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       });
-      // Going to the background while the task starts is expected for a
-      // keepalive; only destroy/disable/VPN disconnect cancels it.
-      if (!this.enabled || !this.vpn || context !== this.context) {
+      // If the app went to background while the WantAgent was resolving, do
+      // not register listeners or request a new task. An already-requested
+      // task (after startBackgroundRunning below) is kept across background.
+      if (!this.foreground || !this.enabled || !this.vpn || context !== this.context) {
         return;
       }
       if (!canIUse('SystemCapability.Location.Location.Core') || !geoLocationManager.isLocationEnabled()) {
