@@ -165,6 +165,13 @@ export struct UsagePage {
   @State dimension: string = 'app';
   @State query: string = '';
   @State revision: number = 0;
+  @State recording: boolean = true;
+  private barsKey: string = '';
+  private cachedBars: UsageSum[] = [];
+  private peak: number = 0;
+  private rankKey: string = '';
+  private cachedRanks: UsageRank[] = [];
+  private rankPeak: number = 1;
   @State selectedBar: number = -1;
   @State showAll: boolean = false;
   private store: AppStore = AppStore.get();
@@ -173,8 +180,13 @@ export struct UsagePage {
 
   aboutToAppear(): void {
     this.usage = UsageState.ensure();
+    this.revision = this.usage.revision;
+    this.recording = this.usage.statsOn;
     this.unsub = this.store.subscribe(() => {
-      this.revision++;
+      if (this.revision !== this.usage.revision) {
+        this.revision = this.usage.revision;
+        this.recording = this.usage.statsOn;
+      }
     });
     this.usage.collectNow();
   }
@@ -193,7 +205,21 @@ export struct UsagePage {
   }
 
   private bars(): UsageSum[] {
-    return this.usage.bars(this.range());
+    const range = this.range();
+    const key = this.revision.toString() + ':' + this.period + ':' + range.from().toString();
+    if (this.barsKey !== key) {
+      this.cachedBars = this.usage.bars(range);
+      this.peak = 0;
+      for (const bar of this.cachedBars) {
+        this.peak = Math.max(this.peak, bar.total());
+      }
+      this.barsKey = key;
+    }
+    return this.cachedBars;
+  }
+
+  private recentDays(): UsageSum[] {
+    return this.revision >= 0 ? this.usage.recent(7) : [];
   }
 
   private totals(): UsageSum {
@@ -217,13 +243,8 @@ export struct UsagePage {
   }
 
   private maxBar(): number {
-    let max = 0;
-    for (const b of this.bars()) {
-      if (b.total() > max) {
-        max = b.total();
-      }
-    }
-    return max;
+    this.bars();
+    return this.peak;
   }
 
   /** Bar total height in vp inside the 120 vp chart area. */
@@ -270,7 +291,14 @@ export struct UsagePage {
   private topRows(): UsageRank[] {
     const r: UsageRange = this.range();
     const dim: UsageDimension = this.dimension as UsageDimension;
-    return this.usage.ranking(dim, r.from(), r.to(), this.terms(), this.showAll ? 0 : 12);
+    const key = this.revision.toString() + ':' + this.period + ':' + r.from().toString() + ':' +
+      dim + ':' + this.showAll.toString() + ':' + this.query;
+    if (this.rankKey !== key) {
+      this.cachedRanks = this.usage.ranking(dim, r.from(), r.to(), this.terms(), this.showAll ? 0 : 12);
+      this.rankPeak = this.largest(this.cachedRanks);
+      this.rankKey = key;
+    }
+    return this.cachedRanks;
   }
 
   private nameCount(): number {
@@ -435,7 +463,6 @@ export struct UsagePage {
 
   private toggleRecording(value: boolean): void {
     this.usage.setStatsOn(value);
-    this.revision++;
   }
 
   private pickPeriod(value: string): void {
@@ -443,13 +470,11 @@ export struct UsagePage {
     this.pageOffset = 0;
     this.selectedBar = -1;
     this.showAll = false;
-    this.revision++;
   }
 
   private pickDimension(value: string): void {
     this.dimension = value;
     this.showAll = false;
-    this.revision++;
   }
 
   // ---- builders -------------------------------------------------------------
@@ -583,7 +608,7 @@ export struct UsagePage {
           this.barColumn(v, i)
         }, (v: UsageSum, i: number) => this.period + ':' + this.pageOffset.toString() + ':' + i.toString() +
           ':' + v.up.toString() + ':' + v.down.toString() + ':' + v.proxy.toString() + ':' +
-          (i === this.selectedIndex() ? '1' : '0'))
+          this.maxBar().toString() + ':' + (i === this.selectedIndex() ? '1' : '0'))
       }
       .width('100%')
       .height(120)
@@ -645,7 +670,6 @@ export struct UsagePage {
             if (this.canGoPrev()) {
               this.pageOffset++;
               this.selectedBar = -1;
-              this.revision++;
             }
           })
           Stack({ alignContent: Alignment.Center }) {
@@ -662,7 +686,6 @@ export struct UsagePage {
             if (this.canGoNext()) {
               this.pageOffset--;
               this.selectedBar = -1;
-              this.revision++;
             }
           })
         }
@@ -771,7 +794,6 @@ export struct UsagePage {
         onTextChange: (value: string) => {
           this.query = value;
           this.showAll = false;
-          this.revision++;
         }
       })
 
@@ -783,10 +805,10 @@ export struct UsagePage {
           })
         } else {
           ForEach(this.topRows(), (row: UsageRank, index: number) => {
-            this.rankRow(row, this.largest(this.topRows()))
+            this.rankRow(row, this.rankPeak)
           }, (row: UsageRank, index: number) => this.dimension + ':' + this.period + ':' +
             this.pageOffset.toString() + ':' + this.query + ':' + row.name + ':' +
-            row.up.toString() + ':' + row.down.toString() + ':' + this.showAll.toString())
+            row.up.toString() + ':' + row.down.toString() + ':' + this.rankPeak.toString() + ':' + this.showAll.toString())
           if (!this.showAll && this.terms().length === 0 && this.nameCount() > this.topRows().length) {
             Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).margin({ left: 14, right: 14 })
             Row({ space: 8 }) {
@@ -809,7 +831,6 @@ export struct UsagePage {
             .alignItems(VerticalAlign.Center)
             .onClick(() => {
               this.showAll = true;
-              this.revision++;
             })
           }
         }
@@ -830,12 +851,12 @@ export struct UsagePage {
         // ---- recording switch + state ----
         Row({ space: 10 }) {
           Column({ space: 3 }) {
-            Text(this.usage.statsOn ? Strings.t(K.coreRunning) : Strings.t(K.usageNotRecording))
+            Text(this.recording ? Strings.t(K.coreRunning) : Strings.t(K.usageNotRecording))
               .fontSize(this.theme.scaled(14))
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.usage.statsOn ? this.theme.colors.onSurface : this.theme.colors.error)
+              .fontColor(this.recording ? this.theme.colors.onSurface : this.theme.colors.error)
               .fontFamily(this.theme.fontFamily)
-            if (!this.usage.statsOn) {
+            if (!this.recording) {
               Text(Strings.t(K.usageOffDesc))
                 .fontSize(this.theme.scaled(12))
                 .fontColor(this.theme.colors.onSurfaceVariant)
@@ -847,11 +868,11 @@ export struct UsagePage {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          Toggle({ type: ToggleType.Switch, isOn: this.usage.statsOn })
+          Toggle({ type: ToggleType.Switch, isOn: this.recording })
             .selectedColor(this.theme.colors.primary)
             .switchPointColor(this.theme.colors.onPrimary)
             .onChange((value: boolean) => {
-              if (value !== this.usage.statsOn) {
+              if (value !== this.recording) {
                 this.toggleRecording(value);
               }
             })
@@ -884,7 +905,7 @@ export struct UsagePage {
             .fontFamily(this.theme.fontFamily)
             .width('100%')
             .padding({ left: 4, top: 2, bottom: 4 })
-          ForEach(this.usage.recent(7), (v: UsageSum, i: number) => {
+          ForEach(this.recentDays(), (v: UsageSum, i: number) => {
             Row({ space: 8 }) {
               Text(usageDayOf(new Date(Date.now() - (6 - i) * 24 * 3600 * 1000)).toString())
                 .fontSize(this.theme.scaled(12))

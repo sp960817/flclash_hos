@@ -24,6 +24,7 @@ import { AppStore } from '../../services/AppStore';
 import { SubPageArg } from '../../services/SubPageRegistry';
 import { MitmState, ensureMitmState } from '../../services/state/MitmState';
 import {
+  MitmPrefs,
   MitmModuleSpec,
   MitmModuleStatus,
   MitmValidateResult
@@ -100,6 +101,8 @@ export struct MitmPage {
   @State outputDialogTitle: string = '';
   @State outputDialogText: string = '';
 
+  private lastPrefs: MitmPrefs | null = null;
+  private lastStatuses: MitmModuleStatus[] | null = null;
   private mitm: MitmState | null = null;
   private unsub: (() => void) | null = null;
 
@@ -126,8 +129,12 @@ export struct MitmPage {
     }
     this.connected = m.coreConnected;
     this.mitmEnabled = m.prefs.enable;
-    this.hosts = m.prefs.hostname.slice();
-    this.modules = m.prefs.modules.slice();
+    // MitmState replaces prefs on save/rollback and statuses on query.
+    if (this.lastPrefs !== m.prefs) {
+      this.lastPrefs = m.prefs;
+      this.hosts = m.prefs.hostname.slice();
+      this.modules = m.prefs.modules.slice();
+    }
     this.optSkipVerify = m.prefs.skipServerCertVerify;
     this.optBlockQuic = m.prefs.autoQuicBlock;
     this.optH2 = m.prefs.h2;
@@ -141,7 +148,10 @@ export struct MitmPage {
       this.certFingerprint = cert.fingerprint;
       this.certNotAfter = cert.notAfter;
     }
-    this.statuses = m.moduleStatuses.slice();
+    if (this.lastStatuses !== m.moduleStatuses) {
+      this.lastStatuses = m.moduleStatuses;
+      this.statuses = m.moduleStatuses.slice();
+    }
     this.busy = m.busy;
     this.message = m.message;
     this.messageError = m.messageError;

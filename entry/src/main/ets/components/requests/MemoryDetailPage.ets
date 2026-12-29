@@ -12,7 +12,6 @@ import { Strings, K } from '../../services/Strings';
 import { formatBytes } from '../../services/Models';
 import { CoreStats } from '../../services/models/CoreModels';
 import { RequestsApi, requestsErrorText } from '../../services/RequestsApi';
-import { Glyph } from '../common/Glyph';
 import { LoadingRow } from '../common/LoadingRow';
 import { budgetText } from './Format';
 import { DetailRowView, EmptyHint, SectionCard } from './RecordsUi';
@@ -29,25 +28,41 @@ export struct MemoryDetailPage {
   @State errorText: string = '';
   /** Bumped on every poll so the body re-renders with the new CoreStats snapshot. */
   @State tick: number = 0;
+  @StorageProp('appForeground') @Watch('syncPolling') foreground: boolean = true;
   private timer: number = -1;
+  private active: boolean = false;
+  private generation: number = 0;
+  private polling: boolean = false;
 
   aboutToAppear(): void {
-    this.poll();
-    this.timer = setInterval(() => {
-      this.poll();
-    }, 2000);
+    this.active = true;
+    this.syncPolling();
   }
 
   aboutToDisappear(): void {
+    this.active = false;
+    this.syncPolling();
+  }
+
+  private syncPolling(): void {
+    this.generation++;
     if (this.timer !== -1) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = -1;
+    }
+    if (this.active && this.foreground && !this.polling) {
+      this.poll();
     }
   }
 
   private async poll(): Promise<void> {
+    const generation = this.generation;
+    this.polling = true;
     try {
       const s = await RequestsApi.statsDetail();
+      if (generation !== this.generation) {
+        return;
+      }
       if (s !== null) {
         this.stats = s;
         this.tick++;
@@ -56,8 +71,16 @@ export struct MemoryDetailPage {
         this.errorText = 'unavailable';
       }
     } catch (err) {
-      if (this.stats === null) {
+      if (generation === this.generation && this.stats === null) {
         this.errorText = requestsErrorText(err as Object);
+      }
+    } finally {
+      this.polling = false;
+      if (this.active && this.foreground) {
+        this.timer = setTimeout(() => {
+          this.timer = -1;
+          this.poll();
+        }, generation === this.generation ? 2000 : 0);
       }
     }
   }
@@ -303,9 +326,13 @@ export struct MemoryDetailPage {
     Column() {
       if (this.showHeader) {
         Row({ space: 10 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 22, tint: this.theme.colors.onSurface })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
+              .fontSize(22)
+              .fontColor([this.theme.colors.onSurface])
           }
+          .accessibilityText(Strings.t(K.close))
+          .padding(0)
           .width(40)
           .height(40)
           .borderRadius(20)

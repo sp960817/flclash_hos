@@ -68,7 +68,10 @@ export struct TailscaleStatusPanel {
   aboutToAppear(): void {
     MeshState.ensure();
     this.unsub = this.store.subscribe(() => {
-      this.sync();
+      const mesh = this.mesh();
+      if (this.revision !== mesh.revision || this.coreConnected !== mesh.coreConnected) {
+        this.sync();
+      }
     });
     this.sync();
   }

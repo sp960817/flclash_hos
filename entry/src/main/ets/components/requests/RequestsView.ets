@@ -41,6 +41,7 @@ import { Glyph } from '../common/Glyph';
 import { ConnectionDetail } from './ConnectionDetail';
 import { DnsDetail } from './DnsDetail';
 import { ExchangeDetail } from './ExchangeDetail';
+import { LiveListSource } from './LiveListSource';
 import { MemoryDetailPage } from './MemoryDetailPage';
 import { clockHms, formatDuration, hostPort, rfc3339Millis } from './Format';
 import {
@@ -90,7 +91,8 @@ const HTTP_POLL_MS: number = 1500;
 export struct RequestsView {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
-  /** Bumped on every AppStore notify so the store-driven lists re-render. */
+  @StorageProp('appForeground') @Watch('syncActivity') foreground: boolean = true;
+  @State hasRows: boolean = false;
   @State rev: number = 0;
   @State segment: string = SEGMENT_CONNECTIONS;
   @State filterOpen: boolean = false;
@@ -107,13 +109,76 @@ export struct RequestsView {
   private unsub: (() => void) | null = null;
   private pollTimer: number = -1;
 
+  private pending: number = -1;
+  private connections: LiveListSource<RecordListRow> = new LiveListSource<RecordListRow>();
+  private exchanges: LiveListSource<RecordListRow> = new LiveListSource<RecordListRow>();
+  private queries: LiveListSource<RecordListRow> = new LiveListSource<RecordListRow>();
+  private lastRecords: ConnRecord[] | null = null;
+  private lastFilter: string = '';
+  private lastSecond: number = -1;
+  private lastExchanges: MitmExchangeSummary[] | null = null;
+  private dnsHead: DnsEntry | undefined = undefined;
+  private lastDnsFilter: string = '';
+  private facetRecords: ConnRecord[] | null = null;
+  private cachedFacets: ConnFacets = { hosts: [], processes: [], rules: [], chains: [], apps: [] };
+
   aboutToAppear(): void {
     this.unsub = this.store.subscribe(() => {
-      this.rev++;
+      // The shared store also emits per log entry and traffic sample.
+      if (this.foreground && !this.showMemory && this.pending === -1) {
+        this.pending = setTimeout(() => {
+          this.pending = -1;
+          this.refreshView();
+        }, 100);
+      }
     });
+    this.syncActivity();
+  }
+
+  private cancelRefresh(): void {
+    if (this.pending !== -1) {
+      clearTimeout(this.pending);
+      this.pending = -1;
+    }
+  }
+
+  private refreshView(): void {
+    this.rev++;
+    if (this.state.exchangeId !== 0 || this.manualDnsName !== '' ||
+      (this.segment === SEGMENT_CONNECTIONS && this.state.selectedConnId !== '') ||
+      (this.segment === SEGMENT_DNS && this.state.selectedDnsId >= 0)) {
+      return;
+    }
+    if (this.segment === SEGMENT_HTTP) {
+      // The service replaces exchange and connection arrays but prepends DNS entries in place.
+      if (this.lastExchanges !== this.state.mitmExchanges) {
+        this.lastExchanges = this.state.mitmExchanges;
+        this.exchanges.replace(this.httpListRows());
+      }
+      this.hasRows = this.exchanges.totalCount() > 0;
+    } else if (this.segment === SEGMENT_DNS) {
+      const filter = this.state.dnsStatus + ':' + this.state.dnsQuery;
+      if (this.dnsHead !== this.state.dns[0] || this.lastDnsFilter !== filter) {
+        this.dnsHead = this.state.dns[0];
+        this.lastDnsFilter = filter;
+        this.queries.replace(this.dnsListRows());
+      }
+      this.hasRows = this.queries.totalCount() > 0;
+    } else {
+      const filter = JSON.stringify(this.state.connFilter);
+      const second = Math.floor(Date.now() / 1000);
+      if (this.lastRecords !== this.state.records || this.lastFilter !== filter || this.lastSecond !== second) {
+        this.lastRecords = this.state.records;
+        this.lastFilter = filter;
+        this.lastSecond = second;
+        this.connections.replace(this.connListRows());
+      }
+      this.hasRows = this.connections.totalCount() > 0;
+    }
   }
 
   aboutToDisappear(): void {
+    this.cancelRefresh();
     if (this.unsub !== null) {
       this.unsub();
       this.unsub = null;
@@ -132,30 +197,30 @@ export struct RequestsView {
       return;
     }
     this.segment = seg;
-    if (seg === SEGMENT_DNS) {
-      this.stopPoll();
+    this.syncActivity();
+  }
+
+  private syncActivity(): void {
+    this.cancelRefresh();
+    this.stopPoll();
+    if (!this.foreground || this.showMemory || this.unsub === null) {
+      return;
+    }
+    this.refreshView();
+    if (this.segment === SEGMENT_DNS) {
       this.state.ensureDnsWatch();
-    } else if (seg === SEGMENT_HTTP) {
-      if (!this.state.mitmLoaded) {
-        this.state.refreshMitm().catch(() => {
-          // lastError is set by the state
-        });
-      }
-      this.startPoll();
-    } else {
-      this.stopPoll();
+    } else if (this.segment === SEGMENT_HTTP) {
+      this.pollHttp();
+      this.pollTimer = setInterval(() => this.pollHttp(), HTTP_POLL_MS);
     }
   }
 
-  private startPoll(): void {
-    if (this.pollTimer !== -1) {
-      return;
-    }
-    this.pollTimer = setInterval(() => {
+  private pollHttp(): void {
+    if (this.state.exchangeId === 0 && !this.state.mitmLoading) {
       this.state.refreshMitm().catch(() => {
         // lastError is set by the state
       });
-    }, HTTP_POLL_MS);
+    }
   }
 
   private stopPoll(): void {
@@ -229,7 +294,11 @@ export struct RequestsView {
     if (this.rev < 0) {
       return { hosts: [], processes: [], rules: [], chains: [], apps: [] };
     }
-    return this.state.connFacetsAll();
+    if (this.facetRecords !== this.state.records) {
+      this.cachedFacets = this.state.connFacetsAll();
+      this.facetRecords = this.state.records;
+    }
+    return this.cachedFacets;
   }
 
   private totals(): ConnTotals {
@@ -550,7 +619,7 @@ export struct RequestsView {
           }
           const header = new RecordListRow();
           header.header = true;
-          header.key = 'h:' + mk.toString();
+          header.key = 'h:' + mk.toString() + ':' + i.toString() + ':' + count.toString();
           header.label = minuteLabel(r.info.start);
           header.count = count;
           out.push(header);
@@ -558,8 +627,10 @@ export struct RequestsView {
       }
       const row = new RecordListRow();
       row.conn = r;
-      row.key = 'c:' + r.info.id + ':' + r.status + ':' + r.info.upload.toString() + ':' +
-        r.info.download.toString() + ':' + this.rev.toString();
+      const stamp = r.closedAt > 0 ? r.closedAt : this.lastSecond;
+      row.key = 'c:' + r.info.id + ':' + r.info.start.toString() + ':' + r.status + ':' +
+        r.info.upload.toString() + ':' + r.info.download.toString() + ':' + stamp.toString() + ':' +
+        connIsFailed(r).toString();
       out.push(row);
     }
     return out;
@@ -580,15 +651,16 @@ export struct RequestsView {
         }
         const header = new RecordListRow();
         header.header = true;
-        header.key = 'h:' + mk.toString();
+        header.key = 'h:' + mk.toString() + ':' + i.toString() + ':' + count.toString();
         header.label = minuteLabel(e.time);
         header.count = count;
         out.push(header);
       }
       const row = new RecordListRow();
       row.dns = e;
-      row.key = 'd:' + e.id.toString() + ':' + e.cached.toString() + ':' + e.rcode + ':' +
-        e.answers.length.toString() + ':' + this.rev.toString();
+      // DNS events are append-only. A new event must not invalidate the older visible rows.
+      row.key = e.id > 0 ? 'd:' + e.id.toString() + ':' + e.time.toString() :
+        'unknown:' + this.rev.toString() + ':' + i.toString();
       out.push(row);
     }
     return out;
@@ -616,7 +688,7 @@ export struct RequestsView {
           }
           const header = new RecordListRow();
           header.header = true;
-          header.key = 'h:' + mk.toString();
+          header.key = 'h:' + mk.toString() + ':' + i.toString() + ':' + count.toString();
           header.label = minuteLabel(ms);
           header.count = count;
           out.push(header);
@@ -1284,12 +1356,15 @@ export struct RequestsView {
       .alignItems(HorizontalAlign.End)
 
       if (r.status === 'active') {
-        Stack({ alignContent: Alignment.Center }) {
-          Glyph({ icon: $r('app.media.ic_close'), iconSize: 16, tint: this.theme.colors.error })
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(16)
+            .fontColor([this.theme.colors.error])
         }
-        .width(30)
-        .height(30)
-        .borderRadius(15)
+        .accessibilityText(Strings.t(K.closeConnection))
+        .padding(0)
+        .width(36)
+        .height(36)
         .backgroundColor(toneBg(this.theme, 'error'))
         .onClick(() => {
           this.state.closeConnection(r.info.id).catch(() => {
@@ -1380,7 +1455,7 @@ export struct RequestsView {
         .width('100%')
         .padding({ left: 16, right: 16, top: 4, bottom: 4 })
 
-      if (this.connRows().length === 0) {
+      if (!this.hasRows) {
         EmptyHint({
           title: Strings.t(K.noData),
           description: this.connEmptyHint(),
@@ -1388,7 +1463,7 @@ export struct RequestsView {
         })
       } else {
         List() {
-          ForEach(this.connListRows(), (row: RecordListRow) => {
+          LazyForEach(this.connections, (row: RecordListRow) => {
             ListItem() {
               if (row.header) {
                 this.minuteHeader(row.label, row.count)
@@ -1546,7 +1621,7 @@ export struct RequestsView {
         .padding({ left: 14, right: 14, top: 2, bottom: 4 })
       }
 
-      if (this.mitmRows().length === 0) {
+      if (!this.hasRows) {
         EmptyHint({
           title: this.mitmEmptyText(),
           description: this.mitmHintText(),
@@ -1554,7 +1629,7 @@ export struct RequestsView {
         })
       } else {
         List() {
-          ForEach(this.httpListRows(), (row: RecordListRow) => {
+          LazyForEach(this.exchanges, (row: RecordListRow) => {
             ListItem() {
               if (row.header) {
                 this.minuteHeader(row.label, row.count)
@@ -1742,7 +1817,7 @@ export struct RequestsView {
       .padding({ left: 14, right: 14, top: 2, bottom: 4 })
       .alignItems(VerticalAlign.Center)
 
-      if (this.dnsRows().length === 0) {
+      if (!this.hasRows) {
         EmptyHint({
           title: this.dnsEmptyText(),
           description: '',
@@ -1750,7 +1825,7 @@ export struct RequestsView {
         })
       } else {
         List() {
-          ForEach(this.dnsListRows(), (row: RecordListRow) => {
+          LazyForEach(this.queries, (row: RecordListRow) => {
             ListItem() {
               if (row.header) {
                 this.minuteHeader(row.label, row.count)
@@ -1788,7 +1863,8 @@ export struct RequestsView {
               })
             }
             .layoutWeight(1)
-            Text(Strings.t(K.memoryInfo))
+            Button(Strings.t(K.memoryInfo))
+              .height(40)
               .fontSize(this.theme.scaled(12))
               .fontWeight(FontWeight.Medium)
               .fontColor(this.theme.colors.onSurface)
@@ -1798,6 +1874,7 @@ export struct RequestsView {
               .backgroundColor(this.theme.colors.surface)
               .onClick(() => {
                 this.showMemory = true;
+                this.syncActivity();
               })
           }
           .width('100%')
@@ -1854,6 +1931,7 @@ export struct RequestsView {
           domain: this.manualDnsName,
           onClose: () => {
             this.manualDnsName = '';
+            this.refreshView();
           }
         })
       }
@@ -1862,6 +1940,7 @@ export struct RequestsView {
           showHeader: true,
           onClose: () => {
             this.showMemory = false;
+            this.syncActivity();
           }
         })
       }
