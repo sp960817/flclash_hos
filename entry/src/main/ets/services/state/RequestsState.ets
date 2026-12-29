@@ -51,6 +51,13 @@ import { RequestsApi, requestsErrorText } from '../RequestsApi';
 import { FeatureHost, FeatureState } from './FeatureState';
 
 export const MAX_DNS_ENTRIES: number = 500;
+/** Bounded raw background connection events buffered before foreground projection. */
+export const MAX_BG_CONN_EVENTS: number = 256;
+
+interface BackgroundConnEvent {
+  snapshot: ConnectionInfo[] | null;
+  delta: ConnectionDelta | null;
+}
 
 export class RequestsState extends FeatureState {
   readonly key: string = 'requests';
@@ -72,16 +79,16 @@ export class RequestsState extends FeatureState {
   private renderTimer: number = -1;
   private foreground: boolean = true;
   private activePages: number = 0;
-  private listenersAttached: boolean = false;
+  private connAttached: boolean = false;
+  private dnsAttached: boolean = false;
+  private bgConnEvents: BackgroundConnEvent[] = [];
   private session: number = 0;
   private dnsId: number = 0;
   private dnsSegmentVisible: boolean = false;
-  private dnsWanted: boolean = false;
-  private dnsDesiredGen: number = 0;
   private dnsApplied: boolean = false;
   private dnsRemote: boolean = false;
-  private dnsBusy: boolean = false;
-  private dnsDirty: boolean = false;
+  private dnsOpening: boolean = false;
+  private dnsAttempt: number = 0;
   private queryId: number = 0;
   private detailId: number = 0;
   private facets: ConnFacets | null = null;
@@ -161,21 +168,49 @@ export class RequestsState extends FeatureState {
     return this.host !== null && this.foreground && this.activePages > 0;
   }
 
+  /**
+   * Connection deltas stay subscribed while a Requests page is retained, even
+   * in the background, but are buffered raw (bounded) instead of converted
+   * into the full run-log table. DNS remains foreground/visibility gated.
+   */
   private syncListeners(): void {
-    if (!this.isActive()) {
-      this.detachListeners();
+    this.syncConnectionsListener();
+    this.syncDnsListener();
+  }
+
+  private syncConnectionsListener(): void {
+    const host = this.host;
+    if (host === null || this.activePages <= 0) {
+      this.detachConnectionsListener();
+      this.bgConnEvents = [];
       return;
     }
-    if (this.listenersAttached || this.host === null) {
+    if (this.connAttached) {
       return;
     }
-    const host: FeatureHost = this.host;
-    this.listenersAttached = true;
+    this.connAttached = true;
     this.offConnections = host.core.onConnections((snapshot: ConnectionInfo[] | null, delta: ConnectionDelta | null) => {
-      if (this.host === host && this.isActive()) {
+      if (this.host !== host || this.activePages <= 0) {
+        return;
+      }
+      if (this.isActive()) {
         this.onConnections(snapshot, delta);
+      } else {
+        this.bufferBackgroundConnections(snapshot, delta);
       }
     });
+  }
+
+  private syncDnsListener(): void {
+    const host = this.host;
+    if (host === null || !this.isActive()) {
+      this.detachDnsListener();
+      return;
+    }
+    if (this.dnsAttached) {
+      return;
+    }
+    this.dnsAttached = true;
     this.offDns = host.core.onDns((entry: DnsEntry) => {
       if (this.host === host && this.isActive()) {
         this.onDnsEntry(entry);
@@ -183,12 +218,52 @@ export class RequestsState extends FeatureState {
     });
   }
 
-  private detachListeners(): void {
+  private detachConnectionsListener(): void {
     this.offConnections?.();
     this.offConnections = null;
+    this.connAttached = false;
+  }
+
+  private detachDnsListener(): void {
     this.offDns?.();
     this.offDns = null;
-    this.listenersAttached = false;
+    this.dnsAttached = false;
+  }
+
+  private detachListeners(): void {
+    this.detachConnectionsListener();
+    this.detachDnsListener();
+  }
+
+  private bufferBackgroundConnections(snapshot: ConnectionInfo[] | null,
+    delta: ConnectionDelta | null): void {
+    if (snapshot === null && delta === null) {
+      return;
+    }
+    if (this.bgConnEvents.length >= MAX_BG_CONN_EVENTS) {
+      this.bgConnEvents.shift();
+    }
+    this.bgConnEvents.push({ snapshot: snapshot, delta: delta });
+  }
+
+  /** Applies buffered raw background events once on return to foreground. */
+  private flushBackgroundConnections(): void {
+    if (this.bgConnEvents.length === 0) {
+      return;
+    }
+    const pending = this.bgConnEvents;
+    this.bgConnEvents = [];
+    for (const event of pending) {
+      if (event.snapshot !== null) {
+        const snap: ConnectionSnapshot = { connections: event.snapshot };
+        this.records = applyConnSnapshot(this.records, snap);
+      }
+      if (event.delta !== null) {
+        this.records = applyConnDelta(this.records, event.delta);
+      }
+    }
+    this.facets = null;
+    this.totals = null;
   }
 
   /**
@@ -231,6 +306,7 @@ export class RequestsState extends FeatureState {
     if (this.activePages === 0) {
       this.cancelRender();
       this.detachListeners();
+      this.bgConnEvents = [];
       this.refreshDnsWant();
     }
   }
@@ -239,10 +315,7 @@ export class RequestsState extends FeatureState {
     this.lastError = '';
     this.rulesLoaded = false;
     this.syncListeners();
-    this.dnsDesiredGen++;
-    this.dnsApplied = false;
-    this.dnsDirty = true;
-    this.pumpDnsWatch();
+    this.ensureDnsWatchOpen();
   }
 
   onCoreDisconnected(): void {
@@ -256,7 +329,8 @@ export class RequestsState extends FeatureState {
     this.exchangeLoading = false;
     this.bodyLoading = false;
     this.connExchangesLoading = false;
-    this.dnsDesiredGen++;
+    this.dnsAttempt++;
+    this.dnsOpening = false;
     this.dnsApplied = false;
     this.cancelRender();
     this.detachListeners();
@@ -266,6 +340,7 @@ export class RequestsState extends FeatureState {
     this.activePages = 0;
     this.cancelRender();
     this.detachListeners();
+    this.bgConnEvents = [];
     this.dnsSegmentVisible = false;
     this.refreshDnsWant();
     this.onCoreDisconnected();
@@ -279,13 +354,17 @@ export class RequestsState extends FeatureState {
     this.foreground = active;
     if (!active) {
       this.cancelRender();
-      this.detachListeners();
+      this.syncListeners();
     } else if (this.isActive()) {
       this.syncListeners();
+      // Replay raw short-connection history first, then reconcile the active
+      // snapshot from AppStore so closed records survive background hand-over.
+      this.flushBackgroundConnections();
       this.refreshFromStore();
       this.renderNow();
+    } else {
+      this.syncListeners();
     }
-    this.dnsDesiredGen++;
     this.refreshDnsWant();
   }
 
@@ -704,94 +783,80 @@ export class RequestsState extends FeatureState {
   }
 
   private refreshDnsWant(): void {
-    const want = this.dnsDesiredNow();
-    if (want !== this.dnsWanted) {
-      this.dnsWanted = want;
-      this.dnsDesiredGen++;
-      this.dnsDirty = true;
-    }
-    if (!want) {
-      // Actual remote unsubscribe immediately, even while an open RPC is in flight.
+    if (!this.dnsDesiredNow()) {
+      // Invalidate any in-flight open for the old visibility state; its late
+      // reply must be ignored and must not touch a newer subscription.
+      this.dnsAttempt++;
+      this.dnsOpening = false;
       if (this.dnsRemote) {
         this.dnsRemote = false;
         this.dnsApplied = false;
         RequestsApi.unwatchDns();
+      } else {
+        this.dnsApplied = false;
       }
+      return;
     }
-    this.pumpDnsWatch();
+    this.ensureDnsWatchOpen();
   }
 
   /**
-   * Serializes dns.watch open/cancel so a late open reply from an older
-   * foreground/segment/core state can never resurrect the remote stream.
+   * Starts a remote open immediately when wanted. A previous open RPC that is
+   * still pending is superseded by token, never awaited (ConcordCore cancels
+   * the old definition synchronously in subscribe/unwatch), so hide -> show
+   * cannot block for the 30 s open timeout and a late old reply cannot clear
+   * the new subscription.
    */
-  private pumpDnsWatch(): void {
-    if (this.dnsBusy) {
+  private ensureDnsWatchOpen(): void {
+    if (!this.dnsDesiredNow() || this.dnsApplied || this.dnsOpening) {
       return;
     }
-    this.dnsBusy = true;
-    this.dnsDirty = false;
-    const step = async (): Promise<void> => {
-      while (true) {
-        if (!this.dnsDesiredNow()) {
-          if (this.dnsRemote) {
-            this.dnsRemote = false;
-            this.dnsApplied = false;
-            RequestsApi.unwatchDns();
-          } else {
-            this.dnsApplied = false;
-          }
-          return;
+    const host = this.host;
+    if (host === null || !host.core.isConnected()) {
+      return; // onCoreConnected resumes when still wanted
+    }
+    const attempt = ++this.dnsAttempt;
+    this.dnsOpening = true;
+    this.dnsRemote = true;
+    let request: Promise<boolean>;
+    try {
+      request = RequestsApi.watchDns();
+    } catch (err) {
+      this.dnsOpening = false;
+      this.dnsRemote = false;
+      this.dnsApplied = false;
+      RequestsApi.unwatchDns();
+      return;
+    }
+    request.then((ok: boolean) => {
+      if (attempt !== this.dnsAttempt || !this.dnsOpening) {
+        return; // superseded; never touch the newer subscription/state
+      }
+      this.dnsOpening = false;
+      if (!this.dnsDesiredNow() || this.host !== host || !host.core.isConnected()) {
+        if (this.dnsRemote) {
+          this.dnsRemote = false;
+          this.dnsApplied = false;
+          RequestsApi.unwatchDns();
         }
-        if (this.dnsApplied) {
-          return;
-        }
-        const host = this.host;
-        if (host === null || !host.core.isConnected()) {
-          return; // onCoreConnected resumes when still wanted
-        }
-        const gen = this.dnsDesiredGen;
-        this.dnsRemote = true;
-        let ok = false;
-        try {
-          ok = await RequestsApi.watchDns();
-        } catch (err) {
-          ok = false;
-        }
-        const stillDesired = this.dnsDesiredNow();
-        const sameRequest = gen === this.dnsDesiredGen && this.host === host;
-        if (!sameRequest || !stillDesired || !host.core.isConnected()) {
-          if (this.dnsRemote) {
-            this.dnsRemote = false;
-            this.dnsApplied = false;
-            RequestsApi.unwatchDns();
-          }
-          if (this.dnsDirty || (stillDesired && this.host === host && host.core.isConnected())) {
-            // Visibility toggled or the core reconnected while open was in flight.
-            this.dnsDirty = false;
-            continue;
-          }
-          return;
-        }
-        if (ok) {
-          this.dnsApplied = true;
-          return;
-        }
-        // Failed while connected: clear any deferred def so a later reconnect
-        // cannot revive collection for a hidden segment; retry on next trigger.
+        return;
+      }
+      if (ok) {
+        this.dnsApplied = true;
+        return;
+      }
+      this.dnsRemote = false;
+      this.dnsApplied = false;
+      RequestsApi.unwatchDns();
+    }).catch(() => {
+      if (attempt !== this.dnsAttempt || !this.dnsOpening) {
+        return;
+      }
+      this.dnsOpening = false;
+      if (this.dnsRemote) {
         this.dnsRemote = false;
         this.dnsApplied = false;
         RequestsApi.unwatchDns();
-        return;
-      }
-    };
-    step().catch(() => {
-      // best effort; the next trigger reconciles again
-    }).finally(() => {
-      this.dnsBusy = false;
-      if (this.dnsDirty) {
-        this.dnsDirty = false;
-        this.pumpDnsWatch();
       }
     });
   }

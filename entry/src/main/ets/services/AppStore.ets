@@ -474,6 +474,12 @@ export class AppStore {
     this.ownerTimerMs = -1;
   }
 
+  /** True while the session file names an external session that is not attached. */
+  private ownerRecoveringExternal(): boolean {
+    return this.sessionAttemptKey !== '' && this.sessionAttemptKey !== this.stoppedSessionKey &&
+      !this.core.isExternalConnected();
+  }
+
   /** True while a bounded fast reconnect/attach attempt should use the short cadence. */
   private ownerFastRecovery(): boolean {
     if (this.core.getState() === 'connecting' || this.syncPumpRunning) {
@@ -482,9 +488,7 @@ export class AppStore {
     if (this.sessionAttempts > 0 && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
       return true;
     }
-    const recoveringExternal = this.sessionAttemptKey !== '' &&
-      this.sessionAttemptKey !== this.stoppedSessionKey && !this.core.isExternalConnected();
-    return recoveringExternal && this.sessionAttempts < MAX_SESSION_ATTEMPTS;
+    return this.ownerRecoveringExternal() && this.sessionAttempts < MAX_SESSION_ATTEMPTS;
   }
 
   /** Current owner-monitor cadence: foreground takes priority over bounded recovery/backoff. */
@@ -663,6 +667,14 @@ export class AppStore {
       if (read.status === 'error') {
         // A present-but-unreadable/malformed file is not an absent session.
         // Keep any attached external core and its timing intact; retry later.
+        // While recovering an external attachment, persistent read errors
+        // consume the same bounded fast-recovery budget as failed dials.
+        if (this.ownerRecoveringExternal() && this.sessionAttempts < MAX_SESSION_ATTEMPTS) {
+          this.sessionAttempts++;
+          if (this.sessionAttempts >= MAX_SESSION_ATTEMPTS) {
+            this.nextSessionRetry = Date.now() + OWNER_POLL_MS;
+          }
+        }
         if (!this.ownerReadErrorLogged) {
           this.log('syncCoreOwner: session read error (' + read.error + ')');
           this.ownerReadErrorLogged = true;
@@ -795,16 +807,42 @@ export class AppStore {
     this.requestOwnerSync('vpn-start');
   }
 
+  /**
+   * Captures the session identity a stop request targets before awaiting the
+   * extension. Prefer the in-memory attached/dialing session over the file.
+   */
+  captureVpnStopKey(): string {
+    const memory = this.currentVpnSessionKey();
+    if (memory !== '') {
+      return memory;
+    }
+    return CoreSession.key(CoreSession.read(this.filesDir));
+  }
+
+  /** In-memory identity of the session the UI currently owns (no disk read). */
+  private currentVpnSessionKey(): string {
+    if (this.vpnSessionKey !== '') {
+      return this.vpnSessionKey;
+    }
+    if (this.sessionAttemptKey !== '' && this.sessionAttemptKey !== this.stoppedSessionKey &&
+      this.core.isExternalActive()) {
+      return this.sessionAttemptKey;
+    }
+    return '';
+  }
+
   /** VpnManager.stop() calls this right after the extension was asked to stop. */
   onVpnStopRequested(accepted: boolean = true, requestedKey: string = ''): void {
-    // A delayed stop acknowledgement belongs to the old extension only.
-    const currentKey = CoreSession.key(CoreSession.read(this.filesDir));
+    // Compare the identity captured when stop was requested against the
+    // in-memory current session, not the session file: a read error at
+    // acknowledgement time must not close/take over a replacement B.
+    const currentKey = this.currentVpnSessionKey();
     if (requestedKey !== '' && currentKey !== '' && requestedKey !== currentKey) {
       this.requestOwnerSync('session-replaced');
       return;
     }
     this.stopAttachPump('vpn-stop');
-    this.stoppedSessionKey = accepted ? currentKey : '';
+    this.stoppedSessionKey = accepted ? (requestedKey !== '' ? requestedKey : currentKey) : '';
     this.vpnStopEpoch++;
     this.vpnSessionKey = '';
     this.ownerBackoffMs = OWNER_POLL_MS;

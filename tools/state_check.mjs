@@ -176,11 +176,13 @@ assert.equal(requests.records.length, 1, 're-entry resyncs active connections fr
 assert.equal(requests.records[0].id, 'live1');
 assert.equal(renders, countAfterLeave + 1);
 requests.onForegroundChanged(false);
-assert.equal(sinks.conn, undefined);
+assert.equal(typeof sinks.conn, 'function', 'connection listener stays attached to buffer background history');
+assert.equal(sinks.dns, undefined, 'DNS listener detaches in background');
 assert.deepEqual(delays(), []);
 const count = renders;
 requests.onForegroundChanged(true);
 assert.equal(typeof sinks.conn, 'function');
+assert.equal(typeof sinks.dns, 'function');
 assert.equal(renders, count + 1);
 const page = Promise.withResolvers();
 rpc.mitmQuery = () => page.promise;
@@ -199,18 +201,18 @@ assert.equal(requests.dnsQueryResult, null);
 requests.dispose();
 assert.equal(sinks.conn, undefined);
 assert.equal(sinks.dns, undefined);
-assert.equal(released, 6);
+assert.equal(released, 5);
 assert.deepEqual(delays(), []);
 
 // DNS remote watch follows foreground + page + segment visibility, unsubscribes
-// on hide/background/dispose, and fences late async opens.
+// on hide/background/dispose, and fences late async opens without blocking.
 {
   let dnsWatches = 0, dnsUnwatches = 0;
-  let dnsOpenGate = null;
-  let dnsOpenResult = true;
+  const gates = [];
   rpc.watchDns = () => {
     dnsWatches++;
-    return dnsOpenGate ? dnsOpenGate.promise : Promise.resolve(dnsOpenResult);
+    const gate = gates.shift();
+    return gate ? gate.promise : Promise.resolve(true);
   };
   rpc.unwatchDns = () => { dnsUnwatches++; };
   const dnsState = state('RequestsState', 'export const MAX_DNS_ENTRIES');
@@ -218,8 +220,8 @@ assert.deepEqual(delays(), []);
   dnsState.retainPage();
   assert.equal(dnsWatches, 0, 'no DNS watch before the segment is visible');
   dnsState.setDnsSegmentVisible(true);
+  assert.equal(dnsWatches, 1, 'visible DNS segment starts the remote watch immediately');
   await flush();
-  assert.equal(dnsWatches, 1, 'visible DNS segment opens the remote watch');
   assert.equal(dnsState.dnsApplied, true);
   dnsState.setDnsSegmentVisible(false);
   assert.equal(dnsUnwatches, 1, 'leaving the DNS segment unsubscribes remotely');
@@ -233,44 +235,63 @@ assert.deepEqual(delays(), []);
   assert.equal(dnsUnwatches, 2, 'backgrounding unsubscribes the remote DNS watch');
   await flush();
   assert.equal(sinks.dns, undefined);
+  assert.equal(typeof sinks.conn, 'function', 'connection listener stays for background buffering');
   dnsState.onForegroundChanged(true);
   await flush();
   assert.equal(dnsWatches, 3, 'foreground return restores the visible DNS watch');
   assert.equal(dnsState.dnsApplied, true);
+  assert.equal(typeof sinks.dns, 'function');
 
-  // Hide while the open RPC is still pending: the late reply must not stick.
+  // Hide while the open RPC is still pending: the late reply must not stick
+  // and must not issue an extra remote unsubscribe.
   dnsState.setDnsSegmentVisible(false);
   await flush();
   const unwatchesBeforeRace = dnsUnwatches;
   const watchesBeforeRace = dnsWatches;
-  dnsOpenGate = Promise.withResolvers();
+  const pendingOld = Promise.withResolvers();
+  gates.push(pendingOld);
   dnsState.setDnsSegmentVisible(true);
-  await flush();
   assert.equal(dnsWatches, watchesBeforeRace + 1);
   dnsState.setDnsSegmentVisible(false);
   assert.equal(dnsUnwatches, unwatchesBeforeRace + 1, 'hide cancels the in-flight open remotely');
-  dnsOpenGate.resolve(true);
+  pendingOld.resolve(true);
   await flush();
   await flush();
   await flush();
   assert.equal(dnsState.dnsApplied, false, 'late open reply cannot resurrect a hidden watch');
   assert.equal(dnsWatches, watchesBeforeRace + 1, 'no extra open while hidden');
+  assert.equal(dnsUnwatches, unwatchesBeforeRace + 1, 'late old reply does not call unwatch');
 
-  // Rapid hide -> show while pending must open once more for the final state.
-  dnsOpenGate = Promise.withResolvers();
-  const watchesBeforeFlap = dnsWatches;
-  dnsState.setDnsSegmentVisible(true);
-  await flush();
-  assert.equal(dnsWatches, watchesBeforeFlap + 1);
+  // Bug regression: hide -> show while the old open RPC is still pending must
+  // open immediately (not wait up to 30s), and the old late reply must not
+  // cancel or overwrite the new subscription.
   dnsState.setDnsSegmentVisible(false);
+  await flush();
+  const watchesBeforeFlap = dnsWatches;
+  const unwatchesBeforeFlap = dnsUnwatches;
+  const oldGate = Promise.withResolvers();
+  const newGate = Promise.withResolvers();
+  gates.push(oldGate, newGate);
   dnsState.setDnsSegmentVisible(true);
-  dnsOpenGate.resolve(true);
+  assert.equal(dnsWatches, watchesBeforeFlap + 1, 'old open is pending');
+  dnsState.setDnsSegmentVisible(false);
+  assert.equal(dnsUnwatches, unwatchesBeforeFlap + 1);
+  dnsState.setDnsSegmentVisible(true);
+  assert.equal(dnsWatches, watchesBeforeFlap + 2,
+    'hide -> show opens a new watch immediately instead of waiting for the old RPC');
+  newGate.resolve(true);
+  await flush();
+  await flush();
+  assert.equal(dnsState.dnsApplied, true, 'new watch active');
+  const watchesAfterNew = dnsWatches;
+  const unwatchesAfterNew = dnsUnwatches;
+  oldGate.resolve(true);
   await flush();
   await flush();
   await flush();
-  assert.equal(dnsWatches, watchesBeforeFlap + 2, 'final visible state reopens after stale reply');
-  assert.equal(dnsState.dnsApplied, true);
-  dnsOpenGate = null;
+  assert.equal(dnsWatches, watchesAfterNew, 'late old reply does not start another open');
+  assert.equal(dnsUnwatches, unwatchesAfterNew, 'late old reply does not unsubscribe the new watch');
+  assert.equal(dnsState.dnsApplied, true, 'late old reply leaves the new subscription applied');
 
   // Core disconnect clears applied; reconnect reopens when still wanted;
   // hiding while disconnected removes the deferred definition.
@@ -278,9 +299,9 @@ assert.deepEqual(delays(), []);
   dnsState.onCoreDisconnected();
   assert.equal(dnsState.dnsApplied, false);
   dnsState.onCoreConnected();
+  assert.equal(dnsWatches, watchesBeforeReconnect + 1);
   await flush();
-  assert.equal(dnsWatches, watchesBeforeReconnect + 1, 'reconnect restores a still-visible DNS watch');
-  assert.equal(dnsState.dnsApplied, true);
+  assert.equal(dnsState.dnsApplied, true, 'reconnect restores a still-visible DNS watch');
   dnsState.onCoreDisconnected();
   dnsState.setDnsSegmentVisible(false);
   const unwatchesAfterDisconnectHide = dnsUnwatches;
@@ -294,19 +315,20 @@ assert.deepEqual(delays(), []);
   // Dispose during an in-flight open must also end unsubscribed.
   dnsState.setDnsSegmentVisible(false);
   await flush();
-  dnsOpenGate = Promise.withResolvers();
+  const disposeGate = Promise.withResolvers();
+  gates.push(disposeGate);
   dnsState.setDnsSegmentVisible(true);
-  await flush();
   assert.equal(dnsState.dnsRemote, true, 'open request is in flight before dispose');
   const unwatchesBeforeDispose = dnsUnwatches;
   dnsState.dispose();
-  dnsOpenGate.resolve(true);
+  assert.equal(dnsState.dnsRemote, false);
+  assert.ok(dnsUnwatches > unwatchesBeforeDispose, 'dispose unsubscribes the remote DNS watch');
+  disposeGate.resolve(true);
   await flush();
   await flush();
   assert.equal(sinks.dns, undefined);
   assert.equal(dnsState.dnsApplied, false);
-  assert.ok(dnsUnwatches > unwatchesBeforeDispose, 'dispose unsubscribes the remote DNS watch');
-  dnsOpenGate = null;
+  assert.equal(dnsUnwatches > unwatchesBeforeDispose, true);
   dnsState.releasePage();
 }
 

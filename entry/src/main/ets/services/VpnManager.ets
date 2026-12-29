@@ -4,7 +4,6 @@
 import { vpnExtension } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
 import { ConcordCore } from './ConcordCore';
-import { CoreSession } from './CoreSession';
 import { AppStore } from './AppStore';
 
 export const BUNDLE_NAME: string = 'com.flclash.harmony';
@@ -33,7 +32,9 @@ export class VpnManager {
 
   static async stop(): Promise<void> {
     const store = AppStore.get();
-    const key = CoreSession.key(CoreSession.read(store.filesDir));
+    // Capture the target session identity before awaiting the extension; a
+    // later disk read error must not make a replacement session look like it.
+    const key = store.captureVpnStopKey();
     let accepted = false;
     try {
       await vpnExtension.stopVpnExtensionAbility(VpnManager.want());

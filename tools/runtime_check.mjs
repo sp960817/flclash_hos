@@ -66,7 +66,9 @@ async function fireInterval() {
 }
 const models = readFileSync(new URL('../entry/src/main/ets/services/models/CoreModels.ets', import.meta.url), 'utf8');
 Object.assign(env, await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(models)).toString('base64')));
-const { applyConnDelta, applyConnSnapshot } = load('models/RequestsModels', '({applyConnDelta,applyConnSnapshot})');
+const reqModels = load('models/RequestsModels',
+  '({applyConnDelta, applyConnSnapshot, buildConnFacets, cloneConnFilter, connTotals, emptyConnFilter, emptyMitmFilter, filterConnRecords, parseConnPresets, serializeConnPresets, MAX_CONN_PRESETS})');
+const { applyConnDelta, applyConnSnapshot } = reqModels;
 env.JsonRpcClient = load('JsonRpc', 'JsonRpcClient');
 env.ConcordCore = load('ConcordCore', 'ConcordCore');
 const Store = load('AppStore', 'AppStore');
@@ -162,6 +164,76 @@ offConnNotice();
 store.stopOwnerMonitor();
 assert.equal(stops, 1);
 assert.equal(intervals.size, 0);
+
+// Real RequestsState: background short connection (9 open+close, 11 kept) is
+// buffered raw (bounded) and appears after returning to foreground, without
+// an extra persistent test listener masking the real state.
+{
+  env.FeatureState = class {};
+  env.RequestsApi = { watchDns: async () => false, unwatchDns: noop };
+  env.AppStore = Store;
+  Object.assign(env, reqModels);
+  const RequestsStateClass = load('state/RequestsState', 'RequestsState');
+  const histCore = new env.ConcordCore();
+  histCore.state = 'connected';
+  histCore.sessionReady = true;
+  let hsub = 0;
+  histCore.rpc = {
+    connected: true, notify: noop,
+    callWithId(method, params) {
+      const answer = { sub: ++hsub };
+      if (method === 'connection.watch') {
+        answer.snapshot = { connections: [{ id: 7 }] };
+      }
+      return { id: hsub, promise: Promise.resolve(answer) };
+    }
+  };
+  const histStore = new Store();
+  histStore.core = histCore;
+  histStore.initDone = true;
+  histStore.filesDir = '/dir';
+  histStore.coreState = 'connected';
+  histStore.wireCoreSinks();
+  const prevInstance = Store.instance;
+  Store.instance = histStore;
+  const hist = new RequestsStateClass();
+  histStore.registerFeature(hist);
+  hist.retainPage();
+  await histCore.watchConnections(false);
+  const subId = histCore.watchDefs.get('connections').sub;
+  assert.deepEqual([...hist.records.map(r => r.info.id)], ['7']);
+  histStore.setUiForeground(false);
+  assert.equal(hist.connAttached, true, 'connection listener stays attached to buffer raw background deltas');
+  assert.equal(hist.dnsAttached, false, 'DNS listener remains foreground-gated');
+  histCore.onWatchEvent({ sub: subId, seq: 1, data: [{ opened: [{ id: 9 }] }] });
+  histCore.onWatchEvent({ sub: subId, seq: 2, data: [{ closed: [9] }] });
+  histCore.onWatchEvent({ sub: subId, seq: 3, data: [{ opened: [{ id: 11, upload: 5 }] }] });
+  assert.deepEqual([...hist.records.map(r => r.info.id)], ['7'],
+    'background deltas are buffered raw, not converted into the run-log table');
+  assert.equal(hist.bgConnEvents.length, 3, 'background raw events retained');
+  assert.equal(histStore.connectionInfos.some(info => info.id === '11'), true,
+    'AppStore raw connection book still tracks active 11');
+  histStore.setUiForeground(true);
+  await tick();
+  const byId = {};
+  for (const rec of hist.records) byId[rec.info.id] = rec;
+  assert.equal(byId['7'].status, 'active', '7 remains active');
+  assert.equal(byId['11'].status, 'active', '11 remains active');
+  assert.equal(byId['9'].status, 'closed', 'short connection 9 history survives background');
+  assert.equal(hist.bgConnEvents.length, 0, 'background buffer flushed on foreground');
+  // Background buffering stays bounded.
+  histStore.setUiForeground(false);
+  for (let i = 0; i < 300; i++) {
+    histCore.onWatchEvent({ sub: subId, seq: 4 + i, data: [{ opened: [{ id: 100 + i }] }, { closed: [100 + i] }] });
+  }
+  assert.equal(hist.bgConnEvents.length, 256, 'background connection buffer is bounded');
+  histStore.setUiForeground(true);
+  await tick();
+  assert.ok(hist.records.length <= 1000);
+  hist.dispose();
+  histStore.stopOwnerMonitor();
+  Store.instance = prevInstance;
+}
 
 let registered, released = 0;
 env.connection = { createNetConnection: () => ({
@@ -356,7 +428,94 @@ assert.equal(released, 1);
   assert.ok(intervalMs()[0] >= 4000, 'fast recovery is bounded then backed off');
   bgStore.stopOwnerMonitor();
   assert.equal(intervals.size, 0);
+
+  // Persistent session read errors during recovery must consume the bounded
+  // fast-recovery budget instead of leaving the background poll at 2s forever.
+  const savedCoreSession = env.CoreSession;
+  env.CoreSession = {
+    inspect: () => ({ status: 'error', info: null, error: 'io' }),
+    read: () => null,
+    key: () => '',
+    socketPath: () => '/dir/concord.sock'
+  };
+  const errCore = {
+    getState() { return 'disconnected'; },
+    isConnected() { return false; },
+    isExternalConnected() { return false; },
+    isExternalActive() { return false; },
+    isLocalActive() { return false; },
+    isLocalRetired() { return true; },
+    connectExternal: async () => false,
+    closeExternal: noop,
+    unwatch: noop,
+    watchConnectionCounters: async () => false,
+    watchTraffic: async () => false
+  };
+  const errStore = new Store();
+  errStore.core = errCore;
+  errStore.initDone = true;
+  errStore.filesDir = '/dir';
+  errStore.sessionAttemptKey = 'recovering';
+  errStore.stoppedSessionKey = '';
+  errStore.setUiForeground(false);
+  assert.deepEqual(intervalMs(), [2000], 'recovery starts with fast ticks');
+  let firstBackoffRound = -1;
+  for (let round = 1; round <= 20; round++) {
+    assert.equal(await fireInterval(), true);
+    if (firstBackoffRound < 0 && intervalMs()[0] > 2000) {
+      firstBackoffRound = round;
+    }
+  }
+  assert.equal(firstBackoffRound, 5, 'persistent read errors stop fast ticks after MAX_SESSION_ATTEMPTS');
+  assert.equal(intervalMs()[0], 60000, 'background backs off to the cap under persistent read errors');
+  assert.equal(errStore.sessionAttempts, 5, 'recovery attempt budget stays bounded');
+  errStore.stopOwnerMonitor();
+  assert.equal(intervals.size, 0);
+  if (savedCoreSession === undefined) {
+    delete env.CoreSession;
+  } else {
+    env.CoreSession = savedCoreSession;
+  }
   env.fs.createWatcher = savedCreateWatcher;
+}
+
+// Real ConcordCore stream behavior relied on by the DNS reconcile: calling
+// watchDns while an older open is pending cancels/replaces the old definition
+// synchronously; a late old reply returns false and cannot disturb the new sub.
+{
+  const dnsCore = new env.ConcordCore();
+  dnsCore.state = 'connected';
+  dnsCore.sessionReady = true;
+  const requests = [];
+  const notes = [];
+  let rid = 0;
+  dnsCore.rpc = {
+    connected: true,
+    notify: (method, params) => { notes.push({ method, params }); },
+    callWithId: (method, params) => {
+      const gate = Promise.withResolvers();
+      const id = ++rid;
+      requests.push({ id, method, gate });
+      return { id, promise: gate.promise };
+    }
+  };
+  const pOld = dnsCore.watchDns();
+  assert.equal(requests.length, 1);
+  const oldId = requests[0].id;
+  dnsCore.unwatch('dns');
+  assert.equal(notes.filter(n => n.method === '$/cancel' && n.params && n.params.id === oldId).length, 1,
+    'unwatch cancels the pending open request');
+  const pNew = dnsCore.watchDns();
+  assert.equal(requests.length, 2);
+  const newRequest = requests[1];
+  newRequest.gate.resolve({ sub: 77 });
+  assert.equal(await pNew, true);
+  assert.equal(dnsCore.bySub.has(77), true);
+  requests[0].gate.resolve({ sub: 66 });
+  assert.equal(await pOld, false, 'late old open returns false after its definition was replaced');
+  assert.equal(dnsCore.bySub.has(77), true, 'new subscription stays active after late old reply');
+  assert.equal(dnsCore.bySub.has(66), false, 'late old reply cannot register its sub');
+  assert.equal(notes.filter(n => n.method === '$/cancel').length, 1, 'no cancel targeting the new request');
 }
 
 const extension = new Store();
@@ -437,6 +596,9 @@ let keepTimerId = 0;
 const keepTimers = new Map();
 let keepLocRequest = null;
 let keepListener = null;
+let keepStartContext = null;
+let keepStopContext = null;
+let keepEnabledPref = false;
 const keepStore = {
   vpnActive: true,
   coreOwner: 'extension',
@@ -455,7 +617,7 @@ const keepContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityI
 const keepSandbox = {
   AppStorage: { setOrCreate: (k, v) => { keepStorage[k] = v; } },
   AppStore: { get: () => keepStore },
-  SettingsStore: { get: () => ({ getBoolean: () => false, setBoolean: (_k, v) => keepSettingsWrites.push(v) }) },
+  SettingsStore: { get: () => ({ getBoolean: () => keepEnabledPref, setBoolean: (_k, v) => keepSettingsWrites.push(v) }) },
   abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
   wantAgent: { getWantAgent: () => { wantCalls++; return keepWantGate; }, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
   backgroundTaskManager: {
@@ -464,8 +626,12 @@ const keepSandbox = {
     BackgroundTaskSubmode: { SUBMODE_NORMAL_NOTIFICATION: 1 },
     on: () => keepCalls.push('cancelOn'),
     off: () => keepCalls.push('cancelOff'),
-    startBackgroundRunning: () => { keepCalls.push('start'); return keepStartGate.promise; },
-    stopBackgroundRunning: (_ctx, id) => { keepCalls.push('stop:' + (id === undefined ? 'ctx' : id)); return Promise.resolve(); }
+    startBackgroundRunning: (ctx) => { keepCalls.push('start'); keepStartContext = ctx; return keepStartGate.promise; },
+    stopBackgroundRunning: (ctx, id) => {
+      keepCalls.push('stop:' + (id === undefined ? 'ctx' : id));
+      keepStopContext = ctx;
+      return Promise.resolve();
+    }
   },
   geoLocationManager: {
     isLocationEnabled: () => true,
@@ -737,4 +903,54 @@ await tick();
 assert.equal(keepTimers.size, 0, 'toggle off clears grace');
 assert.equal(keep.task, undefined);
 assert.deepEqual(keepCalls.slice(-3), ['locOff', 'cancelOff', 'stop:23']);
-console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive grace/stop/replacement');
+
+// Synchronous destroy + bind(new context): the old task is owned by the old
+// context and must be released before the new context can acquire per
+// foreground rules (background never auto-acquires).
+{
+  keepCalls.length = 0;
+  keepTimers.clear();
+  keepEnabledPref = false;
+  keepStartContext = null;
+  keepStopContext = null;
+  Object.assign(keepStore, { vpnActive: true, coreOwner: 'extension', vpnStopEpoch: 0, vpnSessionKey: 'F' });
+  keepWantGate = Promise.resolve(51);
+  const oldContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' }, tag: 'old' };
+  const newContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' }, tag: 'new' };
+  keep.bind(oldContext);
+  keep.setForeground(true);
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 30 }) };
+  await keep.toggle(true);
+  await tick();
+  await tick();
+  assert.equal(keep.task, 30);
+  assert.equal(keep.owner, oldContext);
+  assert.equal(keepStartContext, oldContext);
+  // Rebind reads the persisted preference as true (toggle enabled it).
+  keepEnabledPref = true;
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 31 }) };
+  keep.destroy();
+  keep.bind(newContext);
+  assert.equal(keep.context, newContext);
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(keep.task, undefined, 'old-context task must be released after synchronous rebind');
+  assert.equal(keep.owner, undefined, 'no mismatched owner remains');
+  assert.equal(keepStopContext, oldContext, 'old task stopped with its owning context');
+  assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:30'],
+    'no new task is requested while backgrounded');
+  assert.equal(keep.foreground, false);
+  keep.setForeground(true);
+  await tick();
+  await tick();
+  assert.equal(keep.task, 31, 'new context acquires a task in foreground');
+  assert.equal(keep.owner, newContext);
+  assert.equal(keepStartContext, newContext, 'new task requested with the new context');
+  assert.deepEqual(keepCalls.slice(6), ['cancelOn', 'locOn', 'start']);
+  keep.destroy();
+  await tick();
+  await tick();
+  keepEnabledPref = false;
+}
+console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive grace/stop/replacement/rebind');

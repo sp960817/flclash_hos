@@ -35,7 +35,13 @@ class LocationKeepAlive {
   };
 
   bind(context: common.UIAbilityContext): void {
+    const previousContext = this.context;
     this.context = context;
+    if (previousContext !== context) {
+      // A task acquired for an earlier context must not be reused or kept in
+      // grace after rebinding; sync() releases it via its recorded owner.
+      this.clearGrace();
+    }
     this.enabled = SettingsStore.get().getBoolean(PREF, false);
     AppStorage.setOrCreate('locationKeepAlive', this.enabled);
     AppStorage.setOrCreate('locationKeepAliveStatus', '');
@@ -63,6 +69,9 @@ class LocationKeepAlive {
     };
     this.unsubscribe = store.subscribe(update, ['core']);
     update();
+    if (previousContext !== context) {
+      this.sync();
+    }
   }
 
   setForeground(value: boolean): void {
@@ -185,6 +194,13 @@ class LocationKeepAlive {
         await this.stop();
         return;
       }
+      if (this.task !== undefined && this.owner !== context) {
+        // Synchronous destroy + bind(new context) (or a context swap) leaves
+        // the old task owned by the previous context: release it first, then
+        // apply foreground rules to the new context.
+        this.clearGrace();
+        await this.stop();
+      }
       if (!this.vpn) {
         // Short control drop or session replacement: retain an acquired task
         // for a bounded grace period; never request a new one in background.
@@ -267,12 +283,17 @@ class LocationKeepAlive {
 
   private async stop(): Promise<void> {
     this.clearGrace();
-    if (this.task === undefined || !this.owner) {
+    if (this.task === undefined) {
       return;
     }
+    const owner = this.owner;
     this.unsubscribeLocation();
     try {
-      await backgroundTaskManager.stopBackgroundRunning(this.owner, this.task);
+      if (owner !== undefined) {
+        await backgroundTaskManager.stopBackgroundRunning(owner, this.task);
+      } else if (this.context !== undefined) {
+        await backgroundTaskManager.stopBackgroundRunning(this.context, this.task);
+      }
     } finally {
       this.task = undefined;
       this.owner = undefined;

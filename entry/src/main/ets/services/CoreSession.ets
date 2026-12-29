@@ -151,16 +151,16 @@ export class CoreSession {
     }
     try {
       const parsed = JSON.parse(text) as Record<string, Object>;
-      if (parsed === null || parsed === undefined) {
+      if (parsed === null || parsed === undefined || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return { status: 'error', info: null, error: 'invalid session payload' };
       }
       const socketRaw = parsed['socket'];
       const tokenRaw = parsed['token'];
-      if (socketRaw === undefined || tokenRaw === undefined || socketRaw === null || tokenRaw === null) {
-        return { status: 'error', info: null, error: 'missing session fields' };
+      if (typeof socketRaw !== 'string' || typeof tokenRaw !== 'string') {
+        return { status: 'error', info: null, error: 'invalid session field types' };
       }
-      const socketPath = String(socketRaw);
-      const token = String(tokenRaw);
+      const socketPath = socketRaw as string;
+      const token = tokenRaw as string;
       if (socketPath === '' || token === '') {
         return { status: 'error', info: null, error: 'empty session fields' };
       }

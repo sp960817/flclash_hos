@@ -170,11 +170,16 @@ const Manager = load('services/VpnManager', 'VpnManager');
 const stopping = Manager.stop();
 token = 'replacement';
 await store.syncCoreOwner();
+const savedInspectAtAck = kit.CoreSession.inspect;
+kit.CoreSession.inspect = () => ({ status: 'error', info: null, error: 'io' });
 stop.resolve();
 await stopping;
-assert.equal(store.vpnActive, true, 'late stop acknowledgement cannot retire a replacement');
+kit.CoreSession.inspect = savedInspectAtAck;
+assert.equal(store.vpnActive, true, 'late stop acknowledgement with read error cannot retire a replacement');
 assert.equal(store.vpnStopEpoch, 1, 'stale stop acknowledgement cannot bump the stop epoch');
 assert.equal(store.vpnSessionKey, 'replacement', 'stale stop keeps the replacement session key');
+assert.equal(core.external, true, 'replacement external connection stays attached');
+assert.equal(store.coreOwner, 'extension');
 core.set('disconnected');
 assert.equal(store.coreOwner, 'none');
 assert.equal(store.vpnSessionKey, '', 'disconnect clears the attached session key');
@@ -497,6 +502,19 @@ files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/co
 assert.equal(CS.inspect(sdir).status, 'error', 'missing token is a read error');
 files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '', token: 'x' }));
 assert.equal(CS.inspect(sdir).status, 'error', 'empty socket is a read error');
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: {}, token: 42 }));
+assert.equal(CS.inspect(sdir).status, 'error', 'non-string socket/token are rejected');
+assert.equal(CS.read(sdir), null);
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/concord.sock', token: 42 }));
+assert.equal(CS.inspect(sdir).status, 'error', 'numeric token is rejected');
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: {}, token: 'abc' }));
+assert.equal(CS.inspect(sdir).status, 'error', 'object socket is rejected');
+files.set('/sandbox/concord-session.json', JSON.stringify({ socket: '/sandbox/concord.sock', token: ['abc'] }));
+assert.equal(CS.inspect(sdir).status, 'error', 'array token is rejected');
+files.set('/sandbox/concord-session.json', '[]');
+assert.equal(CS.inspect(sdir).status, 'error', 'array payload is rejected');
+files.set('/sandbox/concord-session.json', '42');
+assert.equal(CS.inspect(sdir).status, 'error', 'primitive payload is rejected');
 
 // A session replacement between validation and timing must not leak the new
 // session's start into the old connection: one snapshot serves both.
