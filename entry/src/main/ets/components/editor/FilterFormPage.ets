@@ -26,7 +26,7 @@ import { ActionButton } from '../common/ActionButton';
 import { Card } from '../common/Card';
 import { SectionHeader } from '../common/SectionHeader';
 import { EmptyState } from '../common/EmptyState';
-import { Glyph } from '../common/Glyph';
+import { FormIconButton } from '../form/FormIconButton';
 
 @Component
 export struct FilterFormPage {
@@ -187,10 +187,9 @@ export struct FilterFormPage {
   @Builder
   errorBanner() {
     Row({ space: 8 }) {
-      Text('!')
-        .fontSize(this.theme.scaled(14))
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.theme.colors.error)
+      SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+        .fontSize(20)
+        .fontColor([this.theme.colors.error])
       Text(this.errorMsg)
         .fontSize(this.theme.scaled(14))
         .fontColor(this.theme.colors.error)
@@ -235,7 +234,7 @@ export struct FilterFormPage {
     Row({ space: 8 }) {
       Blank()
       if (actionLabel !== '') {
-        Text(actionLabel)
+        Button(actionLabel)
           .fontSize(this.theme.scaled(13))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.theme.colors.primary)
@@ -257,7 +256,7 @@ export struct FilterFormPage {
     Column() {
       if (!this.loaded) {
         Column() {
-          Glyph({ icon: $r('app.media.ic_settings'), iconSize: 40, tint: this.theme.colors.outline })
+          SymbolGlyph($r('sys.symbol.gearshape')).fontSize(40).fontColor([this.theme.colors.outline])
           Text(Strings.t(K.editorUnavailable))
             .fontSize(this.theme.scaled(15))
             .fontColor(this.theme.colors.onSurfaceVariant)
@@ -451,38 +450,17 @@ export struct FilterFormPage {
                           this.startEdit(index);
                         })
 
-                        Row() {
-                          Glyph({
-                            icon: $r('app.media.ic_edit'),
-                            iconSize: 18,
-                            tint: this.theme.colors.primary
-                          })
-                        }
-                        .width(32)
-                        .height(32)
-                        .justifyContent(FlexAlign.Center)
-                        .borderRadius(16)
-                        .accessibilityText(Strings.t(K.edit))
-                        .bindTips(Strings.t(K.edit))
-                        .onClick(() => {
-                          this.startEdit(index);
+                        FormIconButton({
+                          symbol: $r('sys.symbol.square_and_pencil'),
+                          label: Strings.t(K.edit),
+                          onTap: () => this.startEdit(index)
                         })
 
-                        Row() {
-                          Glyph({
-                            icon: $r('app.media.ic_delete'),
-                            iconSize: 18,
-                            tint: this.theme.colors.error
-                          })
-                        }
-                        .width(32)
-                        .height(32)
-                        .justifyContent(FlexAlign.Center)
-                        .borderRadius(16)
-                        .accessibilityText(Strings.t(K.delete))
-                        .bindTips(Strings.t(K.delete))
-                        .onClick(() => {
-                          this.deleteFilter(index);
+                        FormIconButton({
+                          symbol: $r('sys.symbol.trash'),
+                          label: Strings.t(K.delete),
+                          destructive: true,
+                          onTap: () => this.deleteFilter(index)
                         })
                       }
                       .width('100%')

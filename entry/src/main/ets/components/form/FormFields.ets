@@ -24,7 +24,7 @@ import { ListRow } from '../common/ListRow';
 import { SegmentedControl } from '../common/SegmentedControl';
 import { BottomSheet } from '../common/Sheet';
 import { ActionButton } from '../common/ActionButton';
-import { Glyph } from '../common/Glyph';
+import { FormIconButton } from './FormIconButton';
 
 @Component
 export struct FormFields {
@@ -484,7 +484,7 @@ export struct FormFields {
             .lineHeight(this.theme.scaled(ThemeType.LINE_BODY))
             .layoutWeight(1)
           if (opt.value === this.sheetField.choice) {
-            Glyph({ icon: $r('app.media.ic_check'), iconSize: 20, tint: this.theme.colors.primary })
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(20).fontColor([this.theme.colors.primary])
           }
         }
         .width('100%')
@@ -519,25 +519,16 @@ export struct FormFields {
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Row() {
-            Glyph({ icon: $r('app.media.ic_edit'), iconSize: 18, tint: this.theme.colors.onSurfaceVariant })
-          }
-          .width(36)
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(18)
-          .onClick(() => {
-            this.listEdit(index);
+          FormIconButton({
+            symbol: $r('sys.symbol.square_and_pencil'),
+            label: Strings.t(K.edit),
+            onTap: () => this.listEdit(index)
           })
-          Row() {
-            Glyph({ icon: $r('app.media.ic_delete'), iconSize: 18, tint: this.theme.colors.error })
-          }
-          .width(36)
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(18)
-          .onClick(() => {
-            this.listDelete(index);
+          FormIconButton({
+            symbol: $r('sys.symbol.trash'),
+            label: Strings.t(K.delete),
+            destructive: true,
+            onTap: () => this.listDelete(index)
           })
         }
         .width('100%')
@@ -624,25 +615,16 @@ export struct FormFields {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          Row() {
-            Glyph({ icon: $r('app.media.ic_edit'), iconSize: 18, tint: this.theme.colors.onSurfaceVariant })
-          }
-          .width(36)
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(18)
-          .onClick(() => {
-            this.mapEdit(index);
+          FormIconButton({
+            symbol: $r('sys.symbol.square_and_pencil'),
+            label: Strings.t(K.edit),
+            onTap: () => this.mapEdit(index)
           })
-          Row() {
-            Glyph({ icon: $r('app.media.ic_delete'), iconSize: 18, tint: this.theme.colors.error })
-          }
-          .width(36)
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(18)
-          .onClick(() => {
-            this.mapDelete(index);
+          FormIconButton({
+            symbol: $r('sys.symbol.trash'),
+            label: Strings.t(K.delete),
+            destructive: true,
+            onTap: () => this.mapDelete(index)
           })
         }
         .width('100%')

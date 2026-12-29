@@ -21,6 +21,7 @@
  * plain text list; custom proxies added from links keep their decoded fields.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
+import { FormIconButton } from '../form/FormIconButton';
 import { K, Strings } from '../../services/Strings';
 import {
   CustomDialerDef,
@@ -39,7 +40,6 @@ import { GroupIcon } from '../proxies/GroupIcon';
 import { GroupIconPicker } from './GroupIconPicker';
 import { Card } from '../common/Card';
 import { ActionButton } from '../common/ActionButton';
-import { Glyph } from '../common/Glyph';
 import { RuleEditor } from '../editor/RuleFormPage';
 import { PROFILE_CARD_RADIUS, PROFILE_INPUT_RADIUS } from '../profiles/ProfileTheme';
 
@@ -822,7 +822,8 @@ export struct CustomProfilePage {
       Scroll() {
         Row({ space: 8 }) {
           ForEach(options, (opt: string) => {
-            Text(opt === '' ? 'none' : opt)
+            Button(opt === '' ? Strings.t(K.none) : opt)
+              .accessibilitySelected(opt === selected)
               .fontSize(this.theme.scaled(13))
               .fontWeight(FontWeight.Medium)
               .fontColor(opt === selected ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
@@ -834,7 +835,7 @@ export struct CustomProfilePage {
               .onClick(() => {
                 onPick(opt);
               })
-          }, (opt: string) => opt === '' ? '__none__' : opt)
+          }, (opt: string) => opt + (opt === selected ? ':1' : ':0'))
         }
       }
       .scrollable(ScrollDirection.Horizontal)
@@ -857,11 +858,14 @@ export struct CustomProfilePage {
         Column({ space: 4 }) {
           ForEach(options, (opt: string) => {
             Row({ space: 10 }) {
-              Text(selected.indexOf(opt) >= 0 ? '✓' : '·')
-                .fontSize(this.theme.scaled(14))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(selected.indexOf(opt) >= 0 ? this.theme.colors.primary : this.theme.colors.outline)
-                .width(18)
+              Checkbox()
+                .select(selected.indexOf(opt) >= 0)
+                .selectedColor(this.theme.colors.primary)
+                .width(20)
+                .height(20)
+                .hitTestBehavior(HitTestMode.None)
+                .focusable(false)
+                .accessibilityLevel('no')
               Text(opt)
                 .fontSize(this.theme.scaled(14))
                 .fontColor(this.theme.colors.onSurface)
@@ -873,10 +877,12 @@ export struct CustomProfilePage {
             .borderRadius(10)
             .backgroundColor(selected.indexOf(opt) >= 0 ? this.theme.colors.primaryContainer
               : this.theme.colors.surfaceContainer)
+            .accessibilityGroup(true)
+            .accessibilitySelected(selected.indexOf(opt) >= 0)
             .onClick(() => {
               onToggle(opt);
             })
-          }, (opt: string) => opt)
+          }, (opt: string) => opt + (selected.indexOf(opt) >= 0 ? ':1' : ':0'))
         }
         .width('100%')
       }
@@ -908,7 +914,7 @@ export struct CustomProfilePage {
 
   @Builder
   stepChip(key: string, label: string) {
-    Text(label)
+    Button(label)
       .fontSize(this.theme.scaled(13))
       .fontWeight(this.step === key ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.step === key ? this.theme.colors.onPrimary : this.theme.colors.onSurfaceVariant)
@@ -946,13 +952,14 @@ export struct CustomProfilePage {
   @Builder
   subHeader(title: string, onBack: () => void) {
     Row({ space: 4 }) {
-      Row() {
-        Glyph({ icon: $r('app.media.ic_arrow_back'), iconSize: 24, tint: this.theme.colors.onSurface })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.chevron_backward')).fontSize(24).fontColor([this.theme.colors.onSurface])
       }
       .width(44)
       .height(44)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(22)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText(Strings.t(K.close))
       .onClick(() => {
         onBack();
       })
@@ -1185,7 +1192,7 @@ export struct CustomProfilePage {
                   .fontFamily(this.theme.fontFamily)
                   .layoutWeight(1)
                 GroupIcon({ src: this.gIcon, groupName: this.gName, boxSize: 36 })
-                Glyph({ icon: $r('app.media.ic_chevron_right'), iconSize: 20, tint: this.theme.colors.outline })
+                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(20).fontColor([this.theme.colors.outline])
               }
               .width('100%')
               .height(48)
@@ -1556,15 +1563,12 @@ export struct CustomProfilePage {
             .onClick(() => {
               this.startEditProxy(i);
             })
-            Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-              .padding(8)
-              .onClick(() => {
-                this.deleteProxy(i);
-              })
+            FormIconButton({
+              symbol: $r('sys.symbol.trash'),
+              label: Strings.t(K.delete),
+              destructive: true,
+              onTap: () => this.deleteProxy(i)
+            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
@@ -1576,7 +1580,7 @@ export struct CustomProfilePage {
 
   @Builder
   stepAction(label: string, onTap: () => void) {
-    Text(label)
+    Button(label)
       .fontSize(this.theme.scaled(13))
       .fontWeight(FontWeight.Medium)
       .fontColor(this.theme.colors.primary)
@@ -1636,15 +1640,12 @@ export struct CustomProfilePage {
             .onClick(() => {
               this.startEditGroup(i);
             })
-            Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-              .padding(8)
-              .onClick(() => {
-                this.deleteGroup(i);
-              })
+            FormIconButton({
+              symbol: $r('sys.symbol.trash'),
+              label: Strings.t(K.delete),
+              destructive: true,
+              onTap: () => this.deleteGroup(i)
+            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
@@ -1685,15 +1686,12 @@ export struct CustomProfilePage {
               .onClick(() => {
                 this.startEditRule(i);
               })
-            Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-              .padding(8)
-              .onClick(() => {
-                this.deleteRule(i);
-              })
+            FormIconButton({
+              symbol: $r('sys.symbol.trash'),
+              label: Strings.t(K.delete),
+              destructive: true,
+              onTap: () => this.deleteRule(i)
+            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
@@ -1749,15 +1747,12 @@ export struct CustomProfilePage {
             .onClick(() => {
               this.startEditProvider(kind, i);
             })
-            Text(Strings.t(K.delete))
-              .fontSize(this.theme.scaled(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.error)
-              .fontFamily(this.theme.fontFamily)
-              .padding(8)
-              .onClick(() => {
-                this.deleteProvider(kind, i);
-              })
+            FormIconButton({
+              symbol: $r('sys.symbol.trash'),
+              label: Strings.t(K.delete),
+              destructive: true,
+              onTap: () => this.deleteProvider(kind, i)
+            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)

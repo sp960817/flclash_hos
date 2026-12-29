@@ -37,7 +37,7 @@ import { overrideFormField, overrideSpecTitle, overrideSpecHint, overrideValueOf
 import { Ws2Nav } from './Ws2Nav';
 import { BottomSheet } from '../common/Sheet';
 import { AppDialog } from '../common/Dialog';
-import { Glyph } from '../common/Glyph';
+import { FormIconButton } from '../form/FormIconButton';
 import { SettingsSection, SettingsDivider, SettingsToggleRow, SettingsLinkRow, SettingsOptionRow,
   SettingsActionRow, SettingsCheckRow, withAlpha } from './SettingsKit';
 
@@ -638,15 +638,10 @@ export struct GeneralPage {
 
   @Builder
   removeOverrideButton(spec: OverrideKeySpec) {
-    Row() {
-      Glyph({ icon: $r('app.media.ic_close'), iconSize: 20, tint: this.theme.colors.onSurfaceVariant })
-    }
-    .width(36)
-    .height(36)
-    .justifyContent(FlexAlign.Center)
-    .borderRadius(18)
-    .onClick(() => {
-      this.toggleOverride(spec);
+    FormIconButton({
+      symbol: $r('sys.symbol.xmark'),
+      label: Strings.t(K.remove),
+      onTap: () => this.toggleOverride(spec)
     })
   }
 
