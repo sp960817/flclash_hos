@@ -523,15 +523,17 @@ export struct ThemePage {
   @Builder
   swatchColor(color: string) {
     Button({ type: ButtonType.Circle, stateEffect: true }) {
-      Circle()
-        .width(32)
-        .height(32)
-        .fill(color)
-      if (color === this.theme.primaryColor) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(18)
-          .fontColor([this.checkTint(color)])
-          .accessibilityLevel('no')
+      Stack({ alignContent: Alignment.Center }) {
+        Circle()
+          .width(32)
+          .height(32)
+          .fill(color)
+        if (color === this.theme.primaryColor) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(18)
+            .fontColor([this.checkTint(color)])
+            .accessibilityLevel('no')
+        }
       }
     }
     .width(44)
