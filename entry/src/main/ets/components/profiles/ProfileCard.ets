@@ -7,7 +7,6 @@
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
-import { Glyph } from '../common/Glyph';
 import { PROFILE_CARD_RADIUS } from './ProfileTheme';
 
 /** Snapshot of everything a card renders (rebuilt by ProfilesView on every store change). */
@@ -36,7 +35,7 @@ export class ProfileCardModel {
   /** ForEach key: changes whenever anything visible changes. */
   key(): string {
     return [this.id, this.label, this.type, this.selected ? '1' : '0', this.updating ? '1' : '0',
-      this.updatedAt.toString(), this.agoText, this.usedText, this.totalText, this.expireText,
+      this.hasUserinfo ? '1' : '0', this.expireSoon ? '1' : '0', this.updatedAt.toString(), this.agoText, this.usedText, this.totalText, this.expireText,
       this.usageRatio >= 0 ? this.usageRatio.toFixed(3) : 'n', this.autoUpdate ? '1' : '0'].join('|');
   }
 }
@@ -108,34 +107,26 @@ export struct ProfileCard {
 
   @Builder
   chip(label: string, enabled: boolean, onTap: () => void) {
-    Text(label)
+    Button(label, { type: ButtonType.Capsule })
       .fontSize(this.theme.scaled(12))
       .fontWeight(FontWeight.Medium)
-      .fontColor(enabled ? (this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.primary)
-        : this.theme.colors.outline)
+      .fontColor(this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.primary)
       .fontFamily(this.theme.fontFamily)
-      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-      .borderRadius(16)
-      .backgroundColor(enabled ? (this.model.selected ? '#26000000' : this.theme.colors.primaryContainer)
-        : (this.model.selected ? '#1F000000' : this.theme.colors.surfaceContainer))
-      .opacity(enabled ? 1 : 0.7)
+      .height(34)
+      .padding({ left: 10, right: 10 })
+      .backgroundColor(this.model.selected ? this.tint15(this.theme.colors.onPrimaryContainer)
+        : this.theme.colors.primaryContainer)
+      .enabled(enabled)
       .onClick(() => {
-        if (enabled) {
-          onTap();
-        }
+        onTap();
       })
   }
 
   @Builder
   selectionBadge() {
-    Row() {
-      Glyph({ icon: $r('app.media.ic_check'), iconSize: 15, tint: this.theme.colors.onPrimary })
-    }
-    .width(24)
-    .height(24)
-    .borderRadius(12)
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.theme.colors.primary)
+    SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+      .fontSize(24)
+      .fontColor([this.theme.colors.primary])
   }
 
   @Builder
@@ -180,21 +171,14 @@ export struct ProfileCard {
             .width('100%')
 
           if (this.model.hasUserinfo && this.model.usageRatio >= 0) {
-            Stack({ alignContent: Alignment.Start }) {
-              Row()
-                .width('100%')
-                .height(4)
-                .borderRadius(2)
-                .backgroundColor(this.model.selected ? '#33000000' : this.theme.colors.outlineVariant)
-              Row()
-                .width((this.model.usageRatio * 100).toFixed(1) + '%')
-                .height(4)
-                .borderRadius(2)
-                .backgroundColor(this.barColor())
-            }
-            .width('100%')
-            .height(4)
-            .margin({ top: 5 })
+            Progress({ value: Math.min(1, this.model.usageRatio) * 100, total: 100, type: ProgressType.Linear })
+              .width('100%')
+              .height(4)
+              .style({ strokeWidth: 4 })
+              .color(this.barColor())
+              .backgroundColor(this.model.selected ? this.tint15(this.theme.colors.onPrimaryContainer)
+                : this.theme.colors.outlineVariant)
+              .margin({ top: 5 })
           }
         }
         .alignItems(HorizontalAlign.Start)
@@ -237,17 +221,20 @@ export struct ProfileCard {
         this.chip(Strings.t(K.edit), true, () => {
           this.onEdit();
         })
-        Text(Strings.t(K.more))
-          .fontSize(this.theme.scaled(12))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.model.selected ? this.theme.colors.onPrimaryContainer : this.theme.colors.onSurfaceVariant)
-          .fontFamily(this.theme.fontFamily)
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .borderRadius(16)
-          .backgroundColor(this.model.selected ? '#26000000' : this.theme.colors.surfaceContainer)
-          .onClick(() => {
-            this.onMore();
-          })
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.more'))
+            .fontSize(18)
+            .fontColor([this.subtitleColor()])
+        }
+        .width(34)
+        .height(34)
+        .padding(0)
+        .accessibilityText(Strings.t(K.more))
+        .backgroundColor(this.model.selected ? this.tint15(this.theme.colors.onPrimaryContainer)
+          : this.theme.colors.surfaceContainer)
+        .onClick(() => {
+          this.onMore();
+        })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)

@@ -10,7 +10,7 @@
  * When the icon is empty / unresolvable / the remote image fails to load, the
  * FlClash monogram (first letter or digit of the group name) is drawn.
  *
- * Subscribes to AppStore so a later change to the device-local icon sets
+ * Shares one AppStore subscription so a later change to the device-local icon sets
  * (IconSetsPage add / sync / remove) re-resolves the icon in place.
  */
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
@@ -19,15 +19,63 @@ import { ProfilesState } from '../../services/state/ProfilesState';
 import { IconSet } from '../../services/models/ProfileModels';
 import { ResolvedIcon, resolveIcon, groupMonogram, mediaResource } from '../../services/IconResolver';
 
-function iconSetsSignature(sets: IconSet[]): string {
-  let count: number = 0;
-  let stamp: number = 0;
-  for (let i = 0; i < sets.length; i++) {
-    count += sets[i].icons.length;
-    stamp += sets[i].lastUpdateMs;
+// Check each set once per notification, independent of the number of groups.
+// ProfilesState replaces the icons array on sync and mutates names in place.
+class IconSetObserver {
+  private listeners: Set<() => void> = new Set<() => void>();
+  private unsub: (() => void) | null = null;
+  private snapshot: IconSet[] = [];
+
+  watch(listener: () => void): () => void {
+    if (this.unsub === null) {
+      const state = ProfilesState.ensure();
+      this.capture(state.iconSets);
+      this.unsub = AppStore.get().subscribe(() => {
+        if (this.changed(state.iconSets)) {
+          this.capture(state.iconSets);
+          this.listeners.forEach((refresh: () => void) => refresh());
+        }
+      });
+    }
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && this.unsub !== null) {
+        this.unsub();
+        this.unsub = null;
+        this.snapshot = [];
+      }
+    };
   }
-  return sets.length.toString() + '|' + count.toString() + '|' + stamp.toString();
+
+  private capture(sets: IconSet[]): void {
+    this.snapshot = sets.map((set: IconSet) => {
+      const copy = new IconSet();
+      copy.id = set.id;
+      copy.name = set.name;
+      copy.icons = set.icons;
+      copy.lastUpdateMs = set.lastUpdateMs;
+      return copy;
+    });
+  }
+
+  private changed(sets: IconSet[]): boolean {
+    if (sets.length !== this.snapshot.length) {
+      return true;
+    }
+    for (let i = 0; i < sets.length; i++) {
+      const old = this.snapshot[i];
+      const next = sets[i];
+      if (old.id !== next.id || old.name !== next.name || old.icons !== next.icons ||
+        old.lastUpdateMs !== next.lastUpdateMs) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
+
+const iconSetObserver = new IconSetObserver();
 
 @Component
 export struct GroupIcon {
@@ -38,17 +86,11 @@ export struct GroupIcon {
   @Prop iconStyle: string = 'filled';
   @Prop boxSize: number = 30;
   @State failed: boolean = false;
-  @State sets: IconSet[] = [];
-  private store: AppStore = AppStore.get();
-  private state: ProfilesState = ProfilesState.ensure();
-  private sig: string = '';
+  @State icon: ResolvedIcon = new ResolvedIcon();
   private unsub: (() => void) | null = null;
 
   aboutToAppear(): void {
-    this.pullSets();
-    this.unsub = this.store.subscribe(() => {
-      this.pullSets();
-    });
+    this.onSourceChanged();
   }
 
   aboutToDisappear(): void {
@@ -58,23 +100,21 @@ export struct GroupIcon {
     }
   }
 
-  private pullSets(): void {
-    const list: IconSet[] = this.state.iconSets;
-    const next: string = iconSetsSignature(list);
-    if (next !== this.sig) {
-      this.sig = next;
-      // New array reference so @State re-renders the icon.
-      this.sets = list.slice();
-      this.failed = false;
-    }
-  }
-
   onSourceChanged(): void {
+    const src = this.src.trim().substring(0, 11).toLowerCase();
+    const needsSets = src !== '' && !src.startsWith('https://') && !src.startsWith('http://') &&
+      !src.startsWith('data:image/');
+    if (needsSets && this.unsub === null) {
+      this.unsub = iconSetObserver.watch(() => {
+        this.icon = resolveIcon(this.src, ProfilesState.ensure().iconSets);
+        this.failed = false;
+      });
+    } else if (!needsSets && this.unsub !== null) {
+      this.unsub();
+      this.unsub = null;
+    }
+    this.icon = resolveIcon(this.src, needsSets ? ProfilesState.ensure().iconSets : []);
     this.failed = false;
-  }
-
-  private resolved(): ResolvedIcon {
-    return resolveIcon(this.src, this.sets);
   }
 
   private innerSize(): number {
@@ -115,9 +155,9 @@ export struct GroupIcon {
 
   build() {
     Stack() {
-      if (this.resolved().kind === 'url') {
+      if (this.icon.kind === 'url') {
         if (!this.failed) {
-          Image(this.resolved().url)
+          Image(this.icon.url)
             .width(this.innerSize())
             .height(this.innerSize())
             .objectFit(ImageFit.Contain)
@@ -127,14 +167,14 @@ export struct GroupIcon {
         } else {
           this.monogram()
         }
-      } else if (this.resolved().kind === 'media') {
-        Image(mediaResource(this.resolved().mediaKey))
+      } else if (this.icon.kind === 'media') {
+        Image(mediaResource(this.icon.mediaKey))
           .width(this.innerSize())
           .height(this.innerSize())
           .fillColor(this.glyphColor())
           .objectFit(ImageFit.Contain)
-      } else if (this.resolved().kind === 'text') {
-        Text(this.resolved().text)
+      } else if (this.icon.kind === 'text') {
+        Text(this.icon.text)
           .fontSize(Math.round(this.innerSize() * 0.82))
           .fontColor(this.glyphColor())
           .fontFamily(this.theme.fontFamily)

@@ -212,7 +212,11 @@ assert.equal(statusCard.statusLabel(),'connecting');
 assert.equal(statusCard.chipColor(),'amber');
 assert.equal(statusCard.chipBg(),'neutral');
 assert.equal(statusCard.hasExitAddress(),false);
-assert.match(status,/Text\(this\.canStop\(\) \? '■' : '▶'\)/);
+assert.equal(statusCard.canStop(),true);
+const toggleButton = status.match(/Button\([^\n]*\) \{\s*if \(this\.busy\)[\s\S]*?\.onClick\(\(\) => \{[\s\S]*?\}\)/)?.[0];
+assert.ok(toggleButton, 'native status button with busy state and click handler');
+assert.match(toggleButton,/SymbolGlyph\(this\.canStop\(\) \? \$r\('sys\.symbol\.pause_fill'\) : \$r\('sys\.symbol\.play_fill'\)\)/);
+assert.match(toggleButton,/\.onClick\(\(\) => \{\s*this\.toggle\(\);\s*\}\)/);
 statusCard.toggle();
 await flush();
 assert.deepEqual(vpn.actions,['stop']);
@@ -224,7 +228,45 @@ vpn.vpnActive=false;
 assert.equal(statusCard.canStop(),true);
 vpn.engineStatus.state='stopped';
 assert.equal(statusCard.statusLabel(),'idle');
+assert.equal(statusCard.canStop(),false);
 assert.equal(statusCard.chipColor(),'grey');
 statusCard.toggle();
 assert.deepEqual(vpn.actions,['stop','start']);
 console.log('PASS active VPN + initialized engine shows connecting, supports stop, then running and idle');
+
+// Exercise visibility with a retained TabContent, a covering editor and final teardown.
+const lifecycle = view.slice(view.indexOf('  aboutToAppear()'), view.indexOf('  private sync()'));
+const area = view.match(/\.onVisibleAreaChange\(\[0\], \(visible: boolean, ratio: number\) => \{([\s\S]*?)\n    \}\)/);
+assert.ok(area);
+const {Dashboard,events} = await import(moduleUrl(`
+  export const events = [];
+  const registerWs6Pages = () => {};
+  const DashboardState = {peek:()=>({
+    setViewVisible(v){events.push(v)},ensureTimer(){events.push('timer')}
+  })};
+  const UsageState = {ensure:()=>({collectNow(){}})};
+  const SYNC_COALESCE_MS = 150;
+  const setTimeout = () => 42, clearTimeout = id => events.push(id);
+  export class Dashboard {
+    store = {subscribe:cb=>{this.notify=cb;return ()=>events.push('unsubscribe')}};
+    unsub=null;syncTimer=-1;areaVisible=false;editVisible=false;
+    sync(){events.push('sync')}
+    area(visible,ratio){${area[1]}}
+    ${lifecycle}
+  }
+`));
+const dashboard = new Dashboard();
+dashboard.aboutToAppear();
+dashboard.area(true,1);
+dashboard.notify();
+dashboard.area(false,0);
+assert.deepEqual(events,['sync',true,'timer','sync',false,'unsubscribe',42]);
+dashboard.area(true,1);
+dashboard.editVisible=true;
+dashboard.updateVisibility();
+dashboard.editVisible=false;
+dashboard.updateVisibility();
+dashboard.aboutToDisappear();
+dashboard.area(true,1);
+assert.deepEqual(events.slice(7),[true,'timer','sync',false,'unsubscribe',true,'timer','sync',false,'unsubscribe']);
+console.log('PASS retained dashboard tab, pending timer cancellation, editor, return and teardown');

@@ -11,6 +11,7 @@
  *
  * Visual tokens follow views/dashboard/style.dart via ./DashboardStyle.
  */
+import { HeaderAction } from '../common/HeaderAction';
 import { copyText } from '../requests/Format';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
@@ -33,6 +34,7 @@ import {
   DASH_BADGE_RADIUS,
   DASH_CARD_RADIUS,
   DASH_TAB_RADIUS,
+  dashBarHeights,
   dashCard,
   dashCardShadow,
   dashSeries2,
@@ -129,9 +131,9 @@ export struct ConnectionStatsCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
     .alignItems(VerticalAlign.Top)
   }
@@ -243,9 +245,9 @@ export struct IntranetIpCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -278,21 +280,6 @@ export struct MemoryCard {
   private points(): number[] {
     const st: DashboardState | null = this.state();
     return st !== null ? st.memoryTrendPoints : [];
-  }
-
-  private maxPoint(): number {
-    let max = 1;
-    for (const p of this.points()) {
-      if (p > max) {
-        max = p;
-      }
-    }
-    return max;
-  }
-
-  private barHeight(p: number): number {
-    const h: number = p / this.maxPoint() * 56;
-    return h < 2 ? 2 : h;
   }
 
   private distRows(): MemoryRow[] {
@@ -371,20 +358,13 @@ export struct MemoryCard {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row() {
-          Image($r('app.media.ic_settings'))
-            .width(18)
-            .height(18)
-            .fillColor(this.theme.colors.onSurfaceVariant)
-            .objectFit(ImageFit.Contain)
-        }
-        .width(32)
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .accessibilityText(Strings.t(K.memoryCardSettings))
-        .onClick(() => {
-          this.onOpenMemorySettings();
+        HeaderAction({
+          symbol: $r('sys.symbol.gearshape'),
+          label: Strings.t(K.memoryCardSettings),
+          buttonSize: 36,
+          onTap: () => {
+            this.onOpenMemorySettings();
+          }
         })
       }
       .width('100%')
@@ -401,20 +381,15 @@ export struct MemoryCard {
 
       if (this.trend()) {
         Row() {
-          ForEach(this.points(), (p: number, i: number) => {
-            Column() {
-              Blank()
-              Rect()
-                .width('100%')
-                .height(this.barHeight(p))
-                .fill(this.theme.colors.primary)
-                .radius(1)
-                .opacity(0.85)
-            }
-            .height(56)
-            .layoutWeight(1)
-            .margin({ left: 0.5, right: 0.5 })
-          }, (p: number, i: number) => 'm' + i.toString() + ':' + p.toString())
+          ForEach(dashBarHeights(this.points(), 56, 2), (height: number) => {
+            Rect()
+              .height(height)
+              .layoutWeight(1)
+              .margin({ left: 0.5, right: 0.5 })
+              .fill(this.theme.colors.primary)
+              .radius(1)
+              .opacity(0.85)
+          }, (height: number, i: number) => i.toString() + ':' + height.toString())
         }
         .width('100%')
         .height(56)
@@ -481,9 +456,9 @@ export struct MemoryCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -701,9 +676,9 @@ export struct UsageTodayCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -927,9 +902,9 @@ export struct ServiceStatusCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -1043,9 +1018,9 @@ export struct ConfigWarningsCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -1199,9 +1174,9 @@ export struct TailnetCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
@@ -1330,9 +1305,9 @@ export struct MitmCard {
     .borderRadius(DASH_CARD_RADIUS)
     .backgroundColor(dashCard(this.theme))
     .shadow({
-      radius: this.theme.isDark ? 16 : 18,
+      radius: 8,
       color: dashCardShadow(this.theme),
-      offsetY: this.theme.isDark ? 4 : 6
+      offsetY: 2
     })
   }
 }
