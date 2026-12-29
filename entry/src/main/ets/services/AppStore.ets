@@ -621,14 +621,19 @@ export class AppStore {
         const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
         this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
           + ' state=' + this.core.getState());
-        if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey
-          && key === CoreSession.key(CoreSession.read(this.filesDir))) {
-          this.sessionAttempts = 0;
-          this.coreOwner = 'extension';
-          this.vpnActive = true;
-          this.applySessionTiming(CoreSession.read(this.filesDir));
-          this.notify('core');
-          return;
+        if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey) {
+          // Validate the session and read its start stamps from ONE snapshot;
+          // a replacement between two reads must not transfer the old link's
+          // identity onto the new session's timing.
+          const verified = CoreSession.read(this.filesDir);
+          if (verified !== null && CoreSession.key(verified) === key) {
+            this.sessionAttempts = 0;
+            this.coreOwner = 'extension';
+            this.vpnActive = true;
+            this.applySessionTiming(verified);
+            this.notify('core');
+            return;
+          }
         }
         if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
           this.core.closeExternal();
@@ -787,14 +792,15 @@ export class AppStore {
     }
     if (state === 'connected') {
       if (this.core.isExternalConnected()) {
-        if (this.sessionAttemptKey === this.stoppedSessionKey ||
-          this.sessionAttemptKey !== CoreSession.key(CoreSession.read(this.filesDir))) {
+        const session = CoreSession.read(this.filesDir);
+        if (this.sessionAttemptKey === this.stoppedSessionKey || session === null ||
+          this.sessionAttemptKey !== CoreSession.key(session)) {
           this.core.closeExternal();
           return;
         }
         this.coreOwner = 'extension';
         this.vpnActive = true;
-        this.applySessionTiming(CoreSession.read(this.filesDir));
+        this.applySessionTiming(session);
       } else if (this.core.isLocalActive()) {
         this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
         this.applySessionTiming(null);

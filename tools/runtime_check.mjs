@@ -249,4 +249,59 @@ await tick();
 assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:9'],
   'destroy releases the active task');
 assert.equal(keep.task, undefined);
+
+// Going to background while the system start is pending must NOT cancel the
+// keepalive; only destroy/disable/VPN disconnect releases it.
+keepCalls.length = 0;
+keep.bind({ ...keepContext });
+keep.setForeground(true);
+keepStartGate = Promise.withResolvers();
+const bgEnabling = keep.toggle(true);
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start']);
+keep.setForeground(false);
+keepStartGate.resolve({ continuousTaskId: 11 });
+await bgEnabling;
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start'], 'background during pending start keeps task');
+assert.equal(keep.task, 11);
+assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveRunning');
+keep.destroy();
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:11'],
+  'destroy after background start releases task');
+assert.equal(keep.task, undefined);
+
+keepCalls.length = 0;
+keep.bind({ ...keepContext });
+keep.setForeground(true);
+keepStartGate = Promise.withResolvers();
+const disableEnabling = keep.toggle(true);
+await tick();
+keep.disable('test-disable');
+keepStartGate.resolve({ continuousTaskId: 12 });
+await disableEnabling;
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:12'],
+  'disable during pending start releases task');
+assert.equal(keep.task, undefined);
+
+keepCalls.length = 0;
+keep.bind({ ...keepContext });
+keep.setForeground(true);
+keepStartGate = Promise.withResolvers();
+const vpnEnabling = keep.toggle(true);
+await tick();
+keep.vpn = false;
+keep.setForeground(true);
+keepStartGate.resolve({ continuousTaskId: 13 });
+await vpnEnabling;
+await tick();
+await tick();
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:13'],
+  'VPN disconnect during pending start releases task');
+assert.equal(keep.task, undefined);
 console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive cleanup');

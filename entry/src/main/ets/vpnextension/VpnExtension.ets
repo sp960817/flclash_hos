@@ -258,6 +258,12 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       const message = err instanceof Error ? err.message : 'tun.start failed';
       throw new Error('tun.start rejected: ' + message);
     }
+    // tun.start is the running confirmation (it starts the inherited TUN and
+    // engine). Stamp the session now, before engine.start, which may hang up
+    // to its RPC timeout; otherwise the UI has no uptime for a running tunnel.
+    if (!CoreSession.markRunning(this.context.filesDir)) {
+      hilog.warn(DOMAIN, TAG, 'session start time not persisted');
+    }
 
     // 8. engine.start: reconcile listeners (mixed port etc.) under the running state.
     //    tun.start already started the engine when it was not running; this is idempotent.
@@ -270,11 +276,6 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
 
     if (this.destroyed) {
       return;
-    }
-    // Stamp the published session once the tunnel is actually running; the UI
-    // derives the uptime from it and from the monotonic boot clock.
-    if (!CoreSession.markRunning(this.context.filesDir)) {
-      hilog.warn(DOMAIN, TAG, 'session start time not persisted');
     }
     this.store.vpnActive = true;
     this.store.notify();

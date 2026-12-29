@@ -300,7 +300,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     assert.deepEqual(calls, [...before, 'clearCallback', ...cleanup, 'destroy', 'coreStop', ...(fail ? ['stop'] : [])], mode);
     assert.equal(extensionStore.vpnActive, false);
   } else {
-    assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'engine', 'markRunning'], mode);
+    assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'markRunning', 'engine'], mode);
     assert.equal(extensionStore.vpnActive, true);
     calls.length = 0;
     vpn.onDestroy();
@@ -308,6 +308,43 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     assert.deepEqual(calls, ['clearCallback', 'tunStop', ...cleanup, 'destroy', 'coreStop'], mode);
   }
   if (callback) assert.equal(callback(43), false, 'no protection after teardown');
+}
+{
+  // tun.start is the running confirmation: engine.start may hang for its RPC
+  // timeout, but the session start must already be persisted.
+  const calls = [];
+  const hangStore = {
+    init: noop, notify: noop, settings: {}, selectedProfileId: '', lastApplyError: '', vpnActive: false
+  };
+  kit.AppStore = { get: () => hangStore };
+  kit.ProfilesState = { ensure: () => ({ applySelectedForCore: async () => true }) };
+  kit.vpnExtension.stopVpnExtensionAbility = async () => {};
+  kit.vpnExtension.createVpnConnection = () => ({
+    create: async () => 8, protectProcessNet: async () => {}, protect: async () => {},
+    destroy: async () => calls.push('destroy')
+  });
+  kit.native.setProtectCallback = () => 0;
+  kit.native.clearProtectCallback = noop;
+  kit.native.adoptFd = () => '1';
+  kit.CoreSession.markRunning = () => { calls.push('markRunning'); return true; };
+  kit.CoreSession.clear = () => calls.push('clearSession');
+  kit.CoreSession.clearSocket = () => calls.push('clearSocket');
+  const engineGate = Promise.withResolvers();
+  core.tunStart = async () => calls.push('tun');
+  core.engineStart = async () => { calls.push('engine:start'); return engineGate.promise; };
+  core.tunStop = async () => calls.push('tunStop');
+  core.engineStop = async () => calls.push('engineStop');
+  core.stop = () => calls.push('coreStop');
+  core.state = 'connected';
+  const VPN = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
+  const vpn = new VPN();
+  const starting = vpn.onCreate({});
+  for (let i = 0; i < 5; i++) await tick();
+  assert.deepEqual(calls, ['tun', 'markRunning', 'engine:start'],
+    'session start stamped right after tun.start while engine.start hangs');
+  engineGate.resolve(true);
+  await starting;
+  assert.equal(hangStore.vpnActive, true);
 }
 const legacy = new Store();
 legacy.role = 'extension';
@@ -391,4 +428,49 @@ assert.equal(info.startedAt, 0, 'legacy session without stamp stays unknown');
 assert.equal(info.startedUptimeMs, 0);
 files.set('/sandbox/concord-session.json', 'not json');
 assert.equal(CS.read(sdir), null);
-console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs, CoreSession timing');
+
+// A session replacement between validation and timing must not leak the new
+// session's start into the old connection: one snapshot serves both.
+const snapA = { socket: dir + '/concord.sock', token: 'snapA', startedAt: 111, startedUptimeMs: 222 };
+const snapB = { socket: dir + '/concord.sock', token: 'snapB', startedAt: 999, startedUptimeMs: 888 };
+const savedRead = kit.CoreSession.read;
+let snapReads = 0;
+kit.CoreSession.read = () => (++snapReads === 1 ? snapA : snapB);
+// onCoreState path: validation and timing from the same first snapshot.
+const stateStore = new Store();
+stateStore.loadPersisted = stateStore.startNetworkMonitor = stateStore.startOwnerMonitor = noop;
+stateStore.refreshAll = async () => {};
+stateStore.sessionAttemptKey = 'snapA';
+core.external = true;
+core.state = 'connected';
+stateStore.onCoreState('connected', 'test');
+assert.equal(stateStore.sessionStartedAt, snapA.startedAt, 'connected state uses validated snapshot timing');
+assert.equal(stateStore.sessionStartedUptimeMs, snapA.startedUptimeMs);
+assert.equal(snapReads, 1, 'connected state reads the session snapshot once');
+
+// syncCoreOwner path: post-connect verification and timing share one read.
+let ownerReads = 0;
+kit.CoreSession.read = () => (++ownerReads <= 2 ? snapA : snapB);
+const fakeCore = {
+  state: 'disconnected', external: false,
+  getState() { return this.state; }, getDetail: () => '',
+  isConnected() { return this.state === 'connected'; },
+  isExternalActive() { return this.external; },
+  isExternalConnected() { return this.external && this.isConnected(); },
+  isLocalActive: () => false, isLocalRetired: () => true,
+  async connectExternal() { this.external = true; this.state = 'connected'; return true; },
+  closeExternal() { this.external = false; this.state = 'disconnected'; }
+};
+const savedCoreGet = kit.ConcordCore.get;
+kit.ConcordCore.get = () => fakeCore;
+const ownerStore = new Store();
+kit.ConcordCore.get = savedCoreGet;
+ownerStore.filesDir = dir;
+ownerStore.loadPersisted = ownerStore.startNetworkMonitor = ownerStore.startOwnerMonitor = noop;
+await ownerStore.syncCoreOwner();
+assert.equal(ownerStore.coreOwner, 'extension');
+assert.equal(ownerStore.sessionStartedAt, snapA.startedAt, 'post-connect timing uses validated snapshot');
+assert.equal(ownerStore.sessionStartedUptimeMs, snapA.startedUptimeMs);
+assert.equal(ownerReads, 2, 'initial snapshot + one verified snapshot, no second timing read');
+kit.CoreSession.read = savedRead;
+console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs, CoreSession timing, single-snapshot timing');

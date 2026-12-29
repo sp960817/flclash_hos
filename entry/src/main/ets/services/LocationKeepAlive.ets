@@ -139,7 +139,9 @@ class LocationKeepAlive {
         requestCode: 0,
         wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       });
-      if (!this.foreground || !this.enabled || !this.vpn || context !== this.context) {
+      // Going to the background while the task starts is expected for a
+      // keepalive; only destroy/disable/VPN disconnect cancels it.
+      if (!this.enabled || !this.vpn || context !== this.context) {
         return;
       }
       if (!canIUse('SystemCapability.Location.Location.Core') || !geoLocationManager.isLocationEnabled()) {
@@ -156,9 +158,10 @@ class LocationKeepAlive {
       request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
       request.wantAgent = agent;
       const info = await backgroundTaskManager.startBackgroundRunning(context, request);
-      if (!this.foreground || !this.enabled || !this.vpn || context !== this.context) {
-        // Stop/destroy/disable raced with the system call: release the task
-        // instead of leaving an orphaned continuous task behind.
+      if (!this.enabled || !this.vpn || context !== this.context) {
+        // Destroy, disable or VPN disconnect raced with the system call:
+        // release the task instead of leaving an orphaned task behind. A
+        // foreground -> background change alone keeps the keepalive running.
         this.unsubscribeLocation();
         try {
           if (info.continuousTaskId !== undefined) {
