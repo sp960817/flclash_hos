@@ -27,7 +27,7 @@ import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
 import { SettingsStore } from './SettingsStore';
-import { CoreRole, CoreSession } from './CoreSession';
+import { CoreRole, CoreSession, SESSION_FILE_NAME } from './CoreSession';
 import { FeatureHost, FeatureState } from './state/FeatureState';
 import {
   AppSettings,
@@ -192,6 +192,9 @@ export class AppStore {
   private stoppedSessionKey: string = '';
   private features: Map<string, FeatureState> = new Map<string, FeatureState>();
   private featureHost: StoreFeatureHost = new StoreFeatureHost(this);
+  private uiForeground: boolean = true;
+  private ownerWatcher: fs.Watcher | null = null;
+  private logNotifyTimer: number = -1;
   private ownerTimer: number = -1;
   private syncingOwner: boolean = false;
   private attachTimer: number = -1;
@@ -288,7 +291,6 @@ export class AppStore {
     this.log('init role=' + role + ' filesDir=' + filesDir);
     this.loadPersisted();
     this.wireCoreSinks();
-    this.startNetworkMonitor();
     this.coreState = this.core.getState();
     this.notify();
     if (role === 'extension') {
@@ -300,7 +302,7 @@ export class AppStore {
     // not immediately start a second listener on the extension's socket.
     this.startOwnerMonitor();
     await this.syncCoreOwner();
-    if (this.sessionAttempts > 0) {
+    if (this.sessionAttempts > 0 && this.ownerTimer !== -1) {
       this.requestOwnerSync('init-retry');
     }
   }
@@ -310,6 +312,9 @@ export class AppStore {
       return false;
     }
     this.localTried = true;
+    // The extension monitors its own uplink. An attached UI must not send
+    // a second network.update for the same change.
+    this.startNetworkMonitor();
     const ok = await this.core.startLocal(this.filesDir, publishSession);
     this.coreState = this.core.getState();
     this.coreDetail = this.core.getDetail();
@@ -322,16 +327,78 @@ export class AppStore {
     return ok;
   }
 
+  setUiForeground(value: boolean): void {
+    if (this.role !== 'ui' || !this.initDone) {
+      return;
+    }
+    const changed = this.uiForeground !== value;
+    this.uiForeground = value;
+    if (changed) {
+      this.pauseOwnerPolling();
+    }
+    this.startOwnerMonitor();
+    if (!changed) {
+      return;
+    }
+    // Keep open/close history even while per-connection counters are hidden.
+    this.core.watchConnections(value).catch(() => {
+      // ensureStreams retries on refresh or reconnect.
+    });
+    if (!value) {
+      // Keep log history, engine events and the bounded VPN attach pump alive.
+      this.core.unwatch('traffic');
+      if (this.logNotifyTimer !== -1) {
+        clearTimeout(this.logNotifyTimer);
+        this.logNotifyTimer = -1;
+      }
+      return;
+    }
+    this.notify();
+    if (this.core.isConnected()) {
+      this.watchTrafficPreference().catch(() => {
+        // A concurrent reconnect refreshes the streams itself.
+      });
+    }
+  }
+
+  private pauseOwnerPolling(): void {
+    if (this.ownerTimer !== -1) {
+      clearInterval(this.ownerTimer);
+      this.ownerTimer = -1;
+    }
+  }
+
   private startOwnerMonitor(): void {
     if (this.ownerTimer !== -1) {
       return;
     }
-    this.log('owner monitor started every ' + OWNER_POLL_MS.toString() + ' ms');
+    if (this.ownerWatcher === null) {
+      try {
+        // CoreSession publishes by atomic rename. Observe the directory so
+        // replacing or deleting the file never invalidates the watch.
+        const movedToOrDeleted = 0x80 | 0x200;
+        const watcher = fs.createWatcher(this.filesDir, movedToOrDeleted, (event) => {
+          if (this.ownerWatcher !== null && (event.fileName === SESSION_FILE_NAME ||
+            event.fileName.endsWith('/' + SESSION_FILE_NAME))) {
+            this.syncCoreOwner().catch(() => {
+              // Periodic fallback also handles transient dial failures.
+            });
+          }
+        });
+        watcher.start();
+        this.ownerWatcher = watcher;
+      } catch {
+        // Preserve the original polling fallback when file events are unavailable.
+      }
+    }
+    const interval = !this.uiForeground && this.ownerWatcher !== null ? 30000 : OWNER_POLL_MS;
     this.ownerTimer = setInterval(() => {
-      this.syncCoreOwner().catch(() => {
-        // monitor retries on the next tick
-      });
-    }, OWNER_POLL_MS);
+      if (!this.syncPumpRunning) {
+        this.syncCoreOwner().catch(() => {
+          // monitor retries on the next tick
+        });
+      }
+    }, interval);
   }
 
   /**
@@ -401,9 +468,14 @@ export class AppStore {
 
   /** Stops the session-file monitor + any fast hand-over pump (tests / teardown). */
   stopOwnerMonitor(): void {
-    if (this.ownerTimer !== -1) {
-      clearInterval(this.ownerTimer);
-      this.ownerTimer = -1;
+    this.pauseOwnerPolling();
+    if (this.ownerWatcher !== null) {
+      try {
+        this.ownerWatcher.stop();
+      } catch {
+        // Already removed by the system.
+      }
+      this.ownerWatcher = null;
     }
     if (this.attachTimer !== -1) {
       clearTimeout(this.attachTimer);
@@ -477,6 +549,7 @@ export class AppStore {
         this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
           + '), dialling ' + session.socket);
         if (this.core.isLocalActive()) {
+          this.stopNetworkMonitor();
           this.core.releaseLocalForExtension();
         }
         const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
@@ -760,7 +833,14 @@ export class AppStore {
     if (this.logs.length > MAX_LOGS) {
       this.logs.splice(MAX_LOGS);
     }
-    this.notify();
+    // Preserve synchronous reads and clear/filter ordering, but fan out
+    // once per burst instead of once per log record.
+    if (this.uiForeground && this.logNotifyTimer === -1) {
+      this.logNotifyTimer = setTimeout(() => {
+        this.logNotifyTimer = -1;
+        this.notify();
+      }, 100);
+    }
   }
 
   private onDnsEntry(entry: DnsEntry): void {
@@ -820,7 +900,7 @@ export class AppStore {
   // Drop the saved definition offline too, before handshake resubscription.
   onTrafficPreferenceChanged(): void {
     this.core.unwatch('traffic');
-    if (this.role === 'ui' && this.core.isConnected()) {
+    if (this.role === 'ui' && this.uiForeground && this.core.isConnected()) {
       this.watchTrafficPreference().catch(() => {
         // ensureStreams retries on refresh or reconnect.
       });
@@ -828,6 +908,9 @@ export class AppStore {
   }
 
   private async watchTrafficPreference(): Promise<void> {
+    if (!this.uiForeground) {
+      return;
+    }
     const prefs = SettingsStore.get();
     prefs.init(this.filesDir);
     const onlyProxy = prefs.getBoolean('settings.onlyStatisticsProxy', false);
@@ -855,7 +938,7 @@ export class AppStore {
       return;
     }
     try {
-      await this.core.watchConnections(true);
+      await this.core.watchConnections(this.uiForeground);
     } catch (err) {
       // optional
     }
@@ -942,6 +1025,15 @@ export class AppStore {
         if (err) {
           return;
         }
+        if (this.netConn !== nc) {
+          // Ownership changed while registration was pending.
+          try {
+            nc.unregister(() => {});
+          } catch {
+            // Already unregistered.
+          }
+          return;
+        }
         // Re-check once registered: a change may have happened while priming.
         this.onNetworkEvent();
       });
@@ -950,7 +1042,27 @@ export class AppStore {
     }
   }
 
+  private stopNetworkMonitor(): void {
+    this.netMonitorStarted = false;
+    if (this.netDebounceTimer !== -1) {
+      clearTimeout(this.netDebounceTimer);
+      this.netDebounceTimer = -1;
+    }
+    const nc = this.netConn;
+    this.netConn = null;
+    if (nc !== null) {
+      try {
+        nc.unregister(() => {});
+      } catch {
+        // Registration may not have completed.
+      }
+    }
+  }
+
   private onNetworkEvent(): void {
+    if (!this.netMonitorStarted) {
+      return;
+    }
     if (this.netDebounceTimer !== -1) {
       clearTimeout(this.netDebounceTimer);
     }

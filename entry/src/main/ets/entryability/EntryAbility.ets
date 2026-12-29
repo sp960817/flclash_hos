@@ -21,6 +21,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    AppStore.get().setUiForeground(true);
     locationKeepAlive.setForeground(true);
     AppStorage.setOrCreate('appForeground', true);
     // Follow the extension's session file right away after returning to the app.
@@ -30,11 +31,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    AppStore.get().setUiForeground(false);
     locationKeepAlive.setForeground(false);
     AppStorage.setOrCreate('appForeground', false);
   }
 
   onDestroy(): void {
+    AppStorage.setOrCreate('appForeground', false);
+    AppStore.get().setUiForeground(false);
+    AppStore.get().stopOwnerMonitor();
     locationKeepAlive.destroy();
   }
 
