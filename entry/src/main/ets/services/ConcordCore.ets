@@ -107,6 +107,7 @@ export const CLIENT_VERSION: string = '0.9.7';
 export const CLIENT_SDK_INT: number = 26;
 
 export type CoreStateListener = (state: CoreState, detail: string) => void;
+export type IpcRebuildSink = (reason: number, detail: number) => void;
 export type EngineStatusSink = (status: EngineStatus) => void;
 export type TrafficSink = (traffic: Traffic) => void;
 export type ProxiesStateSink = (state: ProxyGroups) => void;
@@ -125,6 +126,18 @@ export type StreamKind =
 // RpcCoreApi.applyConfig inherits CoreClient's three-minute default.
 const CONFIG_APPLY_TIMEOUT_MS: number = 180000;
 const WATCH_OPEN_TIMEOUT_MS: number = 30000;
+/** Hard deadlines for handshake RPCs so afterHandshake cannot stall indefinitely. */
+const HELLO_RPC_TIMEOUT_MS: number = 8000;
+const INIT_RPC_TIMEOUT_MS: number = 15000;
+/** Overall budget for watch re-subscription before marking the session connected. */
+const HANDSHAKE_WATCH_BUDGET_MS: number = 12000;
+/** Wall-clock age after which an unfinished 'connecting' dial may be superseded. */
+const DIAL_STALE_MS: number = 25000;
+/** Consecutive RPC timeouts on a 'connected' link before rebuilding the IPC client. */
+const RPC_TIMEOUT_STREAK_LIMIT: number = 3;
+/** Minimum interval between consecutive-timeout-triggered IPC rebuilds. */
+const IPC_REBUILD_COOLDOWN_MS: number = 20000;
+const NETWORK_RESET_TIMEOUT_MS: number = 10000;
 const LOG_DOMAIN: number = 0x0f1c;
 const LOG_TAG: string = 'FlClash';
 
@@ -191,6 +204,16 @@ export class ConcordCore {
   private externalActive: boolean = false;
   private localRetired: boolean = false;
 
+  /** Numeric reason for the last transition out of 'connected' (surfaced as uiLost value). */
+  lastDropCause: number = 0;
+  private dialEpoch: number = 0;
+  private dialTask: Promise<boolean> | null = null;
+  private dialKey: string = '';
+  private dialStartedWall: number = 0;
+  private consecutiveRpcTimeouts: number = 0;
+  private lastIpcRebuildAt: number = 0;
+  private ipcRebuildSinks: IpcRebuildSink[] = [];
+
   // ---- state -------------------------------------------------------------
 
   /** Runtime diagnostics (visible as `[FlClash] ...` in hilog, tag FlClash). */
@@ -241,6 +264,11 @@ export class ConcordCore {
 
   onEngineStatus(sink: EngineStatusSink): void {
     this.engineStatusSinks.push(sink);
+  }
+
+  /** Notified when ConcordCore rebuilds its IPC client after an RPC timeout streak. */
+  onIpcRebuild(sink: IpcRebuildSink): void {
+    this.ipcRebuildSinks.push(sink);
   }
 
   onLog(sink: LogSink): void {
@@ -380,10 +408,10 @@ export class ConcordCore {
     this.usingNative = true;
     this.externalActive = false;
     this.publishedSession = false;
-    const rpc = this.replaceClient();
-    const ok = await this.dial(rpc, this.socketPath, this.token, filesDir);
+    const ok = await this.launchDial('starting core', this.socketPath + '|' + this.token, filesDir, true,
+      (rpc: JsonRpcClient): Promise<void> => rpc.connectUnix(this.socketPath, this.token));
     this.log('startLocal: dial ok=' + (ok ? 'true' : 'false'));
-    if (!ok || rpc !== this.rpc || !rpc.connected) {
+    if (!ok || !this.isConnected() || !this.usingNative) {
       return false;
     }
     if (publishSession) {
@@ -412,22 +440,29 @@ export class ConcordCore {
     return current !== null && current.socket === this.socketPath && current.token === this.token;
   }
 
-  /** Recover only the extension's control client. Never start/listen/apply again. */
-  async reconnectOwner(): Promise<boolean> {
-    if (this.state === 'connecting' || this.isConnected() || !this.ownsPublication()) {
+  /**
+   * Recover only the extension's control client. Never start/listen/apply again.
+   * force=true drops a wedged or seemingly connected client and redials it.
+   */
+  async reconnectOwner(force: boolean = false): Promise<boolean> {
+    if (!this.ownsPublication()) {
       return false;
     }
-    this.setState('connecting', 'reconnecting owner');
-    return this.dial(this.replaceClient(), this.socketPath, this.token, this.filesDir);
+    if (!force && this.isConnected()) {
+      return false;
+    }
+    return this.launchDial('reconnecting owner', this.socketPath + '|' + this.token, this.filesDir, force,
+      (rpc: JsonRpcClient): Promise<void> => rpc.connectUnix(this.socketPath, this.token));
   }
 
-  /** Dials an externally owned listener (the VPN extension's core). */
-  async connectExternal(path: string, token: string, filesDir: string): Promise<boolean> {
-    if (this.state === 'connected' && this.externalActive && this.socketPath === path && this.token === token) {
+  /**
+   * Dials an externally owned listener (the VPN extension's core).
+   * Same-target calls share one in-flight dial; a different token/path or force=true
+   * supersedes a stale in-flight dial instead of being blocked by 'connecting'.
+   */
+  async connectExternal(path: string, token: string, filesDir: string, force: boolean = false): Promise<boolean> {
+    if (!force && this.state === 'connected' && this.externalActive && this.socketPath === path && this.token === token) {
       return true;
-    }
-    if (this.state === 'connecting') {
-      return false;
     }
     this.filesDir = filesDir;
     this.socketPath = path;
@@ -436,11 +471,8 @@ export class ConcordCore {
     this.publishedSession = false;
     this.externalActive = true;
     this.log('connectExternal: dialling extension core at ' + path);
-    this.setState('connecting', 'dialing ' + path);
-    const rpc = this.replaceClient();
-    const ok = await this.dial(rpc, path, token, filesDir);
-    this.log('connectExternal: dial ok=' + (ok ? 'true' : 'false'));
-    return ok;
+    return this.launchDial('dialing ' + path, path + '|' + token, filesDir, force,
+      (rpc: JsonRpcClient): Promise<void> => rpc.connectUnix(path, token));
   }
 
   /** TCP fallback for a core listening on localhost (desktop daemon). */
@@ -448,16 +480,70 @@ export class ConcordCore {
     this.filesDir = filesDir;
     this.usingNative = false;
     this.externalActive = false;
-    this.setState('connecting', 'dialing tcp ' + host + ':' + port.toString());
-    const rpc = this.replaceClient();
-    try {
-      await rpc.connectTcp(host, port, token);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'tcp connect failed';
-      this.failDial(rpc, msg);
-      return false;
+    this.publishedSession = false;
+    return this.launchDial('dialing tcp ' + host + ':' + port.toString(),
+      'tcp|' + host + ':' + port.toString() + '|' + token, filesDir, true,
+      (rpc: JsonRpcClient): Promise<void> => rpc.connectTcp(host, port, token));
+  }
+
+  /**
+   * Drops the current RPC client while keeping local listener/publication or
+   * external target flags intact. All pending and in-flight promises on that
+   * client reject immediately (via failAll), independent of timer delivery.
+   */
+  dropSessionClient(detail: string = 'IPC client reset'): void {
+    this.dialEpoch++;
+    this.dialTask = null;
+    this.dialKey = '';
+    this.consecutiveRpcTimeouts = 0;
+    this.lastDropCause = 1;
+    this.replaceClient();
+    if (this.state !== 'disconnected') {
+      this.setState('disconnected', detail);
     }
-    return await this.afterHandshake(rpc, filesDir);
+  }
+
+  private isDialStale(): boolean {
+    return this.dialTask !== null && Date.now() - this.dialStartedWall >= DIAL_STALE_MS;
+  }
+
+  private isCurrentDial(rpc: JsonRpcClient, epoch: number): boolean {
+    return rpc === this.rpc && this.dialEpoch === epoch;
+  }
+
+  private launchDial(detail: string, key: string, filesDir: string, force: boolean,
+    connect: (rpc: JsonRpcClient) => Promise<void>): Promise<boolean> {
+    if (this.dialTask !== null && this.state === 'connecting' && !force) {
+      if (this.dialKey === key && !this.isDialStale()) {
+        return this.dialTask;
+      }
+    }
+    const previousWasConnected = this.state === 'connected';
+    // Bump epoch before replacing the client so the previous round can never
+    // commit state, watches or failure handling after this point.
+    this.dialEpoch++;
+    this.dialTask = null;
+    this.dialKey = key;
+    this.dialStartedWall = Date.now();
+    this.consecutiveRpcTimeouts = 0;
+    const epoch = this.dialEpoch;
+    const rpc = this.replaceClient();
+    if (previousWasConnected) {
+      this.lastDropCause = 4;
+    }
+    this.setState('connecting', detail);
+    const task = this.dial(rpc, filesDir, epoch, connect);
+    this.dialTask = task;
+    task.then(() => {
+      if (this.dialTask === task) {
+        this.dialTask = null;
+      }
+    }, () => {
+      if (this.dialTask === task) {
+        this.dialTask = null;
+      }
+    });
+    return task;
   }
 
   /**
@@ -470,6 +556,9 @@ export class ConcordCore {
     const hadListener = this.usingNative || this.publishedSession;
     this.usingNative = false;
     this.publishedSession = false;
+    this.dialEpoch++;
+    this.dialTask = null;
+    this.dialKey = '';
     if (hadListener) {
       this.localRetired = true;
       try {
@@ -480,6 +569,7 @@ export class ConcordCore {
     }
     this.replaceClient();
     this.log('releaseLocalForExtension: local listener retired (hadListener=' + (hadListener ? '1' : '0') + ')');
+    this.lastDropCause = 5;
     this.setState('disconnected', 'local core retired for the VPN extension');
   }
 
@@ -488,8 +578,13 @@ export class ConcordCore {
     this.externalActive = false;
     this.usingNative = false;
     this.publishedSession = false;
+    this.dialEpoch++;
+    this.dialTask = null;
+    this.dialKey = '';
+    this.consecutiveRpcTimeouts = 0;
     this.replaceClient();
     this.log('closeExternal: external session dropped');
+    this.lastDropCause = 3;
     this.setState('disconnected', 'VPN extension core closed');
   }
 
@@ -512,6 +607,7 @@ export class ConcordCore {
     const previous = this.rpc;
     previous.setNotificationListener(null);
     previous.setDisconnectListener(null);
+    previous.setRpcTimeoutListener(null);
     previous.close();
     this.detachSubs();
     this.resetEngineStatus();
@@ -528,19 +624,46 @@ export class ConcordCore {
     client.setDisconnectListener(null);
     client.close();
     this.externalActive = false;
+    this.lastDropCause = 2;
     this.setState('error', message);
   }
 
-  private async dial(client: JsonRpcClient, path: string, token: string, filesDir: string): Promise<boolean> {
+  private async withDeadline<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: number = -1;
+    const timeout = new Promise<T>((_resolve: (v: T) => void, reject: (e: Error) => void) => {
+      timer = setTimeout(() => {
+        reject(new Error(label + ' timeout'));
+      }, ms);
+    });
     try {
-      await client.connectUnix(path, token);
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async dial(client: JsonRpcClient, filesDir: string, epoch: number,
+    connect: (rpc: JsonRpcClient) => Promise<void>): Promise<boolean> {
+    try {
+      // connectUnix/connectTcp already carry bounded guardAsync deadlines and
+      // close-abort; awaiting directly avoids extra microtask hops before hello.
+      await connect(client);
+      if (!this.isCurrentDial(client, epoch)) {
+        return false;
+      }
+      if (!client.connected) {
+        this.failDial(client, 'ipc connect failed: session closed during connect');
+        return false;
+      }
+      return await this.afterHandshake(client, filesDir, epoch);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ipc connect failed';
-      this.log('dial: ipc connect failed: ' + msg);
-      this.failDial(client, 'ipc connect failed: ' + msg);
+      this.log('dial: failed: ' + msg);
+      if (this.isCurrentDial(client, epoch)) {
+        this.failDial(client, 'ipc connect failed: ' + msg);
+      }
       return false;
     }
-    return await this.afterHandshake(client, filesDir);
   }
 
   private attachRpcListeners(client: JsonRpcClient): void {
@@ -554,19 +677,72 @@ export class ConcordCore {
         this.onDisconnect();
       }
     });
+    client.setRpcTimeoutListener((_method: string, pendingCount: number) => {
+      if (client === this.rpc) {
+        this.onRpcTimeout(pendingCount);
+      }
+    });
+  }
+
+  /**
+   * A timeout on a socket that still claims to be connected means responses
+   * stopped arriving (wedged core thread or dead half-open pipe). Rebuild the
+   * control client after a bounded streak instead of hammering it forever.
+   */
+  private onRpcTimeout(pendingCount: number): void {
+    this.consecutiveRpcTimeouts++;
+    this.log('rpc timeout #' + this.consecutiveRpcTimeouts.toString() + ' pending=' + pendingCount.toString());
+    if (this.state !== 'connected' || this.consecutiveRpcTimeouts < RPC_TIMEOUT_STREAK_LIMIT) {
+      return;
+    }
+    if (Date.now() - this.lastIpcRebuildAt < IPC_REBUILD_COOLDOWN_MS) {
+      this.consecutiveRpcTimeouts = 0;
+      return;
+    }
+    this.consecutiveRpcTimeouts = 0;
+    this.lastIpcRebuildAt = Date.now();
+    for (const sink of this.ipcRebuildSinks.slice()) {
+      try {
+        sink(1, pendingCount);
+      } catch (err) {
+        // diagnostics sink must not block recovery
+      }
+    }
+    if (this.usingNative) {
+      if (this.ownsPublication()) {
+        this.reconnectOwner(true).catch(() => false);
+      } else {
+        this.dropSessionClient('RPC timeouts: local session reset');
+      }
+      return;
+    }
+    if (this.externalActive) {
+      const session = CoreSession.read(this.filesDir);
+      if (session !== null && session.token === this.token && session.socket === this.socketPath) {
+        this.connectExternal(this.socketPath, this.token, this.filesDir, true).catch(() => false);
+      } else {
+        this.closeExternal();
+      }
+    }
   }
 
   private onDisconnect(): void {
     this.detachSubs();
     this.resetEngineStatus();
+    this.consecutiveRpcTimeouts = 0;
     this.log('rpc disconnected (state=' + this.state + ' externalActive=' + (this.externalActive ? '1' : '0') + ')');
     if (this.state === 'connected' || this.state === 'connecting') {
+      this.lastDropCause = 1;
       this.setState('disconnected', this.externalActive ? 'VPN extension core connection closed' : 'core session closed');
     }
   }
 
-  private async afterHandshake(rpc: JsonRpcClient, filesDir: string): Promise<boolean> {
-    if (rpc !== this.rpc || !rpc.connected) {
+  private async afterHandshake(rpc: JsonRpcClient, filesDir: string, epoch: number): Promise<boolean> {
+    if (!this.isCurrentDial(rpc, epoch)) {
+      return false;
+    }
+    if (!rpc.connected) {
+      this.failDial(rpc, 'session closed before handshake');
       return false;
     }
     // HelloResult already carries the engine status. Never infer "created" from a failed read.
@@ -574,9 +750,13 @@ export class ConcordCore {
     try {
       const range = new Params().set('min', PROTOCOL_MIN).set('max', PROTOCOL_MAX).build();
       const client = new Params().set('name', CLIENT_NAME).set('version', CLIENT_VERSION).build();
-      const hello = asRecord(await rpc.call(method, new Params().set('protocol', range).set('client', client).build()));
-      if (rpc !== this.rpc || !rpc.connected) {
+      const hello = asRecord(await rpc.call(method,
+        new Params().set('protocol', range).set('client', client).build(), HELLO_RPC_TIMEOUT_MS));
+      if (!this.isCurrentDial(rpc, epoch)) {
         return false;
+      }
+      if (!rpc.connected) {
+        throw new Error('session closed during hello');
       }
       if (hello === null || hello['protocol'] !== PROTOCOL_MAX) {
         throw new Error('invalid protocol');
@@ -587,20 +767,35 @@ export class ConcordCore {
       }
       if (engine['state'] === 'created') {
         method = 'core.init';
-        await rpc.call(method, new Params().set('home', filesDir).set('sdkInt', CLIENT_SDK_INT).build());
+        await rpc.call(method,
+          new Params().set('home', filesDir).set('sdkInt', CLIENT_SDK_INT).build(), INIT_RPC_TIMEOUT_MS);
+        if (!this.isCurrentDial(rpc, epoch)) {
+          return false;
+        }
+        if (!rpc.connected) {
+          throw new Error('session closed during init');
+        }
       }
     } catch (err) {
-      this.failDial(rpc, method + ' failed: ' + (err instanceof Error ? err.message : 'RPC error'));
-      return false;
-    }
-    if (rpc !== this.rpc || !rpc.connected) {
+      if (this.isCurrentDial(rpc, epoch)) {
+        this.failDial(rpc, method + ' failed: ' + (err instanceof Error ? err.message : 'RPC error'));
+      }
       return false;
     }
     this.sessionReady = true;
-    await this.resubscribeAll(rpc);
-    if (rpc !== this.rpc || !rpc.connected) {
+    try {
+      await this.withDeadline(this.resubscribeAll(rpc), HANDSHAKE_WATCH_BUDGET_MS, 'watch resubscribe');
+    } catch (err) {
+      this.log('handshake watch resubscribe budget reached: continuing with live session');
+    }
+    if (!this.isCurrentDial(rpc, epoch)) {
       return false;
     }
+    if (!rpc.connected) {
+      this.failDial(rpc, 'session closed during resubscribe');
+      return false;
+    }
+    this.consecutiveRpcTimeouts = 0;
     this.log('handshake done: ' + (this.usingNative ? 'in-process core' : 'external core'));
     this.setState('connected', this.usingNative ? 'in-process core' : 'external core');
     return true;
@@ -618,6 +813,10 @@ export class ConcordCore {
     this.usingNative = false;
     this.publishedSession = false;
     this.externalActive = false;
+    this.dialEpoch++;
+    this.dialTask = null;
+    this.dialKey = '';
+    this.consecutiveRpcTimeouts = 0;
     this.watchDefs.clear();
     this.replaceClient();
     if (hadNative) {
@@ -632,6 +831,7 @@ export class ConcordCore {
       CoreSession.clear(dir);
     }
     this.log('stop: listener stopped, session cleared (published=' + (published ? '1' : '0') + ')');
+    this.lastDropCause = 6;
     this.setState('disconnected', 'stopped');
   }
 
@@ -646,7 +846,13 @@ export class ConcordCore {
    * Rejects with RpcError (err.kind === error.data.kind).
    */
   request(method: string, params?: RpcParams | null, timeoutMs?: number): Promise<Object | null> {
-    return this.rpc.call(method, params, timeoutMs);
+    const rpc = this.rpc;
+    return rpc.call(method, params, timeoutMs).then((value: Object | null) => {
+      if (rpc === this.rpc) {
+        this.consecutiveRpcTimeouts = 0;
+      }
+      return value;
+    });
   }
 
   /**
@@ -1239,13 +1445,13 @@ export class ConcordCore {
   }
 
   /** core.stats {view?: "summary"|"detail"} → typed CoreStats (rss, process, connections.open, ...). */
-  async stats(view?: string): Promise<CoreStats> {
+  async stats(view?: string, timeoutMs?: number): Promise<CoreStats> {
     try {
       let params: RpcParams | null = null;
       if (view !== undefined && view !== '') {
         params = new Params().set('view', view).build();
       }
-      return parseCoreStats(await this.request('core.stats', params));
+      return parseCoreStats(await this.request('core.stats', params, timeoutMs));
     } catch (err) {
       return { rss: 0 };
     }
@@ -1309,8 +1515,8 @@ export class ConcordCore {
   }
 
   /** tun.stop: releases the host-owned TUN inside the core and stops the engine. */
-  async tunStop(): Promise<void> {
-    await this.rpc.call('tun.stop');
+  async tunStop(timeoutMs: number = 10000): Promise<void> {
+    await this.rpc.call('tun.stop', null, timeoutMs);
   }
 
   async patchConfig(patch: RpcParams): Promise<Object | null> {
@@ -1423,8 +1629,8 @@ export class ConcordCore {
     await this.rpc.call('dns.clearCache');
   }
 
-  async resetNetwork(): Promise<void> {
-    await this.rpc.call('network.reset');
+  async resetNetwork(timeoutMs: number = NETWORK_RESET_TIMEOUT_MS): Promise<void> {
+    await this.rpc.call('network.reset', null, timeoutMs);
   }
 
   async geoUpdate(kind: string): Promise<void> {

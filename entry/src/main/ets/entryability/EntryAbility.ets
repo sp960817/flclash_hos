@@ -43,6 +43,7 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('appForeground', false);
     AppStore.get().setUiForeground(false);
     AppStore.get().stopOwnerMonitor();
+    AppStore.get().stopExitEventWatch();
     locationKeepAlive.destroy();
     VpnDiagnostics.record('uiDestroy');
   }

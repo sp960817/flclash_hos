@@ -13,6 +13,21 @@
 | 控制连接断开后恢复，TUN 计数正常 | 发生控制链路中断 | 控制面恢复不代表所有出口都可达。界面连续 5 次无法连接已发布的会话时，也会单独记录 |
 | 图标仍在，实际新请求持续超时 | 可能假在线 | 对比请求前后 TUN 收包、丢包、发送错误、UDP 回复、出口保护拒绝和网络变化。收到包但无回复还应查 DNS、上游、路由和节点 |
 | 无请求且计数不动，或系统休眠期间没有采样 | 信息不足 | 唤醒后主动产生可验证的流量再判断。采样失败也可能只是控制 RPC 超时或统计暂不可用 |
+| 同一界面进程对同一扩展会话短时间重复出现界面连接断开 | 控制连接被重复关闭或替换 | 看界面连接断开记录的原因码与数值，以及随后是否恢复到同一会话号；扩展进程号未变说明扩展未被杀 |
+| 自检阻塞、自检超时后紧跟自检恢复 | 扩展自检曾因 RPC/重连阻塞，已被看门狗释放并恢复 | 看阻塞/超时行的阶段码与阻塞秒数：系统休眠可能推迟计时器，实际阻塞秒数往往大于超时上限 |
+| 受控会话重启前有重连失败或自检超时，且无扩展销毁记录 | 扩展核心 IPC 或引擎 RPC 持续无响应，扩展主动清理会话后重启 | 检查受控重启记录的原因码、随后的会话号是否更新、TUN 计数是否重新增长 |
+
+自检与连接相关记录新增以下固定编码（值均为整数，最多 6 个）：
+
+- **界面与扩展的控制连接断开（`uiLost`）**：`values[0]` 为原因码。`1` 套接字关闭或链路错误（`onDisconnect`/`failAll`），`2` 拨号或握手失败，`3` 客户端显式调用 `closeExternal`（如停止 VPN、会话校验不通过或用户侧关闭），`4` 被新的拨号轮次替换，`5` 本地监听移交，`6` `core.stop()`。行的会话号 `id` 是记录时刻界面附着的会话号；若 `id` 已是新会话号，说明新会话刚附着又被关闭，而不是旧会话残留记录。
+- **自检阻塞开始与超时（`auditBlock` / `auditTimeout`）**：`[阶段码, 阻塞秒数]`（`auditTimeout` 多一个第 3 值：累计超时次数）。阶段码 `1` = `reconnectOwner` 控制客户端重连，`2` = 网络状态重放，`3` = `core.stats('detail')`。计时器未被推迟时由 45 秒看门狗触发；若深睡/后台对齐推迟了所有计时器，会在下一次审计 tick、亮屏/唤醒对账或网络事件入口发现已超 45 秒的悬挂轮次并立即释放（此时阻塞秒数就是真实卡住的墙钟秒数，可直接看出卡了多久、卡在哪一步）。
+- **自检恢复（`auditResume`）**：`[此前超时次数, 是否采到 TUN 计数]`，表示超时/阻塞释放后新一轮自检已完成。
+- **采样失败（`sampleFailed`）**：`values` 可能为 `[阶段码, 超时标志]`（超时标志 `1` 表示超时，0 表示返回失败或未连接），兼容不显示数值的旧说明。
+- **控制 IPC 重建（`ipcRebuild`）**：`[原因码, 详情]`，`1` 表示同一已连接会话连续 3 次 RPC 超时后强制重建控制客户端（详情为剩余挂起请求数，受 20 秒冷却限制）；`2` 表示自检看门狗/自检内 `reconnectOwner` 超时主动丢弃旧客户端（详情为阶段码或 `1`）。重建只关闭并新建客户端套接字，不重启动核心、不重新 `listen`、不改发布 token。
+- **受控会话重启（`coreRestart`）**：`[原因码, 连续失败次数]`，`1` 表示扩展自身控制客户端连续 3 次重连失败/超时（按 5s/10s/20s/30s 退避节奏间隔），`2` 表示核心已连上但 `core.stats` 连续 3 次失败/超时。扩展在 `conn.destroy()` 前先完成 `tun.stop`/`engine.stop`（各约 4–5 秒有界等待，超时照记 `stopFailed`）、清会话文件与 socket、置 `vpnActive=false` 并写入本条诊断，然后销毁 VPN 连接并停止扩展；受 10 分钟冷却限制，不会反复自启循环。
+- **应用进程异常退出/卡死事件（`appExit`）**：`[类型码, PID, 原因码]`。类型码 `1` 崩溃（`APP_CRASH`），`2` 卡死（`APP_FREEZE`），`3` 被杀（`APP_KILLED`）。原因码取系统整型 `reason`/`kill_reason` 等（非整型或缺失记 `0`）。`APP_KILLED` 的 `reason` 数值对照系统 KillReason 常量可进一步区分 LMK、资源管控与看门狗回收。
+
+旧扩展被强杀（无 `extDestroy`）时，旧 `concord-session.json` 可能仍在磁盘上。新扩展会先用新 token 重写同一 `concord.sock` 路径；界面若在文件替换前已开始拨旧 token，会因 HMAC token 不匹配失败，但此前 `state === 'connecting'` 早退会挡住新 token 的拨号，且文件监视回调在 `syncingOwner` 期间被直接丢弃。现在拨号按目标 `(path, token)` 单飞共享、不同目标或超 25 秒的 `connecting` 旧轮次直接原子替换旧客户端（旧挂起请求由 `close()`/`failAll` 立即 reject，不等计时器），`syncCoreOwner` 在并发调用且目标 key 已变化时也直接取代旧轮次并用轮次号隔离迟到收尾。
 
 记录按本地时间倒序显示。“隐藏例行采样”便于跨夜查找启动、取消、网络和退出事件。收包、丢包、发送错误、UDP 回复为 TUN 计数，活跃 TCP 是采样时的瞬时值。出口保护拒绝累计包含超时。网络刷新记录中 1 表示发生变化，0 表示未观察到变化。
 
@@ -40,6 +55,8 @@ VPN 扩展的公开 onCreate 只有 Want，无法取得与 UIAbility 相同的�
 - 固定 Concord 版本 75f4014 的 bins/ohos/src/platform.rs 将保护失败映射为 Protection::Refused，crates/net/src/sockets.rs 的 Sockets::route 随即返回错误。桥接线程等待实际保护结果，最多 3 秒。用同一 socket 的独立描述符防止迟到操作命中复用的 fd。尚未完成的系统调用最多隔离 64 个描述符，耗尽时拒拨，不能强行关闭仍可能被系统使用的描述符。需真机确认系统对复制 fd 的保护效果和建隧道前的下载兼容性。
 - crates/api/src/control/network.rs 与 crates/engine/src/engine.rs 表明 interfaceChanged=true 会关闭所有连接。扩展对链路或 DNS 变化采用 false 刷新网络状态。亮屏、网络事件及 5 分钟低频对账利用 STARTUP 与 ACTIVE 的差值发现累计至少 60 秒深睡，调用 network.reset 刷新解析器连接。固定版没有通用的“仅关闭空闲连接”接口，不按静默时长删除 TCP 或 UDP，也不周期重载配置。
 - 扩展独立采集 core.stats 的 detail 视图，不做周期外网探测。界面和扩展分别追加应用沙箱中的 vpn-ui.log、vpn-ext.log，各保留当前和上一段，每段最多 48 KiB，总计最多 192 KiB。记录独立随机会话号、时间、固定事件名与数字计数，不记录握手凭据、地址、域名、配置、坐标或异常原文。异常断电、存储故障、系统回收和轮转均可能导致记录不完整。
+- 深睡或后台资源调度可能推迟 JS 计时器而不立即推迟套接字/系统事件回调，因此所有关键路径不只看 `setTimeout` 超时：拨号 `connect`/HMAC/send 用 close-abort 竞速（`close()` 同步拒绝所有 `guardAsync` 等待并 reject 全部 pending RPC）；`close()` 期间迟到的 `LocalSocket.connect` 成功会再次显式关闭 fd，避免泄漏已连接套接字；`auditTunnel` 的外层 45 秒看门狗与入口 45 秒陈旧锁回收双重兜底，轮次号与取消 Promise 保证旧轮次迟到回包和 `finally` 不影响新轮次。连续 RPC 超时达到 3 次且处于冷却期外时直接重建控制 IPC 客户端；对扩展自身 `ownsPublication` 只重连不重 `listen`、不重发布、不重新 apply；UI `connectExternal` 场景只重拨当前会话文件仍匹配的 `(socket, token)`，token 已变则交回 owner 监控。
+- UI 进程用 `@kit.PerformanceAnalysisKit` 的 `hiAppEvent.addWatcher` 订阅 `OS` 域 `APP_CRASH`/`APP_FREEZE`/`APP_KILLED`（无权限声明、无权限弹窗，watcher 名 `flclashVpnExit`，UI 销毁时 `removeWatcher`）。该订阅完全尽力而为：跨进程 `APP_KILLED` 是否下发给同应用 UI 进程取决于系统 hiviewdfx 策略，订阅不可用或抛错时不影响任何启动/停止路径；下次若收到 `appExit` 即可直接佐证旧扩展是崩溃、卡死还是被杀。
 - 本机回归使用 Node 脚本模拟生命周期及 SDK、原生 socketpair 验证保护等待和迟到回执，并构建未签名 HAP。以上真机步骤需另行执行，不能据本机结果断定设备夜间故障原因。
 
 ## 本机复测
@@ -48,7 +65,7 @@ VPN 扩展的公开 onCreate 只有 Want，无法取得与 UIAbility 相同的�
 
 ```bash
 set -e
-for test in tools/*_check.mjs; do node "$test"; done
+for test in tools/*_check.mjs; do node "$test"; done   # 含 tools/rpc_watchdog_check.mjs（悬挂 Promise/计时器推迟/手递竞态回归）
 mkdir -p build
 clang++ -std=c++17 -pthread -fsanitize=address,undefined tools/protect_gate_test.cpp -o build/protect_gate_test
 build/protect_gate_test

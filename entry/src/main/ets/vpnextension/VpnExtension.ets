@@ -38,6 +38,8 @@ import { installIntegrationHooks } from '../services/IntegrationHooks';
 
 const DOMAIN: number = 0x0f1c;
 const TAG: string = 'FlClashVpnExtension';
+/** Bounded wait for tun.stop/engine.stop during teardown so conn.destroy is never starved. */
+const TEARDOWN_RPC_TIMEOUT_MS: number = 4000;
 
 export default class FlClashVpnExtension extends VpnExtensionAbility {
   private conn: vpnExtension.VpnConnection | null = null;
@@ -45,6 +47,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   private store: AppStore = AppStore.get();
   private cleanupTask: Promise<void> | null = null;
   private destroyed: boolean = false;
+  private restarting: boolean = false;
   private tunFd: number = -1;
   private adoptedSession: string = '';
   private tunRequested: boolean = false;
@@ -291,6 +294,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     VpnDiagnostics.record('tunReady');
     this.store.vpnActive = true;
     this.store.notify();
+    this.store.setCoreRecoveryHandler((): void => {
+      this.restartUnresponsiveCore();
+    });
     this.store.startTunnelMonitor();
 
     // 8. engine.start: reconcile listeners (mixed port etc.) under the running state.
@@ -321,6 +327,43 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     return this.cleanupTask;
   }
 
+  /**
+   * Controlled recovery for a core whose engine/owner IPC no longer answers:
+   * never leave a zombie TUN up. Teardown (session/socket removal + TUN stop)
+   * completes BEFORE conn.destroy(), because the system kills the process
+   * ~3 ms after conn.destroy() resolves.
+   */
+  private restartUnresponsiveCore(): void {
+    if (this.destroyed || this.restarting || this.cleanupTask !== null) {
+      return;
+    }
+    this.restarting = true;
+    hilog.warn(DOMAIN, TAG, 'unresponsive core; running controlled session restart');
+    this.cleanup().then(() => {
+      this.stopSelfExtension().then(() => {
+        this.exitExtensionProcess();
+      }, () => {
+        this.exitExtensionProcess();
+      });
+    }, () => {
+      this.exitExtensionProcess();
+    });
+  }
+
+  private async withTeardownDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+    let timer: number = -1;
+    const timeout = new Promise<T>((_resolve: (v: T) => void, reject: (e: Error) => void) => {
+      timer = setTimeout(() => {
+        reject(new Error('teardown step timeout'));
+      }, ms);
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async teardown(): Promise<void> {
     this.store.stopTunnelMonitor();
     VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
@@ -335,7 +378,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     if (this.tunRequested && rpcUp) {
       try {
-        await this.core.tunStop();
+        await this.withTeardownDeadline(this.core.tunStop(TEARDOWN_RPC_TIMEOUT_MS), TEARDOWN_RPC_TIMEOUT_MS + 500);
         VpnDiagnostics.record('tunStop');
         hilog.info(DOMAIN, TAG, 'tun.stop ok');
       } catch (err) {
@@ -347,7 +390,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.tunRequested = false;
     if (rpcUp) {
       try {
-        await this.core.engineStop();
+        await this.withTeardownDeadline(this.core.engineStop(), TEARDOWN_RPC_TIMEOUT_MS + 1000);
         hilog.info(DOMAIN, TAG, 'engine.stop ok');
       } catch (err) {
         hilog.warn(DOMAIN, TAG, 'engine.stop failed');
@@ -366,6 +409,9 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       }
       hilog.info(DOMAIN, TAG, 'cleared owned session before conn.destroy');
     }
+    // Publish local readiness drop before conn.destroy() for the same reason.
+    this.store.vpnActive = false;
+    this.store.notify();
     if (this.conn !== null) {
       try {
         await this.conn.destroy();
@@ -382,8 +428,6 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     } catch (err) {
       // ignore
     }
-    this.store.vpnActive = false;
-    this.store.notify();
   }
 
   private async stopSelfExtension(): Promise<void> {

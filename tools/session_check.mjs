@@ -77,6 +77,7 @@ core = {
     return true;
   },
   closeExternal() { this.external = false; this.set('disconnected'); },
+  onIpcRebuild: noop,
   general: async () => ({ token }), listRules: async () => [token], lastWarnings: async () => [token]
 };
 for (const name of ['State','EngineStatus','Traffic','Proxies','Connections','Log','Dns','Route','Mesh','Events']) {
@@ -239,7 +240,7 @@ const conn = { create: async () => 8, protectProcessNet: async () => {
 kit.vpnExtension = { createVpnConnection: () => conn };
 let adoptions = 0;
 kit.native.adoptFd = () => { adoptions++; return '1'; };
-kit.AppStore = { get: () => ({ init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: '' }) };
+kit.AppStore = { get: () => ({ init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, setCoreRecoveryHandler: noop, settings: {}, selectedProfileId: '' }) };
 kit.ProfilesState = { ensure: () => ({}) };
 core.ownsPublication = () => true;
 core.markTunnelRunning = () => kit.CoreSession.markRunning(dir);
@@ -268,7 +269,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   const applyGate = Promise.withResolvers();
   const metaOnly = mode.startsWith('meta-');
   const extensionStore = {
-    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
+    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, setCoreRecoveryHandler: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
     lastApplyError: 'recipe failed', vpnActive: false,
     applySelectedForCore: async () => { calls.push('whole'); return true; }
   };
@@ -371,7 +372,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   // timeout, but the session start must already be persisted.
   const calls = [];
   const hangStore = {
-    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: '', lastApplyError: '', vpnActive: false
+    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, setCoreRecoveryHandler: noop, settings: {}, selectedProfileId: '', lastApplyError: '', vpnActive: false
   };
   kit.AppStore = { get: () => hangStore };
   kit.ProfilesState = { ensure: () => ({ applySelectedForCore: async () => true }) };

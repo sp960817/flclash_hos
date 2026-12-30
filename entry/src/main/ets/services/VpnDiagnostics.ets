@@ -8,7 +8,8 @@ export type VpnEvent = 'extCreate' | 'extDestroy' | 'startFailed' | 'tunReady' |
   'netFailed' | 'netReady' | 'netOffline' | 'netUpdate' | 'netRetry' | 'wake' | 'resolverFailed' |
   'ipcUp' | 'ipcDown' | 'engineRunning' | 'engineIdle' | 'uiExit' | 'uiDestroy' | 'uiLost' | 'uiAttachFailed' |
   'keepRequest' | 'keepGranted' | 'keepCancel' | 'keepError' | 'keepPermission' |
-  'keepLocation' | 'keepRelease' | 'keepStopError' | 'keepTimeout';
+  'keepLocation' | 'keepRelease' | 'keepStopError' | 'keepTimeout' |
+  'auditBlock' | 'auditTimeout' | 'auditResume' | 'ipcRebuild' | 'coreRestart' | 'appExit';
 
 export interface VpnRecord {
   time: number;

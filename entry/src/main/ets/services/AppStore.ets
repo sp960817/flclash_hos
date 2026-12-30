@@ -26,7 +26,7 @@ import native from 'libconcordbridge.so';
 import { VpnDiagnostics } from './VpnDiagnostics';
 import { BusinessError, commonEventManager, systemDateTime } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { hilog, hiAppEvent } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
 import { SettingsStore } from './SettingsStore';
 import { CoreRole, CoreSession, CoreSessionInfo, SESSION_FILE_NAME, sessionUptimeMs } from './CoreSession';
@@ -91,6 +91,30 @@ export const OWNER_RECONNECT_MAX_MS: number = 30000;
 export const NET_RETRY_BASE_MS: number = 1000;
 export const NET_RETRY_MAX_MS: number = 8000;
 export const NET_RETRY_MAX_ATTEMPTS: number = 3;
+/** Hard budget for one tunnel audit before its in-flight latch is force-released. */
+export const AUDIT_HARD_TIMEOUT_MS: number = 45000;
+/** Hard deadline for owner IPC reconnect inside an audit. */
+export const AUDIT_RECONNECT_TIMEOUT_MS: number = 15000;
+/** Local hard deadline for core.stats('detail') inside an audit. */
+export const AUDIT_STATS_TIMEOUT_MS: number = 12000;
+/** RPC timeout passed down to core.stats inside an audit. */
+export const AUDIT_STATS_RPC_TIMEOUT_MS: number = 8000;
+/** RPC timeout for wake-time network.reset. */
+export const AUDIT_NETWORK_RESET_TIMEOUT_MS: number = 10000;
+/** Backoff bounds between failed extension owner-IPC reconnects. */
+export const AUDIT_RECONNECT_BASE_MS: number = 5000;
+export const AUDIT_RECONNECT_MAX_MS: number = 30000;
+/** Consecutive failed owner IPC reconnects before controlled core session restart. */
+export const OWNER_RECONNECT_FAIL_LIMIT: number = 3;
+/** Consecutive failed detail-stats samples on a connected core before restart escalation. */
+export const AUDIT_STATS_FAIL_LIMIT: number = 3;
+/** Cooldown between controlled core restarts to avoid restart loops. */
+export const CORE_RESTART_COOLDOWN_MS: number = 600000;
+/** Age after which a stuck syncingOwner latch may be superseded. */
+export const OWNER_SYNC_STALE_MS: number = 45000;
+/** RPC timeout for network.update and age bound for an unfinished network flush. */
+export const NET_UPDATE_RPC_TIMEOUT_MS: number = 8000;
+export const NET_FLUSH_STALE_MS: number = 20000;
 
 /** Default network snapshot read from @ohos.net.connection. */
 interface NetStateInfo {
@@ -252,6 +276,11 @@ export class AppStore {
   private ownerReadErrorLogged: boolean = false;
   private connectionsDirty: boolean = false;
   private syncingOwner: boolean = false;
+  private syncingStartedAt: number = 0;
+  private syncRound: number = 0;
+  private ownerSyncDirty: boolean = false;
+  private dialTargetKey: string = '';
+  private dialTargetAt: number = 0;
   private attachTimer: number = -1;
   private attachDeadline: number = 0;
   private attachReason: string = '';
@@ -268,6 +297,25 @@ export class AppStore {
   private screen?: commonEventManager.CommonEventSubscriber;
   private sleepBaseline = -1;
   private sampling = false;
+  private samplingToken: number = 0;
+  private samplingStage: number = 0;
+  private samplingStartWall: number = 0;
+  private samplingWatchdog: number = -1;
+  private auditCancel: ((e: Error) => void) | null = null;
+  private auditTimeouts: number = 0;
+  private auditRecoverNeeded: boolean = false;
+  private ownerReconnectFails: number = 0;
+  private nextOwnerReconnectAt: number = 0;
+  private statsFails: number = 0;
+  private lastCoreRestartAt: number = 0;
+  private coreRecoveryHandler: (() => void) | null = null;
+  private resetPending: boolean = false;
+  private resetStartedAt: number = 0;
+  private exitWatcher: hiAppEvent.Watcher | null = null;
+  private lastExitEventKey: string = '';
+  private lastExitEventAt: number = 0;
+  private netFlushStartedAt: number = 0;
+  private netFlushToken: number = 0;
   private netEpoch: number = 0;
   private netReportedUplink: string = '';
   private netReportedDnsKey: string = '';
@@ -570,6 +618,9 @@ export class AppStore {
   }
 
   private startOwnerMonitor(): void {
+    if (this.role === 'ui') {
+      this.startExitEventWatch();
+    }
     if (this.ownerTimer !== -1) {
       return;
     }
@@ -582,7 +633,7 @@ export class AppStore {
           if (this.ownerWatcher !== null && (event.fileName === SESSION_FILE_NAME ||
             event.fileName.endsWith('/' + SESSION_FILE_NAME))) {
             this.syncCoreOwner().catch(() => {
-              // Periodic fallback also handles transient dial failures.
+              // Concurrent calls set ownerSyncDirty so this event is not lost.
             });
           }
         });
@@ -684,20 +735,53 @@ export class AppStore {
     }
     this.attachDeadline = 0;
     this.syncPumpRunning = false;
+    this.syncRound++;
+    this.syncingOwner = false;
+    this.ownerSyncDirty = false;
+    this.dialTargetKey = '';
   }
 
   /**
    * Single-core follow-up, runs every OWNER_POLL_MS in the UI process and on
    * EntryAbility.onForeground: switch to the extension's core when its
    * session file appears, drop it and try the local core when it is gone.
+   * Concurrent calls coalesce into ownerSyncDirty instead of dropping a
+   * session-file change; a wedged sync/dial latch can be superseded once stale.
    */
   async syncCoreOwner(): Promise<void> {
-    if (this.role !== 'ui' || this.syncingOwner || this.filesDir === '') {
+    if (this.role !== 'ui' || this.filesDir === '') {
       return;
     }
+    if (this.syncingOwner) {
+      if (Date.now() - this.syncingStartedAt < OWNER_SYNC_STALE_MS) {
+        // If the published token changed while a dial to another token is stuck
+        // in flight (doze timers deferred), supersede it now rather than waiting
+        // for that dial's timeout timer. Same-target events only mark dirty.
+        let desiredKey = '';
+        if (this.dialTargetKey !== '') {
+          const current = CoreSession.inspect(this.filesDir);
+          if (current.status === 'ok' && current.info !== null) {
+            desiredKey = CoreSession.key(current.info);
+          }
+        }
+        if (desiredKey === '' || desiredKey === this.dialTargetKey) {
+          this.ownerSyncDirty = true;
+          return;
+        }
+        this.log('syncCoreOwner: published token changed during dial, superseding');
+      }
+      // Superseded round: bump round so its late continuation/finally is inert.
+      this.syncRound++;
+    }
+    const round = ++this.syncRound;
     this.syncingOwner = true;
+    this.syncingStartedAt = Date.now();
+    this.ownerSyncDirty = false;
     try {
       const read = CoreSession.inspect(this.filesDir);
+      if (round !== this.syncRound) {
+        return;
+      }
       if (read.status === 'error') {
         // A present-but-unreadable/malformed file is not an absent session.
         // Keep any attached external core and its timing intact; retry later.
@@ -726,20 +810,31 @@ export class AppStore {
             }
             return;
           }
-          // The socket path is reused. A new token means a new process,
-          // even if EOF from the old process has not been delivered yet.
-          this.core.closeExternal();
+          if (key === this.stoppedSessionKey) {
+            this.core.closeExternal();
+            return;
+          }
+          // The socket path is reused. A new token means a new process.
+          // Do NOT closeExternal() into a disconnected detour here: connectExternal
+          // supersedes the old client atomically and tags lastDropCause = 4, so the
+          // hand-over neither flashes an extra disconnect nor clears newer state.
         }
         if (key === this.stoppedSessionKey) {
           return;
         }
         if (this.core.getState() === 'connecting') {
-          this.log('syncCoreOwner: dial already in progress (state=connecting)');
-          return;
+          if (this.dialTargetKey === key && Date.now() - this.dialTargetAt < OWNER_SYNC_STALE_MS) {
+            this.log('syncCoreOwner: dial already in progress for current session');
+            return;
+          }
+          // Dialing a stale token or stuck in connecting: fall through and let
+          // connectExternal supersede that attempt with the current session key.
+          this.log('syncCoreOwner: superseding stale/mismatched in-flight dial');
         }
         if (key !== this.sessionAttemptKey) {
           this.sessionAttemptKey = key;
           this.sessionAttempts = 0;
+          this.nextSessionRetry = 0;
         }
         // A local core that came up after an earlier failed attempt for this very
         // session entry means the file is stale (crashed extension): keep local.
@@ -768,6 +863,9 @@ export class AppStore {
               return;
             }
           }
+          if (round !== this.syncRound) {
+            return;
+          }
         }
         this.sessionAttempts++;
         // Bound the fast retries: the first MAX_SESSION_ATTEMPTS stay at the
@@ -783,14 +881,23 @@ export class AppStore {
         if (this.core.isLocalActive()) {
           this.core.releaseLocalForExtension();
         }
+        this.dialTargetKey = key;
+        this.dialTargetAt = Date.now();
         const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
         this.log('syncCoreOwner: connectExternal ok=' + (ok ? 'true' : 'false')
           + ' state=' + this.core.getState());
+        if (round !== this.syncRound) {
+          // A newer sync round owns the connection now: never close it from here.
+          return;
+        }
         if (ok && this.core.isExternalConnected() && key !== this.stoppedSessionKey) {
           // Validate the session and read its start stamps from ONE snapshot;
           // a replacement between two reads must not transfer the old link's
           // identity onto the new session's timing.
           const verifiedRead = CoreSession.inspect(this.filesDir);
+          if (round !== this.syncRound) {
+            return;
+          }
           const verified = verifiedRead.status === 'ok' ? verifiedRead.info : null;
           if (verified !== null && CoreSession.key(verified) === key) {
             this.sessionAttempts = 0;
@@ -805,12 +912,19 @@ export class AppStore {
         if (!ok && this.sessionAttempts === MAX_SESSION_ATTEMPTS && key !== this.stoppedSessionKey) {
           VpnDiagnostics.record('uiAttachFailed', [this.sessionAttempts], session.diagnosticId ?? 0);
         }
-        if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
+        // Only close the client this run dialed; never tear down a different
+        // external session that became connected in the meantime.
+        const stillTarget = !this.core.isExternalConnected() || this.sessionAttemptKey === key;
+        if ((this.core.getState() !== 'disconnected' || this.core.isExternalActive()) && stillTarget) {
           this.core.closeExternal();
         }
         return;
       }
+      if (round !== this.syncRound) {
+        return;
+      }
       // No session file: VPN is off (or the extension is tearing down).
+      this.dialTargetKey = '';
       const released = this.sessionAttemptKey !== '' && this.sessionAttemptKey !== this.stoppedSessionKey;
       if (released) {
         this.vpnStopEpoch++;
@@ -834,8 +948,19 @@ export class AppStore {
         await this.tryStartLocalCore(false);
       }
     } finally {
-      this.syncingOwner = false;
-      this.refreshOwnerTimerInterval();
+      if (this.syncRound === round) {
+        this.syncingOwner = false;
+        this.dialTargetKey = '';
+        this.refreshOwnerTimerInterval();
+        if (this.ownerSyncDirty && this.role === 'ui' && this.filesDir !== '') {
+          this.ownerSyncDirty = false;
+          // Re-run on microtask (not a timer, which doze/background throttling may
+          // defer) so a queued session-file event is reconciled immediately.
+          Promise.resolve().then(() => {
+            this.syncCoreOwner().catch(() => {});
+          });
+        }
+      }
     }
   }
 
@@ -916,6 +1041,9 @@ export class AppStore {
     this.core.onState((state: CoreState, detail: string) => {
       this.onCoreState(state, detail);
     });
+    this.core.onIpcRebuild((reason: number, detail: number) => {
+      VpnDiagnostics.record('ipcRebuild', [reason, detail]);
+    });
     this.core.onEngineStatus((status: EngineStatus) => {
       if (this.core.isExternalActive() && this.sessionAttemptKey === this.stoppedSessionKey) {
         return;
@@ -976,7 +1104,9 @@ export class AppStore {
       VpnDiagnostics.record(state === 'connected' ? 'ipcUp' : 'ipcDown');
     }
     if (this.role === 'ui' && this.coreOwner === 'extension' && previous === 'connected' && state !== 'connected') {
-      VpnDiagnostics.record('uiLost');
+      // Reason codes: 1=transport closed, 2=dial/handshake failed, 3=closeExternal,
+      // 4=superseded by new dial, 5=local listener retired, 6=core.stop.
+      VpnDiagnostics.record('uiLost', [this.core.lastDropCause || 1]);
     }
     if (state === 'disconnected' && this.role === 'ui' && this.coreOwner === 'local' &&
       this.netMonitorStarted && !this.core.isLocalActive()) {
@@ -1320,7 +1450,12 @@ export class AppStore {
       return;
     }
     this.sleepBaseline = this.sleepTime();
-    this.tunnelTimer = setInterval(() => this.auditTunnel(), 300000);
+    this.ownerReconnectFails = 0;
+    this.nextOwnerReconnectAt = 0;
+    this.statsFails = 0;
+    this.tunnelTimer = setInterval(() => {
+      this.auditTunnel().catch(() => {});
+    }, 300000);
     try {
       const screen = commonEventManager.createSubscriberSync({
         events: [commonEventManager.Support.COMMON_EVENT_SCREEN_ON]
@@ -1335,7 +1470,7 @@ export class AppStore {
       // Network notifications and the sparse audit remain available.
     }
     this.core.watchEngineState().catch(() => false);
-    this.auditTunnel();
+    this.auditTunnel().catch(() => {});
   }
 
   stopTunnelMonitor(): void {
@@ -1352,7 +1487,126 @@ export class AppStore {
       clearInterval(this.tunnelTimer);
       this.tunnelTimer = -1;
     }
+    if (this.samplingWatchdog !== -1) {
+      clearTimeout(this.samplingWatchdog);
+      this.samplingWatchdog = -1;
+    }
+    // Invalidate any in-flight round so its late completion cannot write samples
+    // or reset state after the monitor was stopped.
+    this.samplingToken++;
+    this.cancelActiveAuditRound();
+    this.sampling = false;
+    this.samplingStage = 0;
+    this.coreRecoveryHandler = null;
     this.stopNetworkMonitor();
+  }
+
+  /** AppStore supplies the controlled teardown/restart path from VpnExtension. */
+  setCoreRecoveryHandler(handler: (() => void) | null): void {
+    this.coreRecoveryHandler = handler;
+  }
+
+  /**
+   * Permission-free app-scoped OS fault watcher (hiAppEvent.addWatcher for the
+   * app itself). Records crash / freeze / killed events (incl. LMK or watchdog
+   * kills of the VPN extension process when delivered to the UI watcher) so
+   * abrupt session endings can be attributed without guessing. Never requests
+   * permissions and never blocks startup on failure.
+   */
+  private startExitEventWatch(): void {
+    if (this.role !== 'ui' || this.exitWatcher !== null) {
+      return;
+    }
+    try {
+      const watcher: hiAppEvent.Watcher = {
+        name: 'flclashVpnExit',
+        appEventFilters: [{
+          domain: 'OS',
+          names: ['APP_CRASH', 'APP_FREEZE', 'APP_KILLED']
+        }],
+        onReceive: (domain: string, groups: Array<hiAppEvent.AppEventGroup>): void => {
+          this.onHiAppEvents(domain, groups);
+        }
+      };
+      hiAppEvent.addWatcher(watcher);
+      this.exitWatcher = watcher;
+    } catch {
+      // SDK/runtime without hiAppEvent (or test host): keep file diagnostics only.
+      this.exitWatcher = null;
+    }
+  }
+
+  stopExitEventWatch(): void {
+    const watcher = this.exitWatcher;
+    this.exitWatcher = null;
+    if (watcher === null) {
+      return;
+    }
+    try {
+      hiAppEvent.removeWatcher(watcher);
+    } catch {
+      // best effort
+    }
+  }
+
+  private onHiAppEvents(domain: string, groups: Array<hiAppEvent.AppEventGroup>): void {
+    try {
+      if (!groups || groups.length === 0) {
+        return;
+      }
+      if (domain !== 'OS' && domain !== 'os') {
+        return;
+      }
+      for (const group of groups) {
+        const infos = group.appEventInfos;
+        if (!infos) {
+          continue;
+        }
+        for (const info of infos) {
+          const name = info.name || group.name;
+          let kind = 0;
+          if (name === 'APP_CRASH') {
+            kind = 1;
+          } else if (name === 'APP_FREEZE') {
+            kind = 2;
+          } else if (name === 'APP_KILLED') {
+            kind = 3;
+          }
+          if (kind === 0) {
+            continue;
+          }
+          const params = info.params as Record<string, Object>;
+          const pid = this.intEventParam(params, ['pid', 'processId', 'process_id']);
+          const reason = this.intEventParam(params, ['reason', 'kill_reason', 'exit_code', 'signal']);
+          const key = kind.toString() + ':' + pid.toString() + ':' + reason.toString();
+          const now = Date.now();
+          if (key === this.lastExitEventKey && now - this.lastExitEventAt < 2000) {
+            continue;
+          }
+          this.lastExitEventKey = key;
+          this.lastExitEventAt = now;
+          VpnDiagnostics.record('appExit', [kind, pid, reason]);
+        }
+      }
+    } catch {
+      // Malformed event payloads must never affect the store.
+    }
+  }
+
+  private intEventParam(params: Record<string, Object>, keys: string[]): number {
+    for (const key of keys) {
+      const value = params[key];
+      if (typeof value === 'number' && Number.isSafeInteger(Math.floor(value)) && isFinite(value)) {
+        return Math.floor(value);
+      }
+      if (typeof value === 'string' && value !== '') {
+        const parsed = Number(value);
+        if (isFinite(parsed) && Number.isSafeInteger(Math.floor(parsed))) {
+          return Math.floor(parsed);
+        }
+      }
+    }
+    return 0;
   }
 
   private sleepTime(): number {
@@ -1365,7 +1619,7 @@ export class AppStore {
   }
 
   private reconcileSleep(): void {
-    if (this.tunnelTimer === -1 || !this.core.isConnected()) {
+    if (this.tunnelTimer === -1) {
       return;
     }
     const now = this.sleepTime();
@@ -1376,40 +1630,254 @@ export class AppStore {
     this.sleepBaseline = now;
     if (previous >= 0) {
       VpnDiagnostics.record('wake', [Math.floor((now - previous) / 1000)]);
+      // Doze/background throttling may have deferred JS timers for a previous
+      // audit or RPC timeout: reclaim a stale sampling latch on wake itself.
+      this.recoverStalledAudit();
+      if (!this.core.isConnected()) {
+        return;
+      }
+      if (this.resetPending && Date.now() - this.resetStartedAt < AUDIT_NETWORK_RESET_TIMEOUT_MS * 3) {
+        return;
+      }
+      this.resetPending = true;
+      this.resetStartedAt = Date.now();
       // Pin 75f4014: network.reset resets resolver connections only.
-      this.core.resetNetwork().catch(() => VpnDiagnostics.record('resolverFailed'));
+      this.core.resetNetwork(AUDIT_NETWORK_RESET_TIMEOUT_MS).then(() => {
+        this.resetPending = false;
+      }, () => {
+        this.resetPending = false;
+        VpnDiagnostics.record('resolverFailed');
+      });
+    }
+  }
+
+  private cancelActiveAuditRound(): void {
+    const cancel = this.auditCancel;
+    this.auditCancel = null;
+    if (cancel !== null) {
+      cancel(new Error('audit round cancelled'));
+    }
+  }
+
+  private async withAuditDeadline<T>(work: Promise<T>, ms: number, cancelPromise: Promise<never>): Promise<T> {
+    let timer: number = -1;
+    const timeout = new Promise<T>((_resolve: (v: T) => void, reject: (e: Error) => void) => {
+      timer = setTimeout(() => {
+        reject(new Error('audit step timeout'));
+      }, ms);
+    });
+    try {
+      return await Promise.race([work, timeout, cancelPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Reclaims a sampling latch whose round exceeded AUDIT_HARD_TIMEOUT_MS.
+   * Works without any timer having fired: driven by audit entry, wake and
+   * network events, so deferred doze timers cannot wedge sampling forever.
+   */
+  private recoverStalledAudit(): boolean {
+    if (!this.sampling) {
+      return false;
+    }
+    if (Date.now() - this.samplingStartWall < AUDIT_HARD_TIMEOUT_MS) {
+      return false;
+    }
+    this.releaseStalledAudit();
+    return true;
+  }
+
+  /**
+   * Stage codes: 1=reconnectOwner, 2=network replay, 3=core.stats.
+   * Drops the wedged IPC client (rejects all its pending promises immediately),
+   * bumps samplingToken so the hung round's late continuation/finally is a no-op,
+   * and releases sampling for the next attempt.
+   */
+  private releaseStalledAudit(): void {
+    if (!this.sampling) {
+      return;
+    }
+    const stage = this.samplingStage;
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - this.samplingStartWall) / 1000));
+    if (this.samplingWatchdog !== -1) {
+      clearTimeout(this.samplingWatchdog);
+      this.samplingWatchdog = -1;
+    }
+    this.samplingToken++;
+    this.cancelActiveAuditRound();
+    VpnDiagnostics.record('auditBlock', [stage, elapsedSec]);
+    VpnDiagnostics.record('auditTimeout', [stage, elapsedSec, Math.min(9999, this.auditTimeouts + 1)]);
+    this.auditTimeouts = Math.min(9999, this.auditTimeouts + 1);
+    this.auditRecoverNeeded = true;
+    this.sampling = false;
+    this.samplingStage = 0;
+    VpnDiagnostics.record('ipcRebuild', [2, stage]);
+    this.core.dropSessionClient('audit watchdog released stalled IPC');
+  }
+
+  private noteOwnerReconnectFailure(): void {
+    this.ownerReconnectFails++;
+    const shift = Math.min(this.ownerReconnectFails - 1, 3);
+    const delay = Math.min(AUDIT_RECONNECT_MAX_MS, AUDIT_RECONNECT_BASE_MS * Math.pow(2, shift));
+    this.nextOwnerReconnectAt = Date.now() + delay;
+    if (this.ownerReconnectFails >= OWNER_RECONNECT_FAIL_LIMIT) {
+      this.requestCoreRecovery(1, this.ownerReconnectFails);
+    }
+  }
+
+  private noteStatsFailure(): void {
+    if (!this.core.isConnected()) {
+      this.statsFails = 0;
+      return;
+    }
+    this.statsFails++;
+    if (this.statsFails < AUDIT_STATS_FAIL_LIMIT) {
+      return;
+    }
+    const fails = this.statsFails;
+    this.statsFails = 0;
+    if (this.role === 'extension' && this.core.ownsPublication()) {
+      this.requestCoreRecovery(2, fails);
+    }
+  }
+
+  /**
+   * Bounded, cooled-down controlled recovery when extension core IPC or engine
+   * RPC stays unresponsive across fresh client attempts. Records coreRestart
+   * BEFORE VpnExtension teardown/conn.destroy() so the log survives the kill.
+   */
+  private requestCoreRecovery(reason: number, attempts: number): void {
+    this.ownerReconnectFails = 0;
+    this.statsFails = 0;
+    const now = Date.now();
+    if (this.lastCoreRestartAt > 0 && now - this.lastCoreRestartAt < CORE_RESTART_COOLDOWN_MS) {
+      this.nextOwnerReconnectAt = now + AUDIT_RECONNECT_MAX_MS;
+      return;
+    }
+    this.lastCoreRestartAt = now;
+    this.nextOwnerReconnectAt = now + CORE_RESTART_COOLDOWN_MS;
+    VpnDiagnostics.record('coreRestart', [reason, attempts]);
+    const handler = this.coreRecoveryHandler;
+    if (handler !== null) {
+      handler();
     }
   }
 
   private async auditTunnel(): Promise<void> {
-    if (this.sampling || this.tunnelTimer === -1) {
+    if (this.tunnelTimer === -1) {
       return;
     }
+    if (this.sampling && !this.recoverStalledAudit()) {
+      return;
+    }
+    const round = ++this.samplingToken;
     this.sampling = true;
+    this.samplingStage = 0;
+    this.samplingStartWall = Date.now();
+    if (this.samplingWatchdog !== -1) {
+      clearTimeout(this.samplingWatchdog);
+      this.samplingWatchdog = -1;
+    }
+    this.samplingWatchdog = setTimeout(() => {
+      this.samplingWatchdog = -1;
+      if (this.sampling && this.samplingToken === round) {
+        this.releaseStalledAudit();
+        if (this.tunnelTimer !== -1 && this.role === 'extension') {
+          this.auditTunnel().catch(() => {});
+        }
+      }
+    }, AUDIT_HARD_TIMEOUT_MS);
+    let rejectCancel: (e: Error) => void = () => {};
+    const cancelPromise = new Promise<never>((_resolve: (v: never) => void, reject: (e: Error) => void) => {
+      rejectCancel = reject;
+    });
+    this.auditCancel = rejectCancel;
     const epoch = this.netEpoch;
+    const isCurrent = (): boolean => this.sampling && this.samplingToken === round && this.tunnelTimer !== -1;
     try {
       if (!this.core.isConnected()) {
-        await this.core.reconnectOwner();
+        if (this.role === 'extension' && Date.now() < this.nextOwnerReconnectAt) {
+          // Paced backoff between failed owner dials: still emit liveness rows so
+          // an operator can distinguish "backed off, not connected" from "stuck".
+          VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
+          VpnDiagnostics.record('sampleFailed', [1, 0]);
+          return;
+        }
+        this.samplingStage = 1;
+        let reconnected = false;
+        let reconnectTimedOut = false;
+        try {
+          reconnected = await this.withAuditDeadline(this.core.reconnectOwner(), AUDIT_RECONNECT_TIMEOUT_MS, cancelPromise);
+        } catch (err) {
+          reconnectTimedOut = true;
+          reconnected = false;
+        }
+        if (!isCurrent()) {
+          return;
+        }
+        if (!reconnected) {
+          if (reconnectTimedOut) {
+            VpnDiagnostics.record('ipcRebuild', [2, 1]);
+            this.core.dropSessionClient('audit reconnectOwner timed out');
+          }
+          this.noteOwnerReconnectFailure();
+          VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
+          VpnDiagnostics.record('sampleFailed', [1, reconnectTimedOut ? 1 : 0]);
+          return;
+        }
+        this.ownerReconnectFails = 0;
+        this.nextOwnerReconnectAt = 0;
       }
-      if (epoch !== this.netEpoch || this.tunnelTimer === -1) {
+      if (!isCurrent() || epoch !== this.netEpoch) {
         return;
       }
+      if (!this.core.isConnected()) {
+        VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
+        VpnDiagnostics.record('sampleFailed', [1, 0]);
+        return;
+      }
+      this.samplingStage = 2;
       this.replayNetworkChange();
       VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
-      const stats = await this.core.stats('detail');
-      if (epoch !== this.netEpoch || this.tunnelTimer === -1) {
+      this.samplingStage = 3;
+      const stats = await this.withAuditDeadline(this.core.stats('detail', AUDIT_STATS_RPC_TIMEOUT_MS),
+        AUDIT_STATS_TIMEOUT_MS, cancelPromise);
+      if (!isCurrent() || epoch !== this.netEpoch) {
         return;
       }
       const t = stats.tun;
       if (t) {
         VpnDiagnostics.record('tunSample', [t.rxPackets, t.rxDropped, t.txErrors, t.tcpActive, t.udpReplies]);
+        this.statsFails = 0;
+        if (this.auditRecoverNeeded || this.auditTimeouts > 0) {
+          VpnDiagnostics.record('auditResume', [this.auditTimeouts, 1]);
+        }
+        this.auditTimeouts = 0;
+        this.auditRecoverNeeded = false;
       } else {
-        VpnDiagnostics.record('sampleFailed');
+        VpnDiagnostics.record('sampleFailed', [3, 0]);
+        this.noteStatsFailure();
       }
-    } catch {
-      VpnDiagnostics.record('sampleFailed');
+    } catch (err) {
+      if (!isCurrent()) {
+        return;
+      }
+      VpnDiagnostics.record('sampleFailed', [this.samplingStage, 1]);
+      if (this.samplingStage === 3) {
+        this.noteStatsFailure();
+      }
     } finally {
-      this.sampling = false;
+      if (this.samplingToken === round) {
+        if (this.samplingWatchdog !== -1) {
+          clearTimeout(this.samplingWatchdog);
+          this.samplingWatchdog = -1;
+        }
+        this.auditCancel = null;
+        this.sampling = false;
+        this.samplingStage = 0;
+      }
     }
   }
 
@@ -1420,6 +1888,9 @@ export class AppStore {
     this.netMonitorStarted = true;
     this.netEpoch++;
     this.netDirty = false;
+    this.netFlushRunning = false;
+    this.netFlushToken++;
+    this.drainNetWaiters();
     this.netOfflinePending = false;
     this.netRetryAttempts = 0;
     this.netReportedUplink = '';
@@ -1516,6 +1987,9 @@ export class AppStore {
     this.netMonitorStarted = false;
     this.netEpoch++;
     this.netDirty = false;
+    this.netFlushRunning = false;
+    this.netFlushToken++;
+    this.drainNetWaiters();
     this.netOfflinePending = false;
     this.netRetryAttempts = 0;
     if (this.netDebounceTimer !== -1) {
@@ -1552,14 +2026,25 @@ export class AppStore {
     this.netRetryAttempts = 0;
     this.netDebounceTimer = setTimeout(() => {
       this.netDebounceTimer = -1;
-      if (this.tunnelTimer !== -1 && !this.core.isConnected()) {
-        this.auditTunnel();
-        return;
+      if (this.tunnelTimer !== -1) {
+        this.recoverStalledAudit();
+        if (!this.core.isConnected()) {
+          this.auditTunnel().catch(() => {});
+          return;
+        }
       }
       this.reportNetworkChange().catch(() => {
         // network.update failures are best effort
       });
     }, NET_REPORT_DEBOUNCE_MS);
+  }
+
+  private drainNetWaiters(): void {
+    const waiters = this.netWaiters;
+    this.netWaiters = [];
+    for (const wake of waiters) {
+      wake();
+    }
   }
 
   /** Null when the SDK/query failed; an offline state returns empty strings. */
@@ -1602,6 +2087,15 @@ export class AppStore {
     }
     while (this.netDirty && this.netMonitorStarted) {
       if (this.netFlushRunning) {
+        if (Date.now() - this.netFlushStartedAt >= NET_FLUSH_STALE_MS) {
+          // A wedged flush (e.g. RPC timer deferred through deep sleep) must not
+          // pin netFlushRunning or netWaiters forever. Abandon its token so its
+          // late reply/finally cannot overwrite state or clear the next flush.
+          this.netFlushToken++;
+          this.netFlushRunning = false;
+          this.drainNetWaiters();
+          continue;
+        }
         await new Promise<void>((resolve: () => void) => {
           this.netWaiters.push(resolve);
         });
@@ -1609,22 +2103,22 @@ export class AppStore {
       }
       this.netDirty = false;
       this.netFlushRunning = true;
+      this.netFlushStartedAt = Date.now();
+      const flushToken = ++this.netFlushToken;
       try {
-        await this.flushNetworkChange();
+        await this.flushNetworkChange(flushToken);
       } catch (err) {
         // best effort; retry/event/reconnect reconciles
       } finally {
-        this.netFlushRunning = false;
-        const waiters = this.netWaiters;
-        this.netWaiters = [];
-        for (const wake of waiters) {
-          wake();
+        if (this.netFlushToken === flushToken) {
+          this.netFlushRunning = false;
+          this.drainNetWaiters();
         }
       }
     }
   }
 
-  private async flushNetworkChange(): Promise<void> {
+  private async flushNetworkChange(flushToken: number = -1): Promise<void> {
     const epoch = this.netEpoch;
     this.reconcileSleep();
     const state = this.readNetState();
@@ -1664,7 +2158,8 @@ export class AppStore {
     } catch (err) {
       ok = false;
     }
-    if (epoch !== this.netEpoch || !this.netMonitorStarted) {
+    if ((flushToken >= 0 && flushToken !== this.netFlushToken) || epoch !== this.netEpoch ||
+      !this.netMonitorStarted) {
       return;
     }
     if (session !== this.sessionGeneration || !this.core.isConnected()) {
@@ -1740,7 +2235,7 @@ export class AppStore {
         p.set('dnsServers', dnsServers);
       }
       p.set('interfaceChanged', interfaceChanged);
-      await this.core.request('network.update', p.build());
+      await this.core.request('network.update', p.build(), NET_UPDATE_RPC_TIMEOUT_MS);
       this.networkUpdatesSent++;
       return true;
     } catch (err) {

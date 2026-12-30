@@ -51,6 +51,9 @@ export interface RpcCallHandle {
 }
 
 const HANDSHAKE_LABEL: string = 'concord-ipc/1';
+const LOCAL_CONNECT_TIMEOUT_MS: number = 6000;
+const TCP_CONNECT_TIMEOUT_MS: number = 6000;
+const HANDSHAKE_STEP_TIMEOUT_MS: number = 5000;
 
 function concatBytes(parts: Uint8Array[]): Uint8Array {
   let total = 0;
@@ -159,6 +162,8 @@ export class JsonRpcClient {
   private handshakeTimer: number = -1;
   private listener: NotificationListener | null = null;
   private disconnectListener: (() => void) | null = null;
+  private rpcTimeoutListener: ((method: string, pendingCount: number) => void) | null = null;
+  private closeWaiters: Set<() => void> = new Set<() => void>();
   private isOpen: boolean = false;
   private endpointLabel: string = '';
 
@@ -178,9 +183,68 @@ export class JsonRpcClient {
     this.disconnectListener = listener;
   }
 
+  /** Invoked after an RPC request times out and its pending entry was removed. */
+  setRpcTimeoutListener(listener: ((method: string, pendingCount: number) => void) | null): void {
+    this.rpcTimeoutListener = listener;
+  }
+
+  get pendingCount(): number {
+    return this.pending.size;
+  }
+
+  /**
+   * Bounds a native Promise that has no reliable JS-level settle guarantee
+   * (LocalSocket.connect, LocalSocket.send, crypto HMAC). Rejects immediately
+   * when failAll()/close() runs (closeWaiters), so a hanging native call never
+   * keeps an await suspended even if timer callbacks are deferred by doze.
+   */
+  private async guardAsync<T>(work: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+    let timer: number = -1;
+    let rejectGate: (e: Error) => void = (_e: Error): void => {};
+    const gate = new Promise<T>((_resolve: (v: T) => void, reject: (e: Error) => void) => {
+      rejectGate = reject;
+    });
+    const abortFn = (): void => {
+      rejectGate(new Error('client closed'));
+    };
+    this.closeWaiters.add(abortFn);
+    const timeout = new Promise<T>((_resolve: (v: T) => void, reject: (e: Error) => void) => {
+      timer = setTimeout(() => {
+        reject(new Error(timeoutMessage));
+        this.failAll(new Error(timeoutMessage));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([work, gate, timeout]);
+    } finally {
+      if (timer !== -1) {
+        clearTimeout(timer);
+        timer = -1;
+      }
+      this.closeWaiters.delete(abortFn);
+    }
+  }
+
+  private static closeLocalInstance(sock: socket.LocalSocket): void {
+    try {
+      sock.close().catch(() => {});
+    } catch (err) {
+      // already closed
+    }
+  }
+
+  private static closeTcpInstance(sock: socket.TCPSocket): void {
+    try {
+      sock.close().catch(() => {});
+    } catch (err) {
+      // already closed
+    }
+  }
+
   /** Dials a core listening on a unix socket (LocalSocket). */
   async connectUnix(path: string, token: string): Promise<void> {
     this.endpointLabel = path;
+    this.closeSockets();
     const sock = socket.constructLocalSocketInstance();
     this.local = sock;
     sock.on('message', (info: socket.LocalSocketMessageInfo) => {
@@ -201,16 +265,35 @@ export class JsonRpcClient {
       }
       this.failAll(new Error('local socket closed'));
     });
-    await sock.connect({ address: { address: path }, timeout: 5000 });
-    if (this.local !== sock) {
-      throw new Error('socket closed during connect');
+    const connectWork = sock.connect({ address: { address: path }, timeout: 5000 }).then(() => {
+      if (this.local !== sock) {
+        // Native connect completed after close()/timeout: close the fd again.
+        JsonRpcClient.closeLocalInstance(sock);
+      }
+    });
+    try {
+      await this.guardAsync(connectWork, LOCAL_CONNECT_TIMEOUT_MS, 'local socket connect timed out');
+      if (this.local !== sock) {
+        throw new Error('socket closed during connect');
+      }
+      await this.handshake(token);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('local socket connect failed');
+      // Close a socket that finished connecting after close()/timeout as well,
+      // never leaving an unreferenced open fd to the core listener behind.
+      if (this.local === sock) {
+        this.failAll(error);
+      } else {
+        JsonRpcClient.closeLocalInstance(sock);
+      }
+      throw error;
     }
-    await this.handshake(token);
   }
 
   /** Dials a core listening on TCP (desktop concord daemon) - fallback path. */
   async connectTcp(host: string, port: number, token: string): Promise<void> {
     this.endpointLabel = host + ':' + port.toString();
+    this.closeSockets();
     const sock = socket.constructTCPSocketInstance();
     this.tcp = sock;
     sock.on('message', (info: socket.SocketMessageInfo) => {
@@ -231,11 +314,26 @@ export class JsonRpcClient {
       }
       this.failAll(new Error('tcp socket closed'));
     });
-    await sock.connect({ address: { address: host, port: port, family: 1 }, timeout: 5000 });
-    if (this.tcp !== sock) {
-      throw new Error('socket closed during connect');
+    const connectWork = sock.connect({ address: { address: host, port: port, family: 1 }, timeout: 5000 }).then(() => {
+      if (this.tcp !== sock) {
+        JsonRpcClient.closeTcpInstance(sock);
+      }
+    });
+    try {
+      await this.guardAsync(connectWork, TCP_CONNECT_TIMEOUT_MS, 'tcp socket connect timed out');
+      if (this.tcp !== sock) {
+        throw new Error('socket closed during connect');
+      }
+      await this.handshake(token);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('tcp socket connect failed');
+      if (this.tcp === sock) {
+        this.failAll(error);
+      } else {
+        JsonRpcClient.closeTcpInstance(sock);
+      }
+      throw error;
     }
-    await this.handshake(token);
   }
 
   private async handshake(token: string): Promise<void> {
@@ -252,11 +350,12 @@ export class JsonRpcClient {
         }
       }, 5000);
     });
-    this.rawSend(frameBytes(nonce)).catch((err: Error) => {
-      if (this.ourNonce === nonce) {
-        this.failAll(err);
-      }
-    });
+    this.guardAsync(this.rawSend(frameBytes(nonce)), HANDSHAKE_STEP_TIMEOUT_MS, 'handshake send timed out')
+      .catch((err: Error) => {
+        if (this.ourNonce === nonce) {
+          this.failAll(err);
+        }
+      });
     const passed = await ok;
     if (this.handshakeTimer !== -1) {
       clearTimeout(this.handshakeTimer);
@@ -280,20 +379,23 @@ export class JsonRpcClient {
       const theirNonce = payload.slice(0, 16);
       const claimed = payload.slice(16, 48);
       const label = utf8Encode(HANDSHAKE_LABEL);
-      const responderMac = await hmacSha256(this.token,
-        concatBytes([label, new Uint8Array([2]), this.ourNonce, theirNonce]));
+      const responderMac = await this.guardAsync(hmacSha256(this.token,
+        concatBytes([label, new Uint8Array([2]), this.ourNonce, theirNonce])),
+        HANDSHAKE_STEP_TIMEOUT_MS, 'handshake verify timed out');
       if (this.handshakeWaiter !== waiter) {
         return;
       }
       if (!constantTimeEquals(responderMac, claimed)) {
         throw new Error('concord handshake proof rejected');
       }
-      const initiatorMac = await hmacSha256(this.token,
-        concatBytes([label, new Uint8Array([1]), this.ourNonce, theirNonce]));
+      const initiatorMac = await this.guardAsync(hmacSha256(this.token,
+        concatBytes([label, new Uint8Array([1]), this.ourNonce, theirNonce])),
+        HANDSHAKE_STEP_TIMEOUT_MS, 'handshake proof timed out');
       if (this.handshakeWaiter !== waiter) {
         return;
       }
-      await this.rawSend(frameBytes(initiatorMac));
+      await this.guardAsync(this.rawSend(frameBytes(initiatorMac)), HANDSHAKE_STEP_TIMEOUT_MS,
+        'handshake reply timed out');
       if (this.handshakeWaiter === waiter) {
         this.handshakeWaiter = null;
         this.handshakeDone = true;
@@ -410,6 +512,18 @@ export class JsonRpcClient {
       clearTimeout(this.handshakeTimer);
       this.handshakeTimer = -1;
     }
+    if (this.closeWaiters.size > 0) {
+      const waiters: Array<() => void> = [];
+      this.closeWaiters.forEach((abort: () => void) => waiters.push(abort));
+      this.closeWaiters.clear();
+      for (const abort of waiters) {
+        try {
+          abort();
+        } catch (e) {
+          // ignore abort callback failure
+        }
+      }
+    }
     if (this.handshakeWaiter !== null) {
       const waiter = this.handshakeWaiter;
       this.handshakeWaiter = null;
@@ -465,6 +579,14 @@ export class JsonRpcClient {
           const cancel: RpcParams = { 'id': id };
           this.notify('$/cancel', cancel);
           reject(new Error('RPC timeout: ' + method));
+          const listener = this.rpcTimeoutListener;
+          if (listener !== null) {
+            try {
+              listener(method, this.pending.size);
+            } catch (cbErr) {
+              // Timeout observer must never break request settlement.
+            }
+          }
         }
       }, timeoutMs);
       this.pending.set(id, new PendingCall((v: Object | null) => {
@@ -481,11 +603,7 @@ export class JsonRpcClient {
         }
       }));
       this.rawSend(frameBytes(utf8Encode(body))).catch((err: Error) => {
-        const pending = this.pending.get(id);
-        if (pending !== undefined) {
-          this.pending.delete(id);
-          pending.reject(err instanceof Error ? err : new Error('send failed'));
-        }
+        this.failAll(err instanceof Error ? err : new Error('send failed'));
       });
     });
     return { id: id, promise: promise };
@@ -524,8 +642,9 @@ export class JsonRpcClient {
     } catch (err) {
       return false;
     }
-    this.rawSend(frameBytes(utf8Encode(body))).catch(() => {
-      // a failed send surfaces through the socket 'close'/'error' handlers
+    this.rawSend(frameBytes(utf8Encode(body))).catch((err: Error) => {
+      // A broken stream socket fails the whole transport so pending RPCs release now.
+      this.failAll(err instanceof Error ? err : new Error('notify send failed'));
     });
     return true;
   }

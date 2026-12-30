@@ -112,7 +112,8 @@ const core = {
   watchTraffic: async () => true,
   watchRoute: async () => true,
   watchEvents: async () => true,
-  unwatch: () => {}
+  unwatch: () => {},
+  onIpcRebuild() {}
 };
 for (const name of ['State', 'EngineStatus', 'Traffic', 'Proxies', 'Connections', 'Log', 'Dns', 'Route', 'Mesh', 'Events']) {
   core['on' + name] = callback => {
