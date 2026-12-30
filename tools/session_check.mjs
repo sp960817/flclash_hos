@@ -43,7 +43,7 @@ const kit = {
       return info ? { status: 'ok', info, error: '' } : { status: 'missing', info: null, error: '' };
     },
     key: info => info?.token ?? '',
-    stopIfVacant: async (_, stop) => stop(), markRunning: () => true
+    markRunning: () => true
   },
   emptyProxyGroups: () => ({}), hilog: { info: noop, warn: noop, error: noop },
   VpnExtensionAbility: class { context = { filesDir: dir }; },
@@ -347,7 +347,7 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   const cleanup = ['engineStop', 'clearSession', 'clearSocket'];
   if (fail || cancelled) {
     await tick();
-    assert.deepEqual(calls, [...before, 'clearCallback', ...cleanup, 'destroy', 'coreStop', ...(fail ? ['stop'] : [])], mode);
+    assert.deepEqual(calls, [...before, 'clearCallback', ...cleanup, 'destroy', 'coreStop'], mode);
     assert.equal(extensionStore.vpnActive, false);
   } else {
     assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'markRunning', 'engine'], mode);
@@ -609,29 +609,7 @@ assert.equal(info.startedUptimeMs, 123456);
   assert.equal(CS.clear(dir, 'B'), false);
   assert.equal(CS.read(dir).token, 'C');
   assert.ok(CS.clear(dir, 'C'));
-  let stops = 0;
-  files.set(path, 'broken');
-  await CS.stopIfVacant(dir, async () => stops++);
-  files.delete(path);
-  files.set(socket, 'starting');
-  await CS.stopIfVacant(dir, async () => stops++);
-  assert.equal(stops, 0, 'unknown owner or new listener vetoes ability stop');
-  files.delete(socket);
-  const access = memFs.accessSync;
-  memFs.accessSync = p => {
-    if (p === socket) throw Error('listener status unknown');
-    return access(p);
-  };
-  await CS.stopIfVacant(dir, async () => stops++);
-  assert.equal(stops, 0);
-  memFs.accessSync = access;
-  await CS.stopIfVacant(dir, async () => { throw Error('stop failed'); });
-  assert.equal(locks.size, 0, 'failed global stop releases publication lock');
-  const stopGate = Promise.withResolvers();
-  const stopping = CS.stopIfVacant(dir, () => stopGate.promise);
-  assert.equal(CS.write(dir, socket, 'D'), false);
-  stopGate.resolve();
-  await stopping;
+  assert.equal(locks.size, 0, 'retirement releases the lock synchronously');
   assert.ok(CS.write(dir, socket, 'D'));
   assert.equal(locks.size, 0);
 }

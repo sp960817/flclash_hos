@@ -945,10 +945,12 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
         assert.equal(storeMock.vpnActive, false, 'vpnActive cleared BEFORE conn.destroy()');
       }
     };
+    const globalStop = Promise.withResolvers();
+    let exits = 0;
     const extEnv = {
       VpnExtensionAbility: class { constructor() { this.context = { filesDir: dir }; } },
-      vpnExtension: { stopVpnExtensionAbility: async () => { order.push('stopVpnExtension'); } },
-      process: { ProcessManager: class { exit() {} } },
+      vpnExtension: { stopVpnExtensionAbility: () => { order.push('stopVpnExtension'); return globalStop.promise; } },
+      process: { ProcessManager: class { exit(code) { exits++; order.push(code); } } },
       native: w.env.native,
       ConcordCore: { get: () => coreMock },
       VpnDiagnostics: w.VpnDiagnostics,
@@ -990,6 +992,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     const extEnv2 = { ...extEnv, ConcordCore: { get: () => coreOk }, AppStore: { get: () => store2 } };
     const Ext2 = loadInContext(extEnv2, 'vpnextension/VpnExtension', 'FlClashVpnExtension');
     const ext3 = new Ext2();
+    ext3.listenerOwned = true;
     ext3.core = coreOk;
     ext3.store = store2;
     ext3.tunRequested = true;
@@ -1012,7 +1015,17 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     await flush(10);
     assert.ok(order2.includes('connDestroy') && order2.includes('clearSession') && order2.includes('coreStop'));
     assert.ok(order2.indexOf('clearSession') < order2.indexOf('connDestroy'));
-    assert.equal(order.filter(e => e === 'stopVpnExtension').length, 1, 'no successor: stop dispatched');
+    // A global stop would hang forever, holding the publication lock.
+    await w.clock.advance(600000);
+    const nextSocket = w.CoreSession.socketPath(dir);
+    assert.ok(w.CoreSession.write(dir, nextSocket, 'afterHang', 1, 1),
+      'after 600 seconds a pending global stop must not block publication');
+    assert.equal(order.includes('stopVpnExtension'), false, 'no ability-wide side effect dispatched');
+    assert.equal(exits, 1, 'only the retiring process exits');
+    globalStop.resolve();
+    await flush();
+    assert.equal(w.CoreSession.read(dir).token, 'afterHang');
+    assert.equal(exits, 1);
 
     // A has removed its own publication but conn.destroy has not settled.
     // B starts with the same diagnostic ID: only the publication matters.
@@ -1020,6 +1033,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     assert.ok(w.CoreSession.write(dir, socket, 'oldA', 1, 1));
     w.files.set(socket, 'old listener');
     const delayed = new Ext2();
+    delayed.listenerOwned = true;
     const retiring = owner('oldA');
     retiring.isConnected = () => false;
     delayed.core = retiring;
@@ -1033,9 +1047,52 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     destroyGate.resolve();
     await delayed.cleanupTask;
     await flush(10);
-    assert.equal(order.filter(e => e === 'stopVpnExtension').length, 1, 'late A cannot globally stop B');
+    await w.clock.advance(250);
+    assert.equal(exits, 2);
+    assert.equal(order.includes('stopVpnExtension'), false, 'late A cannot globally stop B');
     assert.equal(w.CoreSession.read(dir).token, 'newB');
     assert.equal(w.files.get(socket), 'new listener');
+
+    // A never-settling connection destroy cannot pin cleanup. Its late
+    // success or rejection after the deadline cannot touch the next owner.
+    for (const reject of [false, true]) {
+      const stalled = new Ext2();
+      stalled.listenerOwned = true;
+      const prior = owner(w.CoreSession.read(dir).token);
+      prior.isConnected = () => false;
+      stalled.core = prior;
+      const gate = Promise.withResolvers();
+      stalled.conn = { destroy: () => gate.promise };
+      const before = exits;
+      stalled.stopUnresponsiveCore();
+      await flush();
+      assert.equal(w.CoreSession.inspect(dir).status, 'missing');
+      await w.clock.advance(5000);
+      assert.equal(exits, before + 1, 'hung destroy still exits this process within the deadline');
+      const successor = 'successor-' + before;
+      assert.ok(w.CoreSession.write(dir, socket, successor, 1, 1));
+      w.files.set(socket, successor);
+      await w.clock.advance(600000);
+      if (reject) gate.reject(Error('late destroy failure'));
+      else gate.resolve();
+      await flush(10);
+      await w.clock.advance(1000);
+      assert.equal(w.CoreSession.read(dir).token, successor);
+      assert.equal(w.files.get(socket), successor);
+      assert.equal(exits, before + 1);
+      assert.equal(order.includes('stopVpnExtension'), false);
+    }
+    // Failure before the tunnel starts uses the same process-only path.
+    const failed = new Ext2();
+    failed.startTunnel = async () => { failed.listenerOwned = true; throw Error('startup failed'); };
+    failed.core = owner('obsolete');
+    failed.core.isConnected = () => false;
+    const beforeFailure = exits;
+    await failed.onCreate({});
+    await w.clock.advance(250);
+    assert.equal(exits, beforeFailure + 1);
+    assert.equal(order.includes('stopVpnExtension'), false);
+    assert.equal(w.CoreSession.read(dir).token, w.files.get(socket));
   }
   console.log('PASS rpc_watchdog: audit watchdog, doze stale-latch recovery, pacing, coreRestart, appExit, iron-rule teardown');
 }

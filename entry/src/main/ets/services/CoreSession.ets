@@ -341,23 +341,6 @@ export class CoreSession {
     }
   }
 
-  /** Exclude a replacement publication while an ability-wide stop is in flight. */
-  static async stopIfVacant(filesDir: string, stop: () => Promise<void>): Promise<void> {
-    const lock = CoreSession.acquire(filesDir);
-    if (!lock) {
-      return;
-    }
-    try {
-      if (CoreSession.inspect(filesDir).status === 'missing' && !fs.accessSync(CoreSession.socketPath(filesDir))) {
-        await stop();
-      }
-    } catch {
-      // Uncertain listener state vetoes dispatch. Never retry a global stop.
-    } finally {
-      CoreSession.release(lock);
-    }
-  }
-
   /** Stable identity of a session entry, used to avoid reconnect loops. */
   static key(info: CoreSessionInfo | null): string {
     if (info === null) {

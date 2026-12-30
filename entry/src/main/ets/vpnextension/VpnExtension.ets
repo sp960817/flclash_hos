@@ -73,16 +73,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       hilog.error(DOMAIN, TAG, 'tunnel start failed');
       this.store.vpnActive = false;
       this.store.notify();
-      await this.cleanup();
-      if (!this.destroyed) {
-        const now = CoreSession.read(this.context.filesDir);
-        if (now?.diagnosticId && now.diagnosticId !== CoreSession.diagnosticId) {
-          // A bundle-wide stop could revoke a replacement that already won.
-          this.exitExtensionProcess();
-        } else {
-          await this.stopSelfExtension();
-        }
-      }
+      await this.cleanupAndExit();
     }
   }
 
@@ -340,15 +331,19 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
     this.recoveryStopping = true;
     hilog.warn(DOMAIN, TAG, 'owner IPC unavailable, stopping VPN, manual reconnect required');
-    this.cleanup().then(() => {
-      this.stopSelfExtension().then(() => {
-        this.exitExtensionProcess();
-      }, () => {
-        this.exitExtensionProcess();
-      });
-    }, () => {
+    this.cleanupAndExit();
+  }
+
+  // Never issue an ability-wide stop from a retiring instance: a late OS
+  // completion can revoke its successor even after the caller timed out.
+  private async cleanupAndExit(): Promise<void> {
+    try {
+      await this.cleanup();
+    } catch {
+      hilog.warn(DOMAIN, TAG, 'cleanup failed, exiting this extension process');
+    } finally {
       this.exitExtensionProcess();
-    });
+    }
   }
 
   private async withTeardownDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -410,9 +405,11 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.store.notify();
     if (this.conn !== null) {
       try {
-        await this.conn.destroy();
+        // This operation targets only our connection. Never hold the
+        // publication lock across it or wait indefinitely for its result.
+        await this.withTeardownDeadline(this.conn.destroy(), TEARDOWN_RPC_TIMEOUT_MS);
       } catch (err) {
-        // already destroyed
+        // Already destroyed or deferred by the system. Exit locally below.
       }
       this.conn = null;
     }
@@ -426,31 +423,11 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     }
   }
 
-  private async stopSelfExtension(): Promise<void> {
-    try {
-      if (this.destroyed) {
-        return;
-      }
-      // conn.destroy() can yield long enough for another extension to publish.
-      await CoreSession.stopIfVacant(this.context.filesDir, (): Promise<void> => {
-        return vpnExtension.stopVpnExtensionAbility({
-          bundleName: 'com.flclash.harmony', abilityName: 'FlClashVpnExtension'
-        });
-      });
-    } catch (err) {
-      // best effort
-    }
-  }
-
   onDestroy(): void {
     this.destroyed = true;
     VpnDiagnostics.record('extDestroy');
     hilog.info(DOMAIN, TAG, 'onDestroy: tearing down tunnel + core');
-    this.cleanup().then(() => {
-      this.exitExtensionProcess();
-    }).catch(() => {
-      this.exitExtensionProcess();
-    });
+    this.cleanupAndExit();
   }
 
   /**
