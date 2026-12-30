@@ -12,11 +12,12 @@
 #include <napi/native_api.h>
 #include <hilog/log.h>
 
-#include <condition_variable>
+#include "protect_gate.h"
+#include <cerrno>
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
+#include <sys/stat.h>
 
 #ifdef FLCLASH_HAVE_CONCORD
 #include <cstdint>
@@ -46,56 +47,82 @@ namespace {
 std::string g_last_error;
 napi_threadsafe_function g_protect_tsfn = nullptr;
 
-struct ProtectRequest {
-  int32_t fd;
-  bool result;
-  std::mutex mutex;
-  std::condition_variable cv;
-  bool done = false;
-};
+ProtectGate gate;
+#ifdef FLCLASH_HAVE_CONCORD
+// Concord's SocketFile::drop unlinks by name. A delayed stop must not
+// remove a new process's listener after the same path has been rebound.
+std::string listenerPath;
+struct stat listenerFile{};
+std::mutex protectMutex;
+uintptr_t hostGeneration = 0;
+napi_env protectEnv = nullptr;
 
-void CallJsProtect(napi_env env, napi_value js_cb, void *context, void *data) {
-  auto *req = static_cast<ProtectRequest *>(data);
-  req->result = false;
-  if (env != nullptr && js_cb != nullptr) {
-    napi_value arg;
-    napi_create_int32(env, req->fd, &arg);
-    napi_value global;
-    napi_get_global(env, &global);
-    napi_value argv[1] = {arg};
-    napi_value ret;
-    if (napi_call_function(env, global, js_cb, 1, argv, &ret) == napi_ok) {
-      napi_valuetype type = napi_undefined;
-      napi_typeof(env, ret, &type);
-      if (type == napi_boolean) {
-        bool value = false;
-        napi_get_value_bool(env, ret, &value);
-        req->result = value;
+void CallJsProtect(napi_env env, napi_value js_cb, void *, void *data) {
+  const auto id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data));
+  const int fd = gate.Dispatch(id);
+  napi_value args[2], global, ret;
+  if (fd < 0 || !env || !js_cb ||
+      napi_create_int32(env, fd, &args[0]) != napi_ok ||
+      napi_create_uint32(env, id, &args[1]) != napi_ok ||
+      napi_get_global(env, &global) != napi_ok ||
+      napi_call_function(env, global, js_cb, 2, args, &ret) != napi_ok) {
+    gate.Finish(id, false);
+    if (env) {
+      bool pending = false;
+      if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+        napi_get_and_clear_last_exception(env, &ret);
       }
     }
   }
-  std::lock_guard<std::mutex> lock(req->mutex);
-  req->done = true;
-  req->cv.notify_one();
 }
 
-#ifdef FLCLASH_HAVE_CONCORD
-bool ProtectThunk(void *, int32_t fd) {
-  if (g_protect_tsfn == nullptr) {
-    return false;
+bool ProtectThunk(void *generation, int32_t fd) {
+  return gate.Run(fd, [generation](uint32_t id) {
+    std::lock_guard<std::mutex> lock(protectMutex);
+    return g_protect_tsfn && reinterpret_cast<uintptr_t>(generation) == hostGeneration &&
+      napi_call_threadsafe_function(g_protect_tsfn, reinterpret_cast<void *>(static_cast<uintptr_t>(id)),
+                                    napi_tsfn_nonblocking) == napi_ok;
+  });
+}
+
+// Detach before cancelling. Never acquire the gate while holding protectMutex.
+void DetachProtect(napi_env closing = nullptr) {
+  napi_threadsafe_function old;
+  {
+    std::lock_guard<std::mutex> lock(protectMutex);
+    if (closing && closing != protectEnv) return;
+    protectEnv = nullptr;
+    old = g_protect_tsfn;
+    g_protect_tsfn = nullptr;
+    ++hostGeneration;
   }
-  ProtectRequest req;
-  req.fd = fd;
-  req.result = false;
-  napi_status status = napi_call_threadsafe_function(g_protect_tsfn, &req, napi_tsfn_blocking);
-  if (status != napi_ok) {
-    return false;
-  }
-  std::unique_lock<std::mutex> lock(req.mutex);
-  req.cv.wait(lock, [&req] { return req.done; });
-  return req.result;
+  gate.Cancel();
+  if (old) napi_release_threadsafe_function(old, napi_tsfn_release);
 }
 #endif
+
+napi_value FinishProtect(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2], undef;
+  uint32_t id = 0;
+  bool ok = false;
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) == napi_ok && argc == 2 &&
+      napi_get_value_uint32(env, args[0], &id) == napi_ok) {
+    gate.Finish(id, napi_get_value_bool(env, args[1], &ok) == napi_ok && ok);
+  }
+  napi_get_undefined(env, &undef);
+  return undef;
+}
+
+napi_value ProtectFailures(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value arg, out;
+  bool timeouts = false;
+  napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+  if (argc) napi_get_value_bool(env, arg, &timeouts);
+  napi_create_uint32(env, gate.Failures(timeouts), &out);
+  return out;
+}
 
 std::string TakeString(napi_env env, napi_value value, bool *ok) {
   size_t len = 0;
@@ -171,6 +198,10 @@ napi_value ListenStart(napi_env env, napi_callback_info info) {
   }
 #ifdef FLCLASH_HAVE_CONCORD
   int32_t ret = concord_listen(path.c_str(), token.c_str());
+  if (ret == 0) {
+    listenerPath = path;
+    if (lstat(path.c_str(), &listenerFile) != 0) listenerFile = {};
+  }
   LOGI("concord_listen(%{public}s) -> %{public}d", path.c_str(), ret);
   if (ret != 0) {
     g_last_error = "concord_listen returned " + std::to_string(ret);
@@ -182,9 +213,29 @@ napi_value ListenStart(napi_env env, napi_callback_info info) {
 #endif
 }
 
+#ifdef FLCLASH_HAVE_CONCORD
+bool OwnsListenerPath(bool allowMissing) {
+  if (listenerPath.empty()) return false;
+  struct stat current{};
+  if (lstat(listenerPath.c_str(), &current) != 0) return allowMissing && errno == ENOENT;
+  return current.st_dev == listenerFile.st_dev && current.st_ino == listenerFile.st_ino;
+}
+#endif
+
+napi_value OwnsListener(napi_env env, napi_callback_info) {
+#ifdef FLCLASH_HAVE_CONCORD
+  return MakeBool(env, OwnsListenerPath(false));
+#else
+  return MakeBool(env, false);
+#endif
+}
+
 napi_value ListenStop(napi_env env, napi_callback_info) {
 #ifdef FLCLASH_HAVE_CONCORD
-  concord_listen_stop();
+  if (OwnsListenerPath(true)) {
+    concord_listen_stop();
+  }
+  listenerPath.clear();
 #endif
   napi_value undef;
   napi_get_undefined(env, &undef);
@@ -225,22 +276,27 @@ napi_value SetProtectCallback(napi_env env, napi_callback_info info) {
     return MakeInt(env, -1);
   }
 #ifdef FLCLASH_HAVE_CONCORD
-  if (g_protect_tsfn != nullptr) {
-    napi_release_threadsafe_function(g_protect_tsfn, napi_tsfn_release);
-    g_protect_tsfn = nullptr;
-  }
+  DetachProtect();
+  napi_threadsafe_function tsfn = nullptr;
   napi_value resource_name;
   napi_create_string_utf8(env, "concordProtect", NAPI_AUTO_LENGTH, &resource_name);
-  napi_status status = napi_create_threadsafe_function(env, argv[0], nullptr, resource_name, 0, 1, nullptr, nullptr,
-                                                       nullptr, CallJsProtect, &g_protect_tsfn);
-  if (status != napi_ok || g_protect_tsfn == nullptr) {
+  napi_status status = napi_create_threadsafe_function(env, argv[0], nullptr, resource_name, ProtectGate::kLimit, 1, nullptr, nullptr,
+                                                       nullptr, CallJsProtect, &tsfn);
+  if (status != napi_ok || tsfn == nullptr) {
     g_last_error = "napi_create_threadsafe_function failed";
     return MakeInt(env, -1);
   }
-  static ConcordOhosHost host = {nullptr, &ProtectThunk, nullptr};
+  ConcordOhosHost host = {nullptr, &ProtectThunk, nullptr};
+  {
+    std::lock_guard<std::mutex> lock(protectMutex);
+    host.context = reinterpret_cast<void *>(hostGeneration);
+    protectEnv = env;
+    g_protect_tsfn = tsfn;
+  }
   int32_t ret = concord_set_platform_host(&host);
   LOGI("concord_set_platform_host -> %{public}d", ret);
   if (ret != 0) {
+    DetachProtect();
     g_last_error = "concord_set_platform_host returned -1 (core not started?)";
   }
   return MakeInt(env, ret);
@@ -253,10 +309,7 @@ napi_value SetProtectCallback(napi_env env, napi_callback_info info) {
 napi_value ClearProtectCallback(napi_env env, napi_callback_info) {
 #ifdef FLCLASH_HAVE_CONCORD
   concord_set_platform_host(nullptr);
-  if (g_protect_tsfn != nullptr) {
-    napi_release_threadsafe_function(g_protect_tsfn, napi_tsfn_release);
-    g_protect_tsfn = nullptr;
-  }
+  DetachProtect();
 #endif
   napi_value undef;
   napi_get_undefined(env, &undef);
@@ -276,13 +329,20 @@ napi_value LastError(napi_env env, napi_callback_info) {
 }
 
 napi_value Init(napi_env env, napi_value exports) {
+#ifdef FLCLASH_HAVE_CONCORD
+  // onDestroy is not guaranteed during environment shutdown.
+  napi_add_env_cleanup_hook(env, [](void *arg) { DetachProtect(static_cast<napi_env>(arg)); }, env);
+#endif
   napi_property_descriptor methods[] = {
       {"startCore", nullptr, StartCore, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isCoreRunning", nullptr, IsCoreRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"listenStart", nullptr, ListenStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"ownsListener", nullptr, OwnsListener, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"listenStop", nullptr, ListenStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"adoptFd", nullptr, AdoptFd, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setProtectCallback", nullptr, SetProtectCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"finishProtect", nullptr, FinishProtect, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"protectFailures", nullptr, ProtectFailures, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"clearProtectCallback", nullptr, ClearProtectCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"bridgeVersion", nullptr, BridgeVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"lastError", nullptr, LastError, nullptr, nullptr, nullptr, napi_default, nullptr},

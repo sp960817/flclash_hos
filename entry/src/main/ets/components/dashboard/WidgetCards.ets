@@ -55,7 +55,9 @@ export struct StatusCard {
   @State errorText: string = '';
 
   private running(): boolean {
-    return this.preview || isEngineRunning(cardStore(this.rev).engineStatus);
+    const store = cardStore(this.rev);
+    return this.preview || (isEngineRunning(store.engineStatus) &&
+      (store.coreOwner !== 'extension' || store.tunReady));
   }
 
   // The extension can be active while apply is still downloading the MMDB.

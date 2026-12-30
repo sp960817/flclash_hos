@@ -21,7 +21,9 @@ let now = 100000;
 let uptimeNow = 5000;
 let startAt = 90000;
 let startUptime = 4000;
+const journal = [];
 const kit = {
+  VpnDiagnostics: { record: (...args) => journal.push(args), init: noop, attach: noop },
   Date: { now: () => now }, fs: { accessSync: () => true },
   sessionUptimeMs: () => uptimeNow,
   computeSessionElapsedMs: (startedAt, startedUptimeMs, wallNow, uptimeNow) => {
@@ -45,7 +47,7 @@ const kit = {
   },
   emptyProxyGroups: () => ({}), hilog: { info: noop, warn: noop, error: noop },
   VpnExtensionAbility: class { context = { filesDir: dir }; },
-  installIntegrationHooks: noop, native: { clearProtectCallback: noop },
+  installIntegrationHooks: noop, native: { ownsListener: () => true, clearProtectCallback: noop, protectFailures: () => 0 },
   setTimeout: () => 1, clearTimeout: noop
 };
 function load(file, name) {
@@ -123,6 +125,16 @@ const count = dials.length;
 await store.syncCoreOwner();
 assert.equal(dials.length, count, 'same session stays connected');
 
+assert.equal(store.tunReady, true);
+startAt = startUptime = 0;
+await store.syncCoreOwner();
+assert.equal(store.tunReady, false, 'attached IPC can still be preparing TUN');
+assert.equal(store.vpnActive, true, 'preparing extension remains stoppable');
+startAt = 90000;
+startUptime = 4000;
+await store.syncCoreOwner();
+assert.equal(store.tunReady, true, 'same owner markRunning promotes readiness');
+assert.equal(dials.length, count);
 const stale = Promise.withResolvers();
 core.general = () => stale.promise;
 const old = store.refreshAll();
@@ -167,9 +179,14 @@ kit.AppStore = { get: () => store };
 const stop = Promise.withResolvers();
 kit.vpnExtension = { stopVpnExtensionAbility: () => stop.promise };
 const Manager = load('services/VpnManager', 'VpnManager');
+assert.equal(store.confirmTunnel('d'), true);
 const stopping = Manager.stop();
+assert.equal(store.tunReady, false, 'stop intent invalidates readiness without waiting for the RPC');
+assert.equal(store.vpnStopEpoch, 1, 'pending stop cannot commit an epoch');
 token = 'replacement';
+assert.equal(store.confirmTunnel('d'), false);
 await store.syncCoreOwner();
+assert.equal(store.confirmTunnel('replacement'), true, 'old pending stop cannot suppress new VPN');
 const savedInspectAtAck = kit.CoreSession.inspect;
 kit.CoreSession.inspect = () => ({ status: 'error', info: null, error: 'io' });
 stop.resolve();
@@ -222,8 +239,10 @@ const conn = { create: async () => 8, protectProcessNet: async () => {
 kit.vpnExtension = { createVpnConnection: () => conn };
 let adoptions = 0;
 kit.native.adoptFd = () => { adoptions++; return '1'; };
-kit.AppStore = { get: () => ({ init: noop, notify: noop, settings: {}, selectedProfileId: '' }) };
+kit.AppStore = { get: () => ({ init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: '' }) };
 kit.ProfilesState = { ensure: () => ({}) };
+core.ownsPublication = () => true;
+core.markTunnelRunning = () => kit.CoreSession.markRunning(dir);
 core.stop = noop;
 core.state = 'connected';
 const Extension = load('vpnextension/VpnExtension', 'FlClashVpnExtension');
@@ -241,12 +260,15 @@ assert.equal(ext.store.vpnActive, false);
 for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', 'destroy-pending', 'pre-protect-fails', 'callback-fails', 'destroy-pre']) {
   const calls = [];
   let callback;
+  const replies = [];
+  const lateProtect = Promise.withResolvers();
+  kit.native.finishProtect = (id, ok) => replies.push([id, ok]);
   let protects = 0;
   const preGate = Promise.withResolvers();
   const applyGate = Promise.withResolvers();
   const metaOnly = mode.startsWith('meta-');
   const extensionStore = {
-    init: noop, notify: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
+    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: metaOnly || mode === 'none' ? '' : 'selected',
     lastApplyError: 'recipe failed', vpnActive: false,
     applySelectedForCore: async () => { calls.push('whole'); return true; }
   };
@@ -256,7 +278,10 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     if (metaOnly) extensionStore.selectedProfileId = 'from-meta';
     return { applySelectedForCore: async () => {
       calls.push('recipe');
-      if (!callback?.(42)) throw new Error('unprotected MMDB socket');
+      callback(42, 1);
+      assert.deepEqual(replies, [], 'protect never succeeds synchronously');
+      await tick();
+      assert.deepEqual(replies, [[1, true]]);
       if (mode === 'destroy-pending' || mode === 'ok') return applyGate.promise;
       if (mode === 'throw') throw new Error('recipe failed');
       return mode === 'pre-protect-fails' || mode === 'meta-ok';
@@ -272,7 +297,13 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
         if (++protects === 1 && mode === 'pre-protect-fails') throw new Error('not created yet');
         if (mode === 'destroy-pre') await preGate.promise;
       },
-      protect: async fd => calls.push('fd:' + fd),
+      protect: fd => {
+        if (fd === 44) return Promise.reject(new Error('refused'));
+        if (fd === 45) return lateProtect.promise;
+        if (fd === 46) throw new Error('bad fd');
+        calls.push('fd:' + fd);
+        return Promise.resolve();
+      },
       destroy: async () => calls.push('destroy')
     };
   };
@@ -317,18 +348,30 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
     assert.deepEqual(calls, [...before, 'create', 'protect', 'adopt', 'tun', 'markRunning', 'engine'], mode);
     assert.equal(extensionStore.vpnActive, true);
     calls.length = 0;
+    callback(44, 3);
+    callback(45, 4);
+    await tick();
+    assert.deepEqual(replies.at(-1), [3, false], 'rejection reaches Concord');
+    callback(46, 5);
+    assert.deepEqual(replies.at(-1), [5, false], 'synchronous SDK failure');
     vpn.onDestroy();
+    lateProtect.resolve();
+    await tick();
+    assert.deepEqual(replies.at(-1), [4, false], 'late success after destroy is refused');
     await tick();
     assert.deepEqual(calls, ['clearCallback', 'tunStop', ...cleanup, 'destroy', 'coreStop'], mode);
   }
-  if (callback) assert.equal(callback(43), false, 'no protection after teardown');
+  if (callback) {
+    callback(43, 2);
+    assert.deepEqual(replies.at(-1), [2, false], 'no protection after teardown');
+  }
 }
 {
   // tun.start is the running confirmation: engine.start may hang for its RPC
   // timeout, but the session start must already be persisted.
   const calls = [];
   const hangStore = {
-    init: noop, notify: noop, settings: {}, selectedProfileId: '', lastApplyError: '', vpnActive: false
+    init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, settings: {}, selectedProfileId: '', lastApplyError: '', vpnActive: false
   };
   kit.AppStore = { get: () => hangStore };
   kit.ProfilesState = { ensure: () => ({ applySelectedForCore: async () => true }) };
@@ -356,9 +399,28 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   for (let i = 0; i < 5; i++) await tick();
   assert.deepEqual(calls, ['tun', 'markRunning', 'engine:start'],
     'session start stamped right after tun.start while engine.start hangs');
+  assert.equal(hangStore.vpnActive, true, 'extension readiness does not wait behind engine.start');
   engineGate.resolve(true);
   await starting;
   assert.equal(hangStore.vpnActive, true);
+  vpn.onDestroy();
+  await tick();
+  calls.length = 0;
+  const tunGate = Promise.withResolvers();
+  core.tunStart = () => { calls.push('tun'); return tunGate.promise; };
+  const pendingTun = new VPN();
+  const inFlight = pendingTun.onCreate({});
+  await tick();
+  assert.deepEqual(calls, ['tun']);
+  core.ownsPublication = () => false;
+  pendingTun.onDestroy();
+  await tick();
+  tunGate.resolve();
+  await inFlight;
+  assert.deepEqual(calls, ['tun', 'tunStop', 'engineStop', 'destroy', 'coreStop'],
+    'late tun.start cannot publish readiness or unlink replacement files');
+  assert.equal(hangStore.vpnActive, false);
+  core.ownsPublication = () => true;
 }
 const legacy = new Store();
 legacy.role = 'extension';
@@ -472,6 +534,8 @@ assert.equal(CS.write(sdir, '/sandbox/concord.sock', token32), true);
 let info = CS.read(sdir);
 assert.equal(info.startedAt, 0);
 assert.equal(info.startedUptimeMs, 0);
+assert.equal(CS.markRunning(sdir, 0, 'unrelated'), false, 'late token cannot mark a replacement');
+assert.equal(CS.markRunning(sdir, 1212), false, 'stale extension cannot stamp another owner');
 assert.equal(CS.markRunning(sdir), true);
 info = CS.read(sdir);
 assert.equal(info.token, token32);
@@ -560,4 +624,68 @@ assert.equal(ownerStore.sessionStartedAt, snapA.startedAt, 'post-connect timing 
 assert.equal(ownerStore.sessionStartedUptimeMs, snapA.startedUptimeMs);
 assert.equal(ownerReads, 2, 'initial snapshot + one verified snapshot, no second timing read');
 kit.CoreSession.read = savedRead;
+// Separate VM contexts model the two processes. Simulate partial writes,
+// concurrent append, truncated tails, process replacement, and storage failure.
+{
+  const disk = new Map();
+  let clock = 1730000000000, syncs = 0, closes = 0, full = false;
+  const fs = {
+    OpenMode: { APPEND: 1, CREATE: 2, WRITE_ONLY: 4 },
+    accessSync: path => disk.has(path),
+    statSync: path => ({ size: disk.get(path).length }),
+    readTextSync: path => disk.get(path) ?? '',
+    openSync: (fd, flags) => { assert.equal(flags, 7); return { fd }; },
+    writeSync: (fd, data) => {
+      if (full) throw Error('disk full');
+      const part = data.slice(0, 19);
+      disk.set(fd, (disk.get(fd) ?? '') + part);
+      return part.length;
+    },
+    fdatasyncSync: () => syncs++,
+    closeSync: () => closes++,
+    renameSync: (a, b) => { disk.set(b, disk.get(a)); disk.delete(a); }
+  };
+  const rawSource = readFileSync(new URL(
+    '../entry/src/main/ets/services/VpnDiagnostics.ets', import.meta.url), 'utf8')
+    .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '');
+  const source = stripTypeScriptTypes(rawSource);
+  const processLog = () => runInNewContext(source + '\nVpnDiagnostics', { fs, Date: { now: () => ++clock } });
+  const ui = processLog(), owner = processLog();
+  ui.init(dir, false);
+  owner.init(dir, true, 1001);
+  ui.attach(1001);
+  for (let i = 0; i < 2600; i++) {
+    ui.record('keepCancel', [i]);
+    owner.record('tunSample', [i, 0, 0, 3, 0]);
+  }
+  assert.equal(syncs, 5200);
+  assert.equal(disk.size, 4);
+  for (const text of disk.values()) {
+    assert.ok(text.length <= 48 * 1024);
+    assert.doesNotMatch(text, /token|socket|concord.sock/);
+  }
+  const file = dir + '/vpn-ext.log';
+  disk.set(file, disk.get(file) + '\n{"time":');
+  const restarted = processLog();
+  restarted.init(dir, true, 1002);
+  restarted.record('extCreate');
+  const recent = ui.recent();
+  assert.deepEqual([...recent.slice(0, 3)].map(r => [r.id, r.event]), [
+    [1002, 'extCreate'], [1001, 'tunSample'], [1001, 'keepCancel']
+  ]);
+  assert.equal(recent[1].values[0], 2599);
+  full = true;
+  restarted.record('tunReady');
+  assert.equal(closes, syncs + 1, 'file closed even on error');
+  const locales = ['EN', 'ES', 'FR', 'JA', 'KO', 'RU', 'ZH'];
+  for (const locale of locales) {
+    const entries = [0, 1, 2, 3, 4].map(n => readFileSync(new URL(
+      '../entry/src/main/ets/services/l10n/' + locale + '_' + n + '.ets', import.meta.url), 'utf8')).join('');
+    assert.ok(entries.includes('manualBundleNameHint'));
+    for (const [, event] of rawSource.slice(0, rawSource.indexOf('class VpnDiagnostics')).matchAll(/'([a-zA-Z]+)'/g)) {
+      assert.ok(entries.includes('diag_' + event), locale + '/' + event);
+    }
+  }
+}
+console.log('PASS diagnostic rotation, cross-process merge, torn tail, storage failure, generated keys, asynchronous protect, TUN fences');
 console.log('PASS session handover, stale replies, stop/reconnect, extension teardown, profile failures, traffic prefs, CoreSession timing, single-snapshot timing');

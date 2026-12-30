@@ -4,51 +4,58 @@ import { EN_0 } from './EN_0';
 import { EN_1 } from './EN_1';
 import { EN_2 } from './EN_2';
 import { EN_3 } from './EN_3';
+import { EN_4 } from './EN_4';
 import { ES_0 } from './ES_0';
 import { ES_1 } from './ES_1';
 import { ES_2 } from './ES_2';
 import { ES_3 } from './ES_3';
+import { ES_4 } from './ES_4';
 import { FR_0 } from './FR_0';
 import { FR_1 } from './FR_1';
 import { FR_2 } from './FR_2';
 import { FR_3 } from './FR_3';
+import { FR_4 } from './FR_4';
 import { JA_0 } from './JA_0';
 import { JA_1 } from './JA_1';
 import { JA_2 } from './JA_2';
 import { JA_3 } from './JA_3';
+import { JA_4 } from './JA_4';
 import { KO_0 } from './KO_0';
 import { KO_1 } from './KO_1';
 import { KO_2 } from './KO_2';
 import { KO_3 } from './KO_3';
+import { KO_4 } from './KO_4';
 import { RU_0 } from './RU_0';
 import { RU_1 } from './RU_1';
 import { RU_2 } from './RU_2';
 import { RU_3 } from './RU_3';
+import { RU_4 } from './RU_4';
 import { ZH_0 } from './ZH_0';
 import { ZH_1 } from './ZH_1';
 import { ZH_2 } from './ZH_2';
 import { ZH_3 } from './ZH_3';
+import { ZH_4 } from './ZH_4';
 
 export class LocaleData {
   static EN(): string[] {
-    return EN_0.concat(EN_1.concat(EN_2.concat(EN_3)));
+    return EN_0.concat(EN_1.concat(EN_2.concat(EN_3.concat(EN_4))));
   }
   static ES(): string[] {
-    return ES_0.concat(ES_1.concat(ES_2.concat(ES_3)));
+    return ES_0.concat(ES_1.concat(ES_2.concat(ES_3.concat(ES_4))));
   }
   static FR(): string[] {
-    return FR_0.concat(FR_1.concat(FR_2.concat(FR_3)));
+    return FR_0.concat(FR_1.concat(FR_2.concat(FR_3.concat(FR_4))));
   }
   static JA(): string[] {
-    return JA_0.concat(JA_1.concat(JA_2.concat(JA_3)));
+    return JA_0.concat(JA_1.concat(JA_2.concat(JA_3.concat(JA_4))));
   }
   static KO(): string[] {
-    return KO_0.concat(KO_1.concat(KO_2.concat(KO_3)));
+    return KO_0.concat(KO_1.concat(KO_2.concat(KO_3.concat(KO_4))));
   }
   static RU(): string[] {
-    return RU_0.concat(RU_1.concat(RU_2.concat(RU_3)));
+    return RU_0.concat(RU_1.concat(RU_2.concat(RU_3.concat(RU_4))));
   }
   static ZH(): string[] {
-    return ZH_0.concat(ZH_1.concat(ZH_2.concat(ZH_3)));
+    return ZH_0.concat(ZH_1.concat(ZH_2.concat(ZH_3.concat(ZH_4))));
   }
 }

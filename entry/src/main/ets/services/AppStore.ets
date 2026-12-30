@@ -22,7 +22,9 @@
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { connection, http } from '@kit.NetworkKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import native from 'libconcordbridge.so';
+import { VpnDiagnostics } from './VpnDiagnostics';
+import { BusinessError, commonEventManager, systemDateTime } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConcordCore, Params } from './ConcordCore';
@@ -201,7 +203,30 @@ export class AppStore {
   lastWarnings: WarningInfo[] = [];
   lastApplyError: string = '';
   vpnActive: boolean = false;
-  /** Increments on an explicit stop request (not on a transient link drop). */
+  // vpnActive also means "can stop" during recipe apply. IPC alone is not readiness.
+  private pendingStopKey = '';
+
+  get vpnStopping(): boolean {
+    return this.pendingStopKey !== '' &&
+      (this.vpnSessionKey || this.sessionAttemptKey) === this.pendingStopKey;
+  }
+
+  get tunReady(): boolean {
+    return !this.vpnStopping && this.coreOwner === 'extension' && this.vpnActive && this.vpnSessionKey !== '' &&
+      (this.sessionStartedAt > 0 || this.sessionStartedUptimeMs > 0);
+  }
+
+  /** Revalidate after suspended UI preparation, without waiting for owner RPCs. */
+  confirmTunnel(key: string): boolean {
+    if (!this.tunReady || this.vpnSessionKey !== key || !this.core.isExternalConnected()) {
+      return false;
+    }
+    const snapshot = CoreSession.read(this.filesDir);
+    return snapshot !== null && CoreSession.key(snapshot) === key &&
+      (snapshot.startedAt > 0 || snapshot.startedUptimeMs > 0);
+  }
+
+  /** Increments on an explicit stop or confirmed session removal, never on EOF alone. */
   vpnStopEpoch: number = 0;
   /** Session key the UI is currently attached to ('' when none). */
   vpnSessionKey: string = '';
@@ -237,6 +262,12 @@ export class AppStore {
   private nextSessionRetry: number = 0;
   // ---- default-network monitor (network.update, FIX-C gap 13) -------------
   private netMonitorStarted: boolean = false;
+  private netRegistrationTimer = -1;
+  private netRegistrationFailures = 0;
+  private tunnelTimer = -1;
+  private screen?: commonEventManager.CommonEventSubscriber;
+  private sleepBaseline = -1;
+  private sampling = false;
   private netEpoch: number = 0;
   private netReportedUplink: string = '';
   private netReportedDnsKey: string = '';
@@ -349,7 +380,6 @@ export class AppStore {
     this.coreState = this.core.getState();
     this.notify('core');
     if (role === 'extension') {
-      this.vpnActive = true;
       await this.tryStartLocalCore(true);
       return;
     }
@@ -379,6 +409,9 @@ export class AppStore {
 
   /** Mirrors the published session's start stamps into the UI state. */
   private applySessionTiming(session: CoreSessionInfo | null): boolean {
+    if (session !== null) {
+      VpnDiagnostics.attach(session.diagnosticId ?? 0);
+    }
     const rawAt: number = session !== null ? session.startedAt : 0;
     const rawUp: number = session !== null ? session.startedUptimeMs : 0;
     const at: number = typeof rawAt === 'number' && isFinite(rawAt) && rawAt > 0 ? Math.floor(rawAt) : 0;
@@ -405,6 +438,7 @@ export class AppStore {
     if (ok) {
       this.coreOwner = publishSession ? 'extension' : 'local';
     } else {
+      this.stopNetworkMonitor();
       this.coreOwner = 'none';
     }
     this.notify('core');
@@ -685,10 +719,9 @@ export class AppStore {
       const session = read.status === 'ok' ? read.info : null;
       if (session !== null) {
         const key = CoreSession.key(session);
-        const timingChanged = key !== this.stoppedSessionKey ? this.applySessionTiming(session) : false;
         if (this.core.isExternalConnected()) {
           if (key === this.sessionAttemptKey && key !== this.stoppedSessionKey) {
-            if (timingChanged) {
+            if (this.applySessionTiming(session)) {
               this.notify('core');
             }
             return;
@@ -744,8 +777,10 @@ export class AppStore {
         this.nextSessionRetry = Date.now() + retryDelay;
         this.log('syncCoreOwner: session file present (attempt ' + this.sessionAttempts.toString()
           + '), dialling ' + session.socket);
-        if (this.core.isLocalActive()) {
+        if (this.netMonitorStarted) {
           this.stopNetworkMonitor();
+        }
+        if (this.core.isLocalActive()) {
           this.core.releaseLocalForExtension();
         }
         const ok = await this.core.connectExternal(session.socket, session.token, this.filesDir);
@@ -767,12 +802,20 @@ export class AppStore {
             return;
           }
         }
+        if (!ok && this.sessionAttempts === MAX_SESSION_ATTEMPTS && key !== this.stoppedSessionKey) {
+          VpnDiagnostics.record('uiAttachFailed', [this.sessionAttempts], session.diagnosticId ?? 0);
+        }
         if (this.core.getState() !== 'disconnected' || this.core.isExternalActive()) {
           this.core.closeExternal();
         }
         return;
       }
       // No session file: VPN is off (or the extension is tearing down).
+      const released = this.sessionAttemptKey !== '' && this.sessionAttemptKey !== this.stoppedSessionKey;
+      if (released) {
+        this.vpnStopEpoch++;
+        this.vpnActive = false;
+      }
       this.sessionAttemptKey = '';
       this.sessionAttempts = 0;
       this.vpnSessionKey = '';
@@ -783,7 +826,7 @@ export class AppStore {
         this.vpnActive = false;
         this.coreOwner = 'none';
         this.notify('core');
-      } else if (timingCleared) {
+      } else if (timingCleared || released) {
         this.notify('core');
       }
       if (!this.core.isLocalActive() && !this.core.isLocalRetired() && !this.localTried
@@ -819,6 +862,12 @@ export class AppStore {
     return CoreSession.key(CoreSession.read(this.filesDir));
   }
 
+  // A stalled stop RPC cannot hold an acquired task or retire a successor.
+  beginVpnStop(key: string): void {
+    this.pendingStopKey = key;
+    this.notify('core');
+  }
+
   /** In-memory identity of the session the UI currently owns (no disk read). */
   private currentVpnSessionKey(): string {
     if (this.vpnSessionKey !== '') {
@@ -836,6 +885,9 @@ export class AppStore {
     // Compare the identity captured when stop was requested against the
     // in-memory current session, not the session file: a read error at
     // acknowledgement time must not close/take over a replacement B.
+    if (this.pendingStopKey === requestedKey) {
+      this.pendingStopKey = '';
+    }
     const currentKey = this.currentVpnSessionKey();
     if (requestedKey !== '' && currentKey !== '' && requestedKey !== currentKey) {
       this.requestOwnerSync('session-replaced');
@@ -871,6 +923,9 @@ export class AppStore {
       const changed = status.state !== this.lastEngineState;
       if (changed) {
         this.log('engine status ' + (this.lastEngineState !== '' ? this.lastEngineState : '-') + ' -> ' + status.state + ' owner=' + this.coreOwner);
+      }
+      if (changed && this.role === 'extension') {
+        VpnDiagnostics.record(status.state === 'running' ? 'engineRunning' : 'engineIdle');
       }
       this.lastEngineState = status.state;
       this.engineStatus = status;
@@ -917,6 +972,16 @@ export class AppStore {
 
   private onCoreState(state: CoreState, detail: string): void {
     const previous = this.coreState;
+    if (this.role === 'extension' && (state === 'connected' || previous === 'connected')) {
+      VpnDiagnostics.record(state === 'connected' ? 'ipcUp' : 'ipcDown');
+    }
+    if (this.role === 'ui' && this.coreOwner === 'extension' && previous === 'connected' && state !== 'connected') {
+      VpnDiagnostics.record('uiLost');
+    }
+    if (state === 'disconnected' && this.role === 'ui' && this.coreOwner === 'local' &&
+      this.netMonitorStarted && !this.core.isLocalActive()) {
+      this.stopNetworkMonitor();
+    }
     this.coreState = state;
     this.coreDetail = detail;
     this.log('core state ' + previous + ' -> ' + state + ' (' + detail + ') owner=' + this.coreOwner
@@ -976,6 +1041,9 @@ export class AppStore {
         this.applySessionTiming(session);
       } else if (this.core.isLocalActive()) {
         this.coreOwner = this.role === 'extension' ? 'extension' : 'local';
+        if (this.role === 'extension' && this.tunnelTimer !== -1) {
+          this.vpnActive = true;
+        }
         this.vpnSessionKey = '';
         this.applySessionTiming(null);
       }
@@ -1246,15 +1314,105 @@ export class AppStore {
 
   // ---- Default-network monitor → network.update (gap 13) -------------------
 
-  /**
-   * Subscribes @ohos.net.connection default-network events (netAvailable /
-   * netLost / netCapabilitiesChange / netConnectionPropertiesChange) and
-   * mirrors FlClash `reportNetworkChange`: on a default-uplink change sends
-   * `network.update {interfaceChanged:true}`; on a resolver change sends
-   * `network.update {dnsServers:[...], interfaceChanged:false}`. The last
-   * seen state is updated even while the core is disconnected so a change is
-   * not replayed later (same as FlClash `_lastNetwork`).
-   */
+  /** Low-rate extension audit, independent of UI watches. No traffic probes. */
+  startTunnelMonitor(): void {
+    if (this.role !== 'extension' || this.tunnelTimer !== -1) {
+      return;
+    }
+    this.sleepBaseline = this.sleepTime();
+    this.tunnelTimer = setInterval(() => this.auditTunnel(), 300000);
+    try {
+      const screen = commonEventManager.createSubscriberSync({
+        events: [commonEventManager.Support.COMMON_EVENT_SCREEN_ON]
+      });
+      this.screen = screen;
+      commonEventManager.subscribe(screen, (err: BusinessError) => {
+        if ((!err || err.code === 0) && this.screen === screen) {
+          this.onNetworkEvent();
+        }
+      });
+    } catch {
+      // Network notifications and the sparse audit remain available.
+    }
+    this.core.watchEngineState().catch(() => false);
+    this.auditTunnel();
+  }
+
+  stopTunnelMonitor(): void {
+    const screen = this.screen;
+    this.screen = undefined;
+    if (screen) {
+      try {
+        commonEventManager.unsubscribe(screen);
+      } catch {
+        // Subscription was unavailable.
+      }
+    }
+    if (this.tunnelTimer !== -1) {
+      clearInterval(this.tunnelTimer);
+      this.tunnelTimer = -1;
+    }
+    this.stopNetworkMonitor();
+  }
+
+  private sleepTime(): number {
+    try {
+      return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false) -
+        systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, false);
+    } catch {
+      return -1;
+    }
+  }
+
+  private reconcileSleep(): void {
+    if (this.tunnelTimer === -1 || !this.core.isConnected()) {
+      return;
+    }
+    const now = this.sleepTime();
+    const previous = this.sleepBaseline;
+    if (now < 0 || (previous >= 0 && now - previous < 60000)) {
+      return;
+    }
+    this.sleepBaseline = now;
+    if (previous >= 0) {
+      VpnDiagnostics.record('wake', [Math.floor((now - previous) / 1000)]);
+      // Pin 75f4014: network.reset resets resolver connections only.
+      this.core.resetNetwork().catch(() => VpnDiagnostics.record('resolverFailed'));
+    }
+  }
+
+  private async auditTunnel(): Promise<void> {
+    if (this.sampling || this.tunnelTimer === -1) {
+      return;
+    }
+    this.sampling = true;
+    const epoch = this.netEpoch;
+    try {
+      if (!this.core.isConnected()) {
+        await this.core.reconnectOwner();
+      }
+      if (epoch !== this.netEpoch || this.tunnelTimer === -1) {
+        return;
+      }
+      this.replayNetworkChange();
+      VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
+      const stats = await this.core.stats('detail');
+      if (epoch !== this.netEpoch || this.tunnelTimer === -1) {
+        return;
+      }
+      const t = stats.tun;
+      if (t) {
+        VpnDiagnostics.record('tunSample', [t.rxPackets, t.rxDropped, t.txErrors, t.tcpActive, t.udpReplies]);
+      } else {
+        VpnDiagnostics.record('sampleFailed');
+      }
+    } catch {
+      VpnDiagnostics.record('sampleFailed');
+    } finally {
+      this.sampling = false;
+    }
+  }
+
   startNetworkMonitor(): void {
     if (this.netMonitorStarted) {
       return;
@@ -1273,48 +1431,88 @@ export class AppStore {
       this.netReportedUplink = primed.uplink;
       this.netReportedDnsKey = primed.dnsKey;
     }
+    this.netRegistrationFailures = 0;
+    this.registerNetwork();
+  }
+
+  private registerNetwork(): void {
+    const epoch = this.netEpoch;
+    const failed = (): void => {
+      if (!this.netMonitorStarted || epoch !== this.netEpoch) {
+        return;
+      }
+      const stale = this.netConn;
+      this.netConn = null;
+      try {
+        stale?.unregister(() => {});
+      } catch {
+        // A failed registration may already be detached.
+      }
+      clearTimeout(this.netRegistrationTimer);
+      const delay = Math.min(60000, 1000 * Math.pow(2, Math.min(this.netRegistrationFailures++, 6)));
+      if (this.role === 'extension' && this.netRegistrationFailures <= 7) {
+        VpnDiagnostics.record('netFailed', [delay]);
+      }
+      this.netRegistrationTimer = setTimeout(() => {
+        if (epoch === this.netEpoch && this.netMonitorStarted) {
+          this.registerNetwork();
+        }
+      }, delay);
+    };
     try {
-      // createNetConnection() without a specifier listens to the default network.
-      const nc: connection.NetConnection = connection.createNetConnection();
+      const nc = connection.createNetConnection();
       this.netConn = nc;
-      this.netAvailableCb = (data: connection.NetHandle) => {
-        this.onNetworkEvent();
+      const changed = (): void => {
+        if (this.netConn === nc && this.netEpoch === epoch) {
+          this.onNetworkEvent();
+        }
       };
-      this.netLostCb = (data: connection.NetHandle) => {
-        this.onNetworkEvent();
+      this.netAvailableCb = changed;
+      this.netLostCb = (lost: connection.NetHandle): void => {
+        // Even if A is back by the end of debounce, its pooled resolver
+        // sockets may be stale. Ignore loss events for retired registrations.
+        if (this.role === 'extension' && this.netConn === nc && this.netEpoch === epoch &&
+          this.netReportedUplink.startsWith(lost.netId.toString() + ':')) {
+          this.netOfflinePending = true;
+        }
+        changed();
       };
-      this.netCapsCb = (data: connection.NetCapabilityInfo) => {
-        this.onNetworkEvent();
-      };
-      this.netPropsCb = (data: connection.NetConnectionPropertyInfo) => {
-        this.onNetworkEvent();
-      };
+      this.netCapsCb = changed;
+      this.netPropsCb = changed;
       nc.on('netAvailable', this.netAvailableCb);
       nc.on('netLost', this.netLostCb);
       nc.on('netCapabilitiesChange', this.netCapsCb);
       nc.on('netConnectionPropertiesChange', this.netPropsCb);
+      this.netRegistrationTimer = setTimeout(failed, 10000);
       nc.register((err: BusinessError) => {
-        if (err) {
-          return;
-        }
-        if (this.netConn !== nc) {
-          // Ownership changed while registration was pending.
+        if (this.netConn !== nc || epoch !== this.netEpoch) {
           try {
             nc.unregister(() => {});
           } catch {
-            // Already unregistered.
+            // Registration completed after timeout or teardown.
           }
           return;
         }
-        // Re-check once registered: a change may have happened while priming.
-        this.onNetworkEvent();
+        if (err && err.code !== 0) {
+          failed();
+          return;
+        }
+        clearTimeout(this.netRegistrationTimer);
+        this.netRegistrationTimer = -1;
+        this.netRegistrationFailures = 0;
+        if (this.role === 'extension') {
+          VpnDiagnostics.record('netReady');
+        }
+        changed();
       });
-    } catch (err) {
-      // connection events unavailable (permission or platform): monitor off
+    } catch {
+      failed();
     }
   }
 
   private stopNetworkMonitor(): void {
+    clearTimeout(this.netRegistrationTimer);
+    this.netRegistrationTimer = -1;
     this.netMonitorStarted = false;
     this.netEpoch++;
     this.netDirty = false;
@@ -1354,6 +1552,10 @@ export class AppStore {
     this.netRetryAttempts = 0;
     this.netDebounceTimer = setTimeout(() => {
       this.netDebounceTimer = -1;
+      if (this.tunnelTimer !== -1 && !this.core.isConnected()) {
+        this.auditTunnel();
+        return;
+      }
       this.reportNetworkChange().catch(() => {
         // network.update failures are best effort
       });
@@ -1424,6 +1626,7 @@ export class AppStore {
 
   private async flushNetworkChange(): Promise<void> {
     const epoch = this.netEpoch;
+    this.reconcileSleep();
     const state = this.readNetState();
     if (state === null) {
       this.scheduleNetRetry(epoch);
@@ -1433,6 +1636,9 @@ export class AppStore {
       // Offline observation: keep the last reported baseline; the next online
       // observation is still an interface change even if it looks like A again.
       if (this.netReportedUplink !== '') {
+        if (!this.netOfflinePending && this.role === 'extension') {
+          VpnDiagnostics.record('netOffline');
+        }
         this.netOfflinePending = true;
       }
       return;
@@ -1452,7 +1658,9 @@ export class AppStore {
     const payloadDns: string[] | null = dnsChanged ? state.dns : null;
     let ok = false;
     try {
-      ok = await this.sendNetworkUpdate(payloadDns, uplinkChanged);
+      // interfaceChanged=true calls Engine.reset_network -> close_all_connections.
+      // Preserve established tunnels even after a transient A/offline/A transition.
+      ok = await this.sendNetworkUpdate(payloadDns, this.role !== 'extension' && uplinkChanged);
     } catch (err) {
       ok = false;
     }
@@ -1463,6 +1671,9 @@ export class AppStore {
       // Old session reply: never write the reported baseline. The reconnect
       // hook or a newer event re-reads and reports the current state.
       return;
+    }
+    if (this.role === 'extension') {
+      VpnDiagnostics.record(ok ? 'netUpdate' : 'netRetry', [uplinkChanged ? 1 : 0, dnsChanged ? 1 : 0]);
     }
     if (!ok) {
       this.scheduleNetRetry(epoch);

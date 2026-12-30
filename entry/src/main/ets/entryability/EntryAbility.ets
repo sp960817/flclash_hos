@@ -1,12 +1,15 @@
+import { VpnDiagnostics } from '../services/VpnDiagnostics';
 import { locationKeepAlive } from '../services/LocationKeepAlive';
-import { UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { AppStore } from '../services/AppStore';
 import { installIntegrationHooks } from '../services/IntegrationHooks';
 import { applyWindowChrome, enableImmersiveWindow } from '../services/WindowChrome';
 
 export default class EntryAbility extends UIAbility {
-  onCreate(want: Want): void {
+  onCreate(want: Want, launch: AbilityConstant.LaunchParam): void {
+    VpnDiagnostics.init(this.context.filesDir, false);
+    VpnDiagnostics.record('uiExit', [launch.lastExitReason]);
     AppStorage.setOrCreate('appForeground', true);
     // UI process (role 'ui'): dials the VPN extension's core when its
     // filesDir/concord-session.json exists, otherwise starts the local core
@@ -41,6 +44,7 @@ export default class EntryAbility extends UIAbility {
     AppStore.get().setUiForeground(false);
     AppStore.get().stopOwnerMonitor();
     locationKeepAlive.destroy();
+    VpnDiagnostics.record('uiDestroy');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {

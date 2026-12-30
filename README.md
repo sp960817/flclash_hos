@@ -14,6 +14,10 @@ app (bundle com.flclash.harmony)
       └─ vpnExtension.createVpnConnection → TUN fd → concord_adopt_fd
 ```
 
+## 锁屏后的 VPN 排查
+
+在 **设置 → 通用 → VPN 与后台运行 → VPN 运行诊断** 查看最近的扩展会话、TUN 收包与错误、网络切换和可选定位任务事件。遇到断流请先保留记录，再重启 VPN。参见[诊断判读、系统设置与过夜对照步骤](docs/VPN-LOCKSCREEN.md)。
+
 ## 仓库结构
 
 | 路径 | 说明 |

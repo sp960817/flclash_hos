@@ -38,21 +38,23 @@ VpnExtension process (role 'extension', VpnExtension.onCreate → AppStore.init(
   ConcordCore.startLocal(filesDir, publishSession=true)
     native.startCore()  ── concord_start()
     native.listenStart(filesDir/concord.sock, token)  ── concord_listen()
-    CoreSession.write() → filesDir/concord-session.json {"socket": "<filesDir>/concord.sock", "token": "<32 hex>"}
-    dial + handshake (concord-ipc/1 HMAC) → core.hello → engine.state snapshot → core.init (only if state == "created")
-  vpnExtension.createVpnConnection(ctx) → conn.create(VpnConfig) → TUN fd
-  conn.protectProcessNet() + native.setProtectCallback(cb) → concord_set_platform_host
+    dial + handshake → core.hello → core.init (only if state == "created")
+    CoreSession.write() → private session file (socket, token, independent diagnosticId, zero start stamps)
+  vpnExtension.createVpnConnection(ctx) → conn.protectProcessNet() + native.setProtectCallback(cb)
+  ProfilesState.applySelectedForCore() → apply selected recipe before redirecting traffic
+  conn.create(VpnConfig) → TUN fd → conn.protectProcessNet()
   native.adoptFd(fd) → concord_adopt_fd → handle
-  store.applySelectedForCore() → config.apply {source:{whole:{path, selection, options, tailscaleInbound}}}
   core.tunStart(handle, mtu, addrs, dns) → tun.start {source:{kind:"inherited", handle}}   [starts inherited TUN + engine]
+  markTunnelRunning() → validate and stamp once, start extension diagnostics and network reconciliation
   core.engineStart() → engine.start                                                       [reconciles listeners; idempotent]
 
 VpnExtension.onDestroy (teardown order)
   native.clearProtectCallback()
   core.tunStop()      tun.stop      (host-owned TUN released, engine stopped inside the core)
   core.engineStop()   engine.stop
+  remove owned session and socket before the system can terminate the process
   conn.destroy()      VpnConnection.destroy()
-  core.stop()         native.listenStop() + rpc.close() + CoreSession.clear(filesDir) (session file removed)
+  core.stop()         native.listenStop() + rpc.close()
   exit extension process (process.ProcessManager.exit) — the process's core has listened and can never listen again
 ```
 
@@ -272,9 +274,12 @@ Exports (module name `concordbridge`, file `libconcordbridge.so`):
 | --- | --- | --- |
 | `startCore()` | `concord_start()` | 0 = running; idempotent |
 | `listenStart(path, token)` | `concord_listen(path, token)` | returns 0, or `-1..-7` (`-7` = this core has listened and stopped already) |
+| `ownsListener()` | — | Compares the current socket device and inode to the successful bind before unlinking |
 | `listenStop()` | `concord_listen_stop()` | final for the process: the core listens once |
 | `adoptFd(fd)` | `concord_adopt_fd(fd)` | returns the u64 handle as decimal string (`""` on failure); the core owns/closes the fd |
-| `setProtectCallback(cb)` | `concord_set_platform_host(&host)` | `cb(fd)` runs on the JS thread through a `napi_threadsafe_function`; the core worker blocks in `CHost::protect` until `cb` returns |
+| `setProtectCallback(cb)` | `concord_set_platform_host(&host)` | `cb(duplicateFd, requestId)` dispatches SDK protection through a bounded threadsafe function |
+| `finishProtect(requestId, ok)` | — | Resolves the worker wait after SDK completion. Refuses on cancellation, overload or a 3 s timeout |
+| `protectFailures(timeoutsOnly)` | — | Process counters for refused requests and timeouts |
 | `clearProtectCallback()` | `concord_set_platform_host(NULL)` | |
 | `bridgeVersion()`, `lastError()` | — | diagnostics |
 
@@ -292,13 +297,13 @@ See §2 for the order. Details:
 
 - `VpnConfig`: addresses `172.19.0.1/30` (+ `fdfe:dcba:9876::1/126` when IPv6 is on), default
   routes `0.0.0.0/0` + `::/0`, DNS configured server + `172.19.0.2` (+ `fdfe:dcba:9876::2`),
-  MTU from settings (9000), `isBlocking: false`.
+  MTU from settings, `isBlocking: false`.
 - `tun.start` gets `address` as CIDR prefixes (`172.19.0.1/30`; concord parses `Prefix`) and
   `dns` as plain servers; `mtu` from settings. On success the core starts the inherited TUN and
   the engine; `engine.start` follows to reconcile listeners.
 - `config.apply` of the persisted selected profile happens **before** `tun.start`; the selection
   map comes from the core's own `config.general` `selections`.
-- Teardown: `tun.stop → engine.stop → conn.destroy() → listenStop (+ remove session file)`;
+- Teardown: `tun.stop → engine.stop → remove owned publication and socket → conn.destroy() → listenStop`;
   then the extension process exits so the next VPN session gets a fresh core (§2 limitation).
 
 **Status: compile-verified only — no device attached.**

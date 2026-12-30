@@ -29,6 +29,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { process } from '@kit.ArkTS';
 import native from 'libconcordbridge.so';
 import { ConcordCore } from '../services/ConcordCore';
+import { VpnDiagnostics } from '../services/VpnDiagnostics';
 import { CoreSession } from '../services/CoreSession';
 import { AppStore } from '../services/AppStore';
 import { ProfilesState } from '../services/state/ProfilesState';
@@ -46,10 +47,18 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   private destroyed: boolean = false;
   private tunFd: number = -1;
   private adoptedSession: string = '';
-  private tunStarted: boolean = false;
+  private tunRequested: boolean = false;
   private listenerOwned: boolean = false;
 
+  private lastDenial = 0;
+
   async onCreate(want: Want): Promise<void> {
+    if (this.listenerOwned || this.destroyed || this.cleanupTask !== null) {
+      return;
+    }
+    CoreSession.diagnosticId = 1 + Math.floor(Math.random() * 999999999);
+    VpnDiagnostics.init(this.context.filesDir, true, CoreSession.diagnosticId);
+    VpnDiagnostics.record('extCreate');
     hilog.info(DOMAIN, TAG, 'onCreate: starting extension-owned core + tunnel');
     try {
       await this.startTunnel();
@@ -57,13 +66,19 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       if (this.destroyed) {
         return;
       }
-      const message = err instanceof Error ? err.message : 'unknown error';
-      hilog.error(DOMAIN, TAG, 'tunnel start failed: %s', message);
+      VpnDiagnostics.record('startFailed');
+      hilog.error(DOMAIN, TAG, 'tunnel start failed');
       this.store.vpnActive = false;
       this.store.notify();
       await this.cleanup();
       if (!this.destroyed) {
-        await this.stopSelfExtension();
+        const now = CoreSession.read(this.context.filesDir);
+        if (now?.diagnosticId && now.diagnosticId !== CoreSession.diagnosticId) {
+          // A bundle-wide stop could revoke a replacement that already won.
+          this.exitExtensionProcess();
+        } else {
+          await this.stopSelfExtension();
+        }
       }
     }
   }
@@ -169,19 +184,25 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     if (this.destroyed) {
       return;
     }
-    const result = native.setProtectCallback((socketFd: number): boolean => {
-      if (this.destroyed || this.cleanupTask !== null || this.conn !== conn) {
-        return false;
+    const result = native.setProtectCallback((socketFd: number, requestId: number): void => {
+      const current = (): boolean => !this.destroyed && this.cleanupTask === null && this.conn === conn;
+      const denied = (): void => {
+        native.finishProtect(requestId, false);
+        if (current() && Date.now() - this.lastDenial >= 60000) {
+          this.lastDenial = Date.now();
+          VpnDiagnostics.record('protectDenied');
+        }
+      };
+      if (!current()) {
+        native.finishProtect(requestId, false);
+        return;
       }
-      // The native host callback is synchronous. Dispatch per-fd protection
-      // best-effort alongside process protection, including during apply.
       try {
-        conn.protect(socketFd).catch(() => {
-          // Process protection is requested independently.
-        });
-        return true;
-      } catch (err) {
-        return false;
+        conn.protect(socketFd).then(() => {
+          native.finishProtect(requestId, current());
+        }, denied);
+      } catch {
+        denied();
       }
     });
     if (result !== 0) {
@@ -220,6 +241,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       await conn.protectProcessNet();
       hilog.info(DOMAIN, TAG, 'protectProcessNet ok');
     } catch (err) {
+      VpnDiagnostics.record('processDenied');
       hilog.warn(DOMAIN, TAG, 'protectProcessNet unavailable, relying on per-fd protect');
     }
 
@@ -248,11 +270,13 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
       dnsList.push('fdfe:dcba:9876::2');
     }
     try {
+      // The pin serializes tun.start / tun.stop. Even if start is still
+      // pending at destroy, enqueue stop behind it, never publish a late start.
+      this.tunRequested = true;
       await this.core.tunStart(handle, s.mtu, addrs, dnsList);
       if (this.destroyed) {
         return;
       }
-      this.tunStarted = true;
       hilog.info(DOMAIN, TAG, 'tun.start accepted handle=%d', handle);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'tun.start failed';
@@ -261,9 +285,13 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     // tun.start is the running confirmation (it starts the inherited TUN and
     // engine). Stamp the session now, before engine.start, which may hang up
     // to its RPC timeout; otherwise the UI has no uptime for a running tunnel.
-    if (!CoreSession.markRunning(this.context.filesDir)) {
-      hilog.warn(DOMAIN, TAG, 'session start time not persisted');
+    if (!this.core.markTunnelRunning()) {
+      throw new Error('session start time not persisted');
     }
+    VpnDiagnostics.record('tunReady');
+    this.store.vpnActive = true;
+    this.store.notify();
+    this.store.startTunnelMonitor();
 
     // 8. engine.start: reconcile listeners (mixed port etc.) under the running state.
     //    tun.start already started the engine when it was not running; this is idempotent.
@@ -277,8 +305,6 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     if (this.destroyed) {
       return;
     }
-    this.store.vpnActive = true;
-    this.store.notify();
     hilog.info(DOMAIN, TAG, 'tunnel + core running');
   }
 
@@ -296,22 +322,29 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   }
 
   private async teardown(): Promise<void> {
+    this.store.stopTunnelMonitor();
+    VpnDiagnostics.record('protectTotal', [native.protectFailures(false), native.protectFailures(true)]);
     try {
       native.clearProtectCallback();
     } catch (err) {
       // ignore
     }
     const rpcUp = this.core.isConnected();
-    if (this.tunStarted && rpcUp) {
+    if (this.tunRequested && !rpcUp) {
+      VpnDiagnostics.record('stopFailed');
+    }
+    if (this.tunRequested && rpcUp) {
       try {
         await this.core.tunStop();
+        VpnDiagnostics.record('tunStop');
         hilog.info(DOMAIN, TAG, 'tun.stop ok');
       } catch (err) {
+        VpnDiagnostics.record('stopFailed');
         const message = err instanceof Error ? err.message : 'tun.stop failed';
         hilog.warn(DOMAIN, TAG, 'tun.stop failed: %s', message);
       }
     }
-    this.tunStarted = false;
+    this.tunRequested = false;
     if (rpcUp) {
       try {
         await this.core.engineStop();
@@ -326,9 +359,13 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     // run and a stale concord-session.json would survive teardown (the UI
     // process would then keep trying to dial a dead socket).
     const dir: string = this.context.filesDir;
-    CoreSession.clear(dir);
-    CoreSession.clearSocket(dir);
-    hilog.info(DOMAIN, TAG, 'session file + socket cleared before conn.destroy');
+    if (this.core.ownsPublication()) {
+      CoreSession.clear(dir);
+      if (native.ownsListener()) {
+        CoreSession.clearSocket(dir);
+      }
+      hilog.info(DOMAIN, TAG, 'cleared owned session before conn.destroy');
+    }
     if (this.conn !== null) {
       try {
         await this.conn.destroy();
@@ -359,6 +396,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
 
   onDestroy(): void {
     this.destroyed = true;
+    VpnDiagnostics.record('extDestroy');
     hilog.info(DOMAIN, TAG, 'onDestroy: tearing down tunnel + core');
     this.cleanup().then(() => {
       this.exitExtensionProcess();

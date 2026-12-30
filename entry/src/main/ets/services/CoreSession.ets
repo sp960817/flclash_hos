@@ -34,6 +34,7 @@ export const SOCKET_FILE_NAME: string = 'concord.sock';
 export type CoreRole = 'ui' | 'extension';
 
 export interface CoreSessionInfo {
+  diagnosticId?: number;
   socket: string;
   token: string;
   /** Wall-clock ms when the tunnel became running; 0 when not marked yet. */
@@ -70,6 +71,9 @@ export function sessionUptimeMs(): number {
 }
 
 export class CoreSession {
+  // Independent correlation number, never derived from the socket or token.
+  static diagnosticId: number = 0;
+
   /** Unix socket path the extension's listener uses. */
   static socketPath(filesDir: string): string {
     return filesDir + '/' + SOCKET_FILE_NAME;
@@ -89,6 +93,7 @@ export class CoreSession {
     const target = CoreSession.path(filesDir);
     const tmp = target + '.tmp';
     const info: CoreSessionInfo = {
+      diagnosticId: CoreSession.diagnosticId,
       socket: socketPath,
       token: token,
       startedAt: safeNumber(startedAt),
@@ -167,6 +172,7 @@ export class CoreSession {
       return {
         status: 'ok',
         info: {
+          diagnosticId: safeNumber(parsed['diagnosticId']),
           socket: socketPath,
           token: token,
           startedAt: safeNumber(parsed['startedAt']),
@@ -190,9 +196,10 @@ export class CoreSession {
    * Idempotent: a later call never resets an already recorded start. Returns
    * false when no session file exists (e.g. teardown already cleared it).
    */
-  static markRunning(filesDir: string): boolean {
+  static markRunning(filesDir: string, expectedId: number = 0, expectedToken: string = ''): boolean {
     const info = CoreSession.read(filesDir);
-    if (info === null) {
+    if (info === null || (expectedId > 0 && info.diagnosticId !== expectedId) ||
+      (expectedToken !== '' && (info.token !== expectedToken || info.socket !== CoreSession.socketPath(filesDir)))) {
       return false;
     }
     if (info.startedAt > 0 || info.startedUptimeMs > 0) {

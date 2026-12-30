@@ -207,23 +207,6 @@ export class Strings {
         map.set(entry.substring(0, sep), entry.substring(sep + 1));
       }
     }
-    // HarmonyOS-only settings are outside the generated upstream tables.
-    if (locale === 'en') {
-      map.set('keepAliveTitle', "Location-assisted keepalive");
-      map.set('keepAliveHint', "Uses approximate location while VPN is connected. No coordinates saved or shared. May use more battery.");
-      map.set('keepAliveRunning', "Location task active until VPN disconnects.");
-      map.set('keepAlivePermission', "Enable location services and allow approximate location, then retry.");
-      map.set('keepAliveCancelled', "System cancelled the task. Keepalive is off.");
-      map.set('keepAliveFailed', "Location task error. Check location access and system settings.");
-    }
-    if (locale === 'zh') {
-      map.set('keepAliveTitle', "定位辅助保活");
-      map.set('keepAliveHint', "VPN 连接时持续使用模糊定位，不保存或上传坐标。可能增加耗电。");
-      map.set('keepAliveRunning', "定位任务运行中，断开 VPN 后自动停止。");
-      map.set('keepAlivePermission', "请开启系统定位并允许模糊定位后重试。");
-      map.set('keepAliveCancelled', "系统已取消定位任务，开关已关闭。");
-      map.set('keepAliveFailed', "定位任务异常，请检查定位权限和系统设置。");
-    }
     Strings.tables.set(locale, map);
     return map;
   }

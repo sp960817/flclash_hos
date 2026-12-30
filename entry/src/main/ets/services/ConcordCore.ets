@@ -389,8 +389,36 @@ export class ConcordCore {
     if (publishSession) {
       this.publishedSession = CoreSession.write(filesDir, this.socketPath, this.token);
       this.log('startLocal: session file written=' + (this.publishedSession ? 'true' : 'false'));
+      if (!this.publishedSession) {
+        this.setState('error', 'session publication failed');
+        return false;
+      }
     }
     return true;
+  }
+
+  /** Validate and stamp one snapshot before any follow-up engine RPC. */
+  markTunnelRunning(): boolean {
+    return this.usingNative && this.publishedSession &&
+      CoreSession.markRunning(this.filesDir, CoreSession.diagnosticId, this.token);
+  }
+
+  /** Refuse a late teardown or redial against a replacement publication. */
+  ownsPublication(): boolean {
+    if (!this.publishedSession || !this.usingNative) {
+      return false;
+    }
+    const current = CoreSession.read(this.filesDir);
+    return current !== null && current.socket === this.socketPath && current.token === this.token;
+  }
+
+  /** Recover only the extension's control client. Never start/listen/apply again. */
+  async reconnectOwner(): Promise<boolean> {
+    if (this.state === 'connecting' || this.isConnected() || !this.ownsPublication()) {
+      return false;
+    }
+    this.setState('connecting', 'reconnecting owner');
+    return this.dial(this.replaceClient(), this.socketPath, this.token, this.filesDir);
   }
 
   /** Dials an externally owned listener (the VPN extension's core). */
@@ -585,7 +613,7 @@ export class ConcordCore {
    */
   stop(): void {
     const hadNative = this.usingNative;
-    const published = this.publishedSession;
+    const published = this.ownsPublication();
     const dir = this.filesDir;
     this.usingNative = false;
     this.publishedSession = false;

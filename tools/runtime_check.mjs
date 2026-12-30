@@ -8,7 +8,10 @@ const noop = () => {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const intervals = new Map(), timers = new Map();
 let id = 0, watcher, stops = 0, destroys = 0, fail = false;
+const journal = [];
+const VpnDiagnostics = { session: () => 17, record: (...args) => journal.push(args), attach: noop };
 const env = {
+  VpnDiagnostics,
   SESSION_FILE_NAME: 'concord-session.json',
   fs: { createWatcher(dir, mask, cb) {
     watcher = cb;
@@ -387,6 +390,77 @@ assert.equal(released, 1);
   assert.equal([...timers.values()].some(timer => timer.ms === 300), false);
 }
 
+// Extension-only recovery: registration error, throw, timeout, stale callbacks,
+// default uplink transitions, screen resume and independent TUN counters.
+{
+  const calls = [], callbacks = [];
+  let creates = 0, unplug = 0, screenOn, screenOff = 0, sleep = 0;
+  let network = 17;
+  const owner = new Store();
+  owner.role = 'extension';
+  const t = { rxPackets: 22, rxDropped: 1, txErrors: 0, tcpActive: 1, udpReplies: 10 };
+  owner.core = {
+    isConnected: () => true, watchEngineState: async () => true,
+    request: async (method, params) => calls.push([method, params.interfaceChanged]),
+    stats: async view => { assert.equal(view, 'detail'); return { tun: t }; },
+    resetNetwork: async () => calls.push(['resolver'])
+  };
+  env.native = { protectFailures: timeouts => timeouts ? 1 : 3 };
+  env.systemDateTime = { TimeType: { STARTUP: 0, ACTIVE: 1 }, getUptime: type => 100000 + (type ? 0 : sleep) };
+  env.commonEventManager = {
+    Support: { COMMON_EVENT_SCREEN_ON: 'on' },
+    createSubscriberSync: opts => opts,
+    subscribe: (_, cb) => { screenOn = cb; }, unsubscribe: () => screenOff++
+  };
+  env.connection = {
+    getDefaultNetSync: () => ({ netId: network }),
+    getConnectionPropertiesSync: () => ({ interfaceName: 'private', dnses: [] }),
+    createNetConnection: () => {
+      if (++creates === 2) throw Error('service unavailable');
+      return { register: cb => callbacks.push(cb), unregister: () => unplug++, on: noop };
+    }
+  };
+  owner.startNetworkMonitor();
+  callbacks[0]({ code: 201 });
+  assert.equal(await fireTimerByMs(1000), true);
+  assert.equal(await fireTimerByMs(2000), true);
+  assert.equal(await fireTimerByMs(10000), true, 'hung registration gets a deadline');
+  assert.equal(await fireTimerByMs(4000), true);
+  callbacks[1]();
+  assert.equal(await fireTimerByMs(300), false, 'retired registration cannot report');
+  network++;
+  callbacks[2]();
+  assert.equal(await fireTimerByMs(300), true);
+  assert.deepEqual(calls, [['network.update', false]], 'pin true would kill all active TCP');
+  owner.startTunnelMonitor();
+  owner.startTunnelMonitor();
+  await tick();
+  assert.deepEqual(intervalMs(), [300000]);
+  assert.ok(journal.some(([event, values]) => event === 'tunSample' && values.join() === '22,1,0,1,10'));
+  sleep = 80000;
+  screenOn();
+  assert.equal(await fireTimerByMs(300), true);
+  assert.deepEqual(calls.at(-1), ['resolver']);
+  for (let i = 0; i < 4; i++) await owner.auditTunnel();
+  assert.equal(calls.length, 2, 'unchanged counters and repeated wake do not reset connections');
+  network = 0;
+  await owner.reportNetworkChange();
+  network = 18;
+  await owner.reportNetworkChange();
+  assert.deepEqual(calls.slice(2), [['network.update', false]], 'offline -> same uplink stays non-destructive');
+  owner.netLostCb({ netId: 18 });
+  owner.netAvailableCb({ netId: 18 });
+  assert.equal(await fireTimerByMs(300), true);
+  assert.deepEqual(calls.slice(3), [['network.update', false]], 'coalesced same-link bounce refreshes safely');
+  owner.stopTunnelMonitor();
+  screenOn();
+  assert.equal(screenOff, 1);
+  assert.ok(unplug >= 3);
+  assert.deepEqual(intervalMs(), []);
+  assert.equal(timers.size, 0, 'registration, screen and network work all released');
+  assert.ok(!JSON.stringify(journal).includes('private'));
+}
+
 // Owner monitor without a filesystem watcher: stable background ticks back
 // off exponentially to the cap, foreground returns to 2s, and reconnect fast
 // recovery is bounded to MAX_SESSION_ATTEMPTS before backing off.
@@ -599,7 +673,13 @@ let keepListener = null;
 let keepStartContext = null;
 let keepStopContext = null;
 let keepEnabledPref = false;
+let keepPermission = true;
+let keepLocation = true;
+let cancelCallback;
 const keepStore = {
+  ready: true, vpnStopping: false, current: true,
+  confirmTunnel(key) { return this.current && this.tunReady && key === this.vpnSessionKey; },
+  get tunReady() { return !this.vpnStopping && this.ready && this.vpnActive && this.coreOwner === 'extension'; },
   vpnActive: true,
   coreOwner: 'extension',
   vpnStopEpoch: 0,
@@ -614,17 +694,20 @@ const keepStore = {
   }
 };
 const keepContext = { applicationInfo: { name: 'com.flclash.harmony' }, abilityInfo: { name: 'EntryAbility' } };
+let keepUptime = 90000;
 const keepSandbox = {
+  sessionUptimeMs: () => keepUptime,
+  VpnDiagnostics,
   AppStorage: { setOrCreate: (k, v) => { keepStorage[k] = v; } },
   AppStore: { get: () => keepStore },
   SettingsStore: { get: () => ({ getBoolean: () => keepEnabledPref, setBoolean: (_k, v) => keepSettingsWrites.push(v) }) },
-  abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
+  abilityAccessCtrl: { createAtManager: () => ({ checkAccessTokenSync: () => keepPermission ? 0 : -1, requestPermissionsFromUser: async () => ({ authResults: [keepPermission ? 0 : -1] }) }) },
   wantAgent: { getWantAgent: () => { wantCalls++; return keepWantGate; }, OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 } },
   backgroundTaskManager: {
     ContinuousTaskRequest: class { backgroundTaskModes = []; backgroundTaskSubmodes = []; },
     BackgroundTaskMode: { MODE_LOCATION: 1 },
     BackgroundTaskSubmode: { SUBMODE_NORMAL_NOTIFICATION: 1 },
-    on: () => keepCalls.push('cancelOn'),
+    on: (_, cb) => { cancelCallback = cb; keepCalls.push('cancelOn'); },
     off: () => keepCalls.push('cancelOff'),
     startBackgroundRunning: (ctx) => { keepCalls.push('start'); keepStartContext = ctx; return keepStartGate.promise; },
     stopBackgroundRunning: (ctx, id) => {
@@ -634,7 +717,7 @@ const keepSandbox = {
     }
   },
   geoLocationManager: {
-    isLocationEnabled: () => true,
+    isLocationEnabled: () => keepLocation,
     on: (type, request) => { keepCalls.push('locOn'); keepLocRequest = request; },
     off: () => keepCalls.push('locOff'),
     PowerConsumptionScenario: { LOW_POWER_CONSUMPTION: 1 }
@@ -655,7 +738,7 @@ keepStartGate.resolve({ continuousTaskId: 7 });
 await enabling;
 await tick();
 await tick();
-assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:7'],
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:ctx', 'stop:7'],
   'destroy during pending start releases task and listeners');
 assert.equal(keep.task, undefined);
 assert.equal(keep.owner, undefined);
@@ -711,7 +794,7 @@ keepStartGate.resolve({ continuousTaskId: 12 });
 await disableEnabling;
 await tick();
 await tick();
-assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:12'],
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:ctx', 'stop:12'],
   'disable during pending start releases task');
 assert.equal(keep.task, undefined);
 
@@ -727,7 +810,7 @@ keepStartGate.resolve({ continuousTaskId: 13 });
 await vpnEnabling;
 await tick();
 await tick();
-assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:13'],
+assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start', 'locOff', 'cancelOff', 'stop:ctx', 'stop:13'],
   'VPN disconnect during pending start releases task');
 assert.equal(keep.task, undefined);
 
@@ -782,7 +865,7 @@ await tick();
 await tick();
 assert.deepEqual(keepCalls, ['cancelOn', 'locOn', 'start']);
 assert.equal(keep.task, 20);
-assert.equal(keepLocRequest.interval, 15, 'location report interval stays 15 seconds');
+assert.equal(keepLocRequest.interval, 7200, 'SDK ContinuousLocationRequest uses seconds');
 assert.equal(keepLocRequest.locationScenario, 1, 'low power consumption scenario unchanged');
 
 // Background short control drop: retain task and arm one bounded grace timer.
@@ -953,4 +1036,206 @@ assert.deepEqual(keepCalls.slice(-3), ['locOff', 'cancelOff', 'stop:23']);
   await tick();
   keepEnabledPref = false;
 }
+// Exercise the actual singleton against suspended calls without real time.
+async function keepFire(ms) {
+  const item = [...keepTimers].find(([, timer]) => timer.ms === ms);
+  assert.ok(item, 'expected keepalive timer ' + ms);
+  keepTimers.delete(item[0]);
+  item[1].callback();
+  await tick();
+}
+{
+  keepSettingsWrites.length = 0;
+  keepCalls.length = 0;
+  Object.assign(keepStore, { ready: false, vpnActive: true, coreOwner: 'extension', vpnSessionKey: 'H' });
+  keep.bind(keepContext);
+  keep.setForeground(true);
+  assert.equal(keep.enabled, false, 'kept opt-in');
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 41 }) };
+  await keep.toggle(true);
+  await tick();
+  assert.deepEqual(keepCalls, [], 'no task during IPC-only attach');
+  keepStore.emit({ ready: true });
+  await tick();
+  assert.equal(keep.task, 41);
+  const oldCancel = cancelCallback;
+  cancelCallback({ id: 41, reason: 9 });
+  assert.equal(keep.task, undefined);
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveCancelled');
+  assert.equal(keepStorage.locationKeepAlive, true);
+  assert.ok(journal.some(([e, v]) => e === 'keepCancel' && v[0] === 9));
+  keepLocation = false;
+  for (const delay of [5000, 10000, 20000, 40000]) {
+    assert.equal(keepTimers.size, 1);
+    await keepFire(delay);
+    assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveLocation');
+  }
+  assert.equal(keepTimers.size, 0, 'retry budget exhausted');
+  keep.setForeground(false);
+  keepLocation = true;
+  keep.setForeground(true);
+  await tick();
+  assert.equal(keep.task, 41);
+  oldCancel({ id: 41, reason: 8 });
+  assert.equal(keep.task, 41, 'late cancellation cannot retire a reused task ID');
+  keep.setForeground(false);
+  keepPermission = false;
+  keep.setForeground(true);
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAlivePermission');
+  assert.equal(keep.task, undefined);
+  assert.equal(keepTimers.size, 1);
+  keep.setForeground(false);
+  assert.equal(keepTimers.size, 0);
+  assert.deepEqual(keepSettingsWrites, [true]);
+  keepPermission = true;
+  const stuck = Promise.withResolvers();
+  keepStartGate = stuck;
+  keep.setForeground(true);
+  await tick();
+  const count = keepCalls.length;
+  await keepFire(15000);
+  assert.deepEqual(keepCalls.slice(count), ['locOff', 'cancelOff', 'stop:ctx']);
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveTimeout');
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 42 }) };
+  await keepFire(5000);
+  assert.equal(keep.task, 42);
+  stuck.resolve({ continuousTaskId: 43 });
+  await tick();
+  assert.equal(keep.task, 42);
+  assert.equal(keepCalls.at(-1), 'stop:43', 'late task stopped by ID only');
+  cancelCallback({ id: 42, reason: 7 });
+  const oldStart = Promise.withResolvers();
+  keepStartGate = oldStart;
+  keep.setForeground(false);
+  keep.setForeground(true);
+  await tick();
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 44 }) };
+  keepStore.emit({ vpnSessionKey: 'I' });
+  await tick();
+  assert.equal(keep.task, 44, 'pending start cannot block replacement');
+  oldStart.resolve({ continuousTaskId: 45 });
+  await tick();
+  assert.equal(keepCalls.at(-1), 'stop:45');
+  assert.equal(keep.task, 44);
+  keep.setForeground(false);
+  cancelCallback({ id: 44, reason: 2 });
+  assert.equal(keepTimers.size, 0, 'no background retry');
+  const pending = Promise.withResolvers();
+  keepWantGate = pending.promise;
+  keep.setForeground(true);
+  await tick();
+  await keepFire(15000);
+  await keep.toggle(false);
+  const offCount = keepCalls.length;
+  pending.resolve(7);
+  await tick();
+  assert.equal(keepCalls.length, offCount);
+  assert.equal(keepTimers.size, 0);
+  assert.deepEqual(keepSettingsWrites, [true, false]);
+  keepPermission = false;
+  await keep.toggle(true);
+  assert.equal(keep.enabled, true, 'denial does not turn off the switch');
+  assert.deepEqual(keepSettingsWrites, [true, false, true]);
+  keep.destroy();
+  assert.equal(keepTimers.size, 0);
+  keepPermission = true;
+  keepWantGate = Promise.resolve(77);
+}
+
+// A disk replacement can precede the watcher. Recheck it after WantAgent
+// and after the system start, including an early system cancellation.
+{
+  const original = keepSandbox.backgroundTaskManager;
+  const stop = original.stopBackgroundRunning;
+  const perms = keepSandbox.abilityAccessCtrl;
+  const oldManager = perms.createAtManager;
+  keepSettingsWrites.length = 0;
+  keepCalls.length = 0;
+  keep.bind(keepContext);
+  keep.setForeground(true);
+  const permission = Promise.withResolvers();
+  perms.createAtManager = () => ({ ...oldManager(), requestPermissionsFromUser: () => permission.promise });
+  const enabling = keep.toggle(true);
+  await keep.toggle(false);
+  permission.resolve({ authResults: [0] });
+  await enabling;
+  assert.equal(keep.enabled, false, 'pending permission cannot undo user-off');
+  assert.equal(keepTimers.size, 0);
+  perms.createAtManager = oldManager;
+  const prep = Promise.withResolvers();
+  keepWantGate = prep.promise;
+  await keep.toggle(true);
+  keepStore.current = false;
+  prep.resolve(8);
+  await tick();
+  assert.deepEqual(keepCalls, [], 'disk replacement blocks a prepared start');
+  keepStore.current = true;
+  keepStartGate = Promise.withResolvers();
+  await keepFire(5000);
+  keepStore.current = false;
+  keepStartGate.resolve({ continuousTaskId: 51 });
+  await tick();
+  assert.equal(keepCalls.at(-1), 'stop:51', 'unobserved replacement also defeats a late grant');
+  keepStore.current = true;
+  keepStartGate = Promise.withResolvers();
+  await keepFire(10000);
+  cancelCallback({ id: 52, reason: 2, detailedReason: 8 });
+  keepStartGate.resolve({ continuousTaskId: 52 });
+  await tick();
+  assert.equal(keep.task, undefined);
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveCancelled');
+  assert.ok(journal.some(([event, values]) => event === 'keepCancel' && values.join() === '2,8'));
+  keepStartGate = Promise.withResolvers();
+  await keepFire(20000);
+  keepStartGate.reject({ code: 9800005 });
+  await tick();
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveFailed');
+  assert.deepEqual(keepSettingsWrites, [true, false, true]);
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 53 }) };
+  await keepFire(40000);
+  assert.equal(keep.task, 53);
+  const stopRpc = Promise.withResolvers();
+  original.stopBackgroundRunning = (_, id) => { keepCalls.push('hung:' + id); return stopRpc.promise; };
+  keepStore.emit({ vpnStopping: true });
+  assert.equal(keepCalls.at(-1), 'hung:53');
+  assert.equal(keep.task, undefined);
+  assert.equal(keepTimers.size, 0, 'no grace or callback timer while stop hangs');
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 54 }) };
+  keepStore.emit({ vpnStopping: false, vpnSessionKey: 'successor' });
+  await tick();
+  assert.equal(keep.task, 54);
+  stopRpc.resolve();
+  await tick();
+  assert.equal(keep.task, 54, 'stale stop completion does not alter new owner');
+  let retries = 0;
+  original.stopBackgroundRunning = (_, id) => {
+    assert.equal(id, 54);
+    if (++retries === 1) return Promise.reject(new Error('service error'));
+    return Promise.resolve();
+  };
+  original.getAllContinuousTasks = async () => [{ continuousTaskId: 54 }];
+  await keep.toggle(false);
+  await tick();
+  assert.equal(retries, 2, 'failed stop reconciled by ID');
+  keep.destroy();
+  original.stopBackgroundRunning = stop;
+  assert.equal(keepTimers.size, 0);
+}
+// A frozen UI can observe a reconnect before its expired timer runs.
+{
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 59 }) };
+  keep.bind(keepContext);
+  keep.setForeground(true);
+  await keep.toggle(true);
+  await tick();
+  assert.equal(keep.task, 59);
+  keep.setForeground(false);
+  keepStore.emit({ ready: false });
+  keepUptime += 31000;
+  keepStore.emit({ ready: true });
+  assert.equal(keep.task, undefined, 'expired grace cannot be resurrected behind a suspended timer');
+  assert.equal(keepTimers.size, 0);
+  keep.destroy();
+}
+console.log('PASS extension registration retries, sleep, safe link changes, keepalive cancellation, backoff, hung RPC and stale grants');
 console.log('PASS visibility, history, late counters, resume, extension, unsubscribe, logs, HTTP cleanup, RPC framing, scoped notify, keepalive grace/stop/replacement/rebind');

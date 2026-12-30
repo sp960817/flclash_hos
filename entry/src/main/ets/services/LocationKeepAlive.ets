@@ -1,16 +1,21 @@
+import { BusinessError } from '@kit.BasicServicesKit';
 import { abilityAccessCtrl, common, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { AppStore } from './AppStore';
+import { sessionUptimeMs } from './CoreSession';
 import { SettingsStore } from './SettingsStore';
+import { VpnDiagnostics } from './VpnDiagnostics';
 
 const PREF = 'settings.locationKeepAlive';
 const PERMISSION = 'ohos.permission.APPROXIMATELY_LOCATION';
-/** Bounded lifetime of an acquired task after its control link disappears. */
 const KEEPALIVE_GRACE_MS = 30000;
-const LOCATION_INTERVAL_SECONDS = 15;
+const LOCATION_INTERVAL_SECONDS = 7200;
+const START_LIMIT_MS = 15000;
+const MAX_RETRIES = 4;
 
-// Owned by EntryAbility. Never request permission on VPN start or on foreground.
+// EntryAbility owns the only continuous task. Never queue teardown behind
+// WantAgent, permission UI, the start RPC, or a previous stop RPC.
 class LocationKeepAlive {
   private context?: common.UIAbilityContext;
   private unsubscribe?: () => void;
@@ -18,77 +23,111 @@ class LocationKeepAlive {
   private vpn = false;
   private foreground = false;
   private stopEpoch = 0;
-  private handledStopEpoch = 0;
+  private stopping = false;
   private sessionKey = '';
-  private graceTimer: number = -1;
+  private graceTimer = -1;
+  private graceDeadline = 0;
+  private retryTimer = -1;
+  private startTimer = -1;
+  private permissionTimer = -1;
+  private retries = 0;
+  private intent = 0;
+  private attempt = 0;
+  private requesting = false;
   private task?: number;
-  private queue: Promise<void> = Promise.resolve();
-  private readonly ignorePosition = (): void => {};
-  private readonly cancelled = (event: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
-    if (event.id === this.task) {
-      this.clearGrace();
-      this.task = undefined;
-      this.owner = undefined;
-      this.unsubscribeLocation();
-      this.disable('keepAliveCancelled');
-    }
-  };
+  private owner?: common.UIAbilityContext;
+  private grantedAt = 0;
+  private cancelled?: (event: backgroundTaskManager.ContinuousTaskCancelInfo) => void;
+  private position?: () => void;
 
   bind(context: common.UIAbilityContext): void {
-    const previousContext = this.context;
-    this.context = context;
-    if (previousContext !== context) {
-      // A task acquired for an earlier context must not be reused or kept in
-      // grace after rebinding; sync() releases it via its recorded owner.
-      this.clearGrace();
+    if (this.context) {
+      this.destroy();
     }
+    this.context = context;
     this.enabled = SettingsStore.get().getBoolean(PREF, false);
     AppStorage.setOrCreate('locationKeepAlive', this.enabled);
-    AppStorage.setOrCreate('locationKeepAliveStatus', '');
+    this.status('');
     const store = AppStore.get();
-    const epoch = typeof store.vpnStopEpoch === 'number' ? store.vpnStopEpoch : 0;
-    const key = typeof store.vpnSessionKey === 'string' ? store.vpnSessionKey : '';
-    this.stopEpoch = epoch;
-    this.handledStopEpoch = epoch;
-    this.sessionKey = key;
+    this.stopEpoch = store.vpnStopEpoch;
     const update = (): void => {
-      const active = store.vpnActive && store.coreOwner === 'extension';
-      const nextEpoch = typeof store.vpnStopEpoch === 'number' ? store.vpnStopEpoch : 0;
-      const nextKey = typeof store.vpnSessionKey === 'string' ? store.vpnSessionKey : '';
-      const changed = this.vpn !== active || this.stopEpoch !== nextEpoch || this.sessionKey !== nextKey;
-      if (this.stopEpoch !== nextEpoch) {
-        // Real stop: release immediately, never wait for the grace timer.
-        this.clearGrace();
+      const active = store.tunReady;
+      const stopped = this.stopEpoch !== store.vpnStopEpoch || (store.vpnStopping && !this.stopping);
+      this.stopping = store.vpnStopping;
+      const replaced = this.sessionKey !== store.vpnSessionKey;
+      if (!stopped && !replaced && active === this.vpn) {
+        return;
       }
+      this.stopEpoch = store.vpnStopEpoch;
+      this.sessionKey = store.vpnSessionKey;
       this.vpn = active;
-      this.stopEpoch = nextEpoch;
-      this.sessionKey = nextKey;
-      if (changed) {
-        this.sync();
+      if (stopped) {
+        this.cancelPermission();
       }
+      if (stopped || (replaced && this.task === undefined)) {
+        this.release();
+      }
+      if (stopped || replaced) {
+        this.retries = 0;
+      }
+      this.sync();
     };
     this.unsubscribe = store.subscribe(update, ['core']);
     update();
-    if (previousContext !== context) {
-      this.sync();
-    }
   }
 
   setForeground(value: boolean): void {
+    const resumed = value && !this.foreground;
     this.foreground = value;
-    if (value) {
-      this.sync();
+    if (!value) {
+      this.clearRetry();
+      return;
     }
+    if (resumed) {
+      this.retries = 0;
+    }
+    const issue = this.checkAccess();
+    if (this.task !== undefined && issue !== '') {
+      this.release();
+      this.fail(issue);
+      return;
+    }
+    this.sync();
+  }
+
+  refreshAccess(): void {
+    this.clearRetry();
+    this.setForeground(this.foreground);
+  }
+
+  private checkAccess(): string {
+    let allowed = false;
+    let location = false;
+    try {
+      if (this.context) {
+        allowed = abilityAccessCtrl.createAtManager().checkAccessTokenSync(
+          this.context.applicationInfo.accessTokenId, PERMISSION) === 0;
+      }
+      location = canIUse('SystemCapability.Location.Location.Core') && geoLocationManager.isLocationEnabled();
+    } catch {
+      // A missing capability or an unreadable switch cannot authorize a start.
+    }
+    AppStorage.setOrCreate('keepPermissionGranted', allowed);
+    AppStorage.setOrCreate('keepLocationEnabled', location);
+    return !allowed ? 'keepAlivePermission' : (!location ? 'keepAliveLocation' : '');
   }
 
   destroy(): void {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    this.cancelPermission();
+    this.release();
     this.context = undefined;
     this.foreground = false;
     this.vpn = false;
-    this.clearGrace();
-    this.sync();
+    this.sessionKey = '';
+    this.stopping = false;
+    this.status('');
   }
 
   async toggle(value: boolean): Promise<void> {
@@ -100,131 +139,153 @@ class LocationKeepAlive {
       this.disable('');
       return;
     }
+    this.cancelPermission();
+    const intent = this.intent;
+    this.enabled = true;
+    this.retries = 0;
+    SettingsStore.get().setBoolean(PREF, true);
+    AppStorage.setOrCreate('locationKeepAlive', true);
+    if (!this.foreground || this.task !== undefined) {
+      return;
+    }
+    this.status('keepAlivePending');
     AppStorage.setOrCreate('locationKeepAlivePending', true);
+    this.permissionTimer = setTimeout(() => {
+      if (intent === this.intent) {
+        this.cancelPermission();
+        this.fail('keepAlivePermission');
+      }
+    }, 60000);
+    let granted = false;
     try {
       const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, [PERMISSION]);
-      if (context !== this.context) {
-        return;
-      }
-      if (result.authResults[0] !== 0) {
-        this.disable('keepAlivePermission');
-        return;
-      }
-      this.enabled = true;
-      SettingsStore.get().setBoolean(PREF, true);
-      AppStorage.setOrCreate('locationKeepAlive', true);
-      AppStorage.setOrCreate('locationKeepAliveStatus', '');
-      this.sync();
+      granted = result.authResults[0] === 0;
     } catch {
-      this.disable('keepAlivePermission');
-    } finally {
-      AppStorage.setOrCreate('locationKeepAlivePending', false);
+      // Only the explicit off action can change the preference back to false.
     }
-  }
-
-  private disable(reason: string): void {
-    this.enabled = false;
-    this.clearGrace();
-    SettingsStore.get().setBoolean(PREF, false);
-    AppStorage.setOrCreate('locationKeepAlive', false);
-    AppStorage.setOrCreate('locationKeepAliveStatus', reason);
+    if (intent !== this.intent || context !== this.context) {
+      return;
+    }
+    this.cancelPermission();
+    this.checkAccess();
+    if (!granted) {
+      this.fail('keepAlivePermission');
+      return;
+    }
     this.sync();
   }
 
-  private unsubscribeLocation(): void {
-    try {
-      if (canIUse('SystemCapability.Location.Location.Core')) {
-        geoLocationManager.off('locationChange', this.ignorePosition);
+  private cancelPermission(): void {
+    this.intent++;
+    clearTimeout(this.permissionTimer);
+    this.permissionTimer = -1;
+    AppStorage.setOrCreate('locationKeepAlivePending', false);
+  }
+
+  private disable(reason: string): void {
+    this.cancelPermission();
+    this.enabled = false;
+    this.release();
+    SettingsStore.get().setBoolean(PREF, false);
+    AppStorage.setOrCreate('locationKeepAlive', false);
+    this.status(reason);
+  }
+
+  private status(reason: string): void {
+    AppStorage.setOrCreate('locationKeepAliveStatus', reason);
+  }
+
+  private clearRetry(): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = -1;
+    AppStorage.setOrCreate('keepRetrySeconds', 0);
+  }
+
+  private fail(reason: string, code: number = 0, detail: number = 0): void {
+    this.status(reason);
+    if (reason === 'keepAlivePermission') {
+      VpnDiagnostics.record('keepPermission');
+    } else if (reason === 'keepAliveLocation') {
+      VpnDiagnostics.record('keepLocation');
+    } else if (reason === 'keepAliveCancelled') {
+      VpnDiagnostics.record('keepCancel', [code, detail]);
+      // Respect notification dismissal. Retry only on a later foreground.
+      if (code === 1 || code === 3 || detail === 3) {
+        return;
       }
-    } catch {
-      // The system may have already revoked location access.
+    } else if (reason === 'keepAliveWaiting') {
+      // A transient read error or a replacement observed ahead of the watcher.
+    } else if (reason === 'keepAliveTimeout') {
+      VpnDiagnostics.record('keepTimeout');
+    } else {
+      VpnDiagnostics.record('keepError', [code]);
     }
-    try {
-      backgroundTaskManager.off('continuousTaskCancel', this.cancelled);
-    } catch {
-      // Registration may have failed during startup.
+    if (!this.enabled || !this.foreground || !this.vpn || this.retries >= MAX_RETRIES ||
+      this.retryTimer !== -1) {
+      return;
     }
+    const seconds = 5 * Math.pow(2, this.retries++);
+    AppStorage.setOrCreate('keepRetrySeconds', seconds);
+    this.retryTimer = setTimeout(() => {
+      this.clearRetry();
+      this.sync();
+    }, seconds * 1000);
   }
 
   private clearGrace(): void {
-    if (this.graceTimer !== -1) {
-      clearTimeout(this.graceTimer);
-      this.graceTimer = -1;
-    }
+    clearTimeout(this.graceTimer);
+    this.graceTimer = -1;
+    this.graceDeadline = 0;
   }
 
-  /**
-   * Keeps a granted task alive across a short control-link loss (socket drop
-   * or session replacement hand-over) but bounds the abnormal lifetime so an
-   * extension that truly vanished cannot hold the location task forever.
-   */
-  private armGrace(context: common.UIAbilityContext): void {
-    if (this.graceTimer !== -1) {
+  private sync(): void {
+    const context = this.context;
+    if (!this.enabled || !context || this.permissionTimer !== -1) {
       return;
     }
-    this.graceTimer = setTimeout(() => {
-      this.graceTimer = -1;
-      this.queue = this.queue.then(async () => {
-        if (this.enabled && this.vpn && this.context === context) {
-          return;
-        }
-        if (this.task === undefined) {
-          return;
-        }
-        await this.stop();
-      }).catch(() => {
-        AppStorage.setOrCreate('locationKeepAliveStatus', 'keepAliveFailed');
-      });
-    }, KEEPALIVE_GRACE_MS);
+    // A suspended timer can be delivered after the first recovery callback.
+    const now = sessionUptimeMs() || Date.now();
+    if (this.graceDeadline > 0 && now >= this.graceDeadline) {
+      this.release();
+    }
+    if (!this.vpn) {
+      if (this.task === undefined) {
+        this.release();
+        this.status('keepAliveWaiting');
+      } else if (this.graceTimer === -1) {
+        this.status('keepAliveGrace');
+        this.graceDeadline = now + KEEPALIVE_GRACE_MS;
+        const timer = setTimeout(() => {
+          if (this.graceTimer === timer && !this.vpn && this.context === context) {
+            this.release();
+            this.status('keepAliveWaiting');
+          }
+        }, KEEPALIVE_GRACE_MS);
+        this.graceTimer = timer;
+      }
+      return;
+    }
+    this.clearGrace();
+    if (this.task !== undefined) {
+      this.status('keepAliveRunning');
+    } else if (this.startTimer === -1 && this.retryTimer === -1) {
+      if (this.foreground) {
+        this.start(context);
+      } else {
+        this.status('keepAliveForeground');
+      }
+    }
   }
-
-  // Serialize changes so a disconnect during start also releases the returned
-  // task, and so grace expiry cannot race a real stop or a recovered session.
-  private sync(): void {
-    this.queue = this.queue.then(async () => {
-      if (this.stopEpoch !== this.handledStopEpoch) {
-        // Real stop/disable of the previous session: release immediately.
-        this.handledStopEpoch = this.stopEpoch;
-        this.clearGrace();
-        await this.stop();
-      }
-      const context = this.context;
-      if (!this.enabled || context === undefined) {
-        this.clearGrace();
-        await this.stop();
-        return;
-      }
-      if (this.task !== undefined && this.owner !== context) {
-        // Synchronous destroy + bind(new context) (or a context swap) leaves
-        // the old task owned by the previous context: release it first, then
-        // apply foreground rules to the new context.
-        this.clearGrace();
-        await this.stop();
-      }
-      if (!this.vpn) {
-        // Short control drop or session replacement: retain an acquired task
-        // for a bounded grace period; never request a new one in background.
-        if (this.task !== undefined) {
-          this.armGrace(context);
-        } else {
-          this.clearGrace();
-        }
-        return;
-      }
-      // Active session: cancel any pending grace and keep the granted task.
-      // Only a foreground process may request a new task.
-      this.clearGrace();
-      if (this.foreground && this.task === undefined) {
-        await this.start(context);
-      }
-    }).catch(() => {
-      AppStorage.setOrCreate('locationKeepAliveStatus', 'keepAliveFailed');
-    });
-  }
-
-  private owner?: common.UIAbilityContext;
 
   private async start(context: common.UIAbilityContext): Promise<void> {
+    const attempt = ++this.attempt;
+    this.status('keepAlivePending');
+    this.startTimer = setTimeout(() => {
+      if (attempt === this.attempt) {
+        this.release();
+        this.fail('keepAliveTimeout');
+      }
+    }, START_LIMIT_MS);
     try {
       const agent = await wantAgent.getWantAgent({
         wants: [{ bundleName: context.applicationInfo.name, abilityName: context.abilityInfo.name }],
@@ -232,73 +293,160 @@ class LocationKeepAlive {
         requestCode: 0,
         wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       });
-      // If the app went to background while the WantAgent was resolving, do
-      // not register listeners or request a new task. An already-requested
-      // task (after startBackgroundRunning below) is kept across background.
+      if (attempt !== this.attempt) {
+        return;
+      }
       if (!this.foreground || !this.enabled || !this.vpn || context !== this.context) {
+        this.release();
+        this.status('keepAliveForeground');
         return;
       }
-      if (!canIUse('SystemCapability.Location.Location.Core') || !geoLocationManager.isLocationEnabled()) {
-        this.disable('keepAlivePermission');
+      if (!AppStore.get().confirmTunnel(this.sessionKey)) {
+        this.release();
+        this.fail('keepAliveWaiting');
         return;
       }
+      const issue = this.checkAccess();
+      if (issue !== '') {
+        this.release();
+        this.fail(issue);
+        return;
+      }
+      // A cancellation can precede delivery of the task ID.
+      let earlyId = -1;
+      let earlyReason = -1;
+      let earlyDetail = 0;
+      this.cancelled = (event: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
+        if (attempt !== this.attempt) {
+          return;
+        }
+        if (this.task === undefined) {
+          earlyId = event.id;
+          earlyReason = event.reason;
+          earlyDetail = event.detailedReason ?? 0;
+        } else if (event.id === this.task) {
+          if (Date.now() - this.grantedAt > 60000) {
+            this.retries = 0;
+          }
+          this.task = undefined;
+          this.release();
+          this.fail('keepAliveCancelled', event.reason, event.detailedReason ?? 0);
+        }
+      };
       backgroundTaskManager.on('continuousTaskCancel', this.cancelled);
+      this.position = (): void => {};
       geoLocationManager.on('locationChange', {
         interval: LOCATION_INTERVAL_SECONDS,
         locationScenario: geoLocationManager.PowerConsumptionScenario.LOW_POWER_CONSUMPTION
-      }, this.ignorePosition);
+      }, this.position);
       const request = new backgroundTaskManager.ContinuousTaskRequest();
       request.backgroundTaskModes = [backgroundTaskManager.BackgroundTaskMode.MODE_LOCATION];
       request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
       request.wantAgent = agent;
+      const session = VpnDiagnostics.session();
+      VpnDiagnostics.record('keepRequest');
+      this.requesting = true;
       const info = await backgroundTaskManager.startBackgroundRunning(context, request);
-      if (!this.enabled || !this.vpn || context !== this.context) {
-        // Destroy, disable or VPN disconnect raced with the system call:
-        // release the task instead of leaving an orphaned task behind. A
-        // foreground -> background change alone keeps the keepalive running.
-        this.unsubscribeLocation();
-        try {
-          if (info.continuousTaskId !== undefined) {
-            await backgroundTaskManager.stopBackgroundRunning(context, info.continuousTaskId);
-          } else {
-            await backgroundTaskManager.stopBackgroundRunning(context);
-          }
-        } catch (stopErr) {
-          // best effort; cancellation listener already detached
+      const id = info.continuousTaskId;
+      if (attempt !== this.attempt) {
+        // A later attempt may already own another task. Never stop it by context.
+        if (id !== undefined && id !== this.task) {
+          this.stopTask(context, id, session);
         }
         return;
       }
-      this.owner = context;
-      this.task = info.continuousTaskId;
-      if (this.task === undefined) {
-        await backgroundTaskManager.stopBackgroundRunning(context);
+      this.requesting = false;
+      clearTimeout(this.startTimer);
+      this.startTimer = -1;
+      if (id === undefined) {
+        this.stopTask(context);
         throw new Error('Missing task ID');
       }
-      AppStorage.setOrCreate('locationKeepAliveStatus', 'keepAliveRunning');
-    } catch {
-      this.unsubscribeLocation();
-      this.disable('keepAliveFailed');
+      if (id === earlyId) {
+        this.release();
+        this.fail('keepAliveCancelled', earlyReason, earlyDetail);
+        return;
+      }
+      this.owner = context;
+      this.task = id;
+      if (!AppStore.get().confirmTunnel(this.sessionKey)) {
+        this.release();
+        this.fail('keepAliveWaiting');
+        return;
+      }
+      this.grantedAt = Date.now();
+      VpnDiagnostics.record('keepGranted');
+      // Background alone preserves an already requested task.
+      this.status('keepAliveRunning');
+    } catch (err) {
+      if (attempt === this.attempt) {
+        this.release();
+        this.fail('keepAliveFailed', err ? (err as BusinessError).code : -1);
+      }
     }
   }
 
-  private async stop(): Promise<void> {
-    this.clearGrace();
-    if (this.task === undefined) {
-      return;
-    }
-    const owner = this.owner;
-    this.unsubscribeLocation();
+  private async stopTask(context: common.UIAbilityContext, id?: number,
+    session: number = VpnDiagnostics.session()): Promise<void> {
     try {
-      if (owner !== undefined) {
-        await backgroundTaskManager.stopBackgroundRunning(owner, this.task);
-      } else if (this.context !== undefined) {
-        await backgroundTaskManager.stopBackgroundRunning(this.context, this.task);
+      if (id !== undefined) {
+        await backgroundTaskManager.stopBackgroundRunning(context, id);
+      } else {
+        await backgroundTaskManager.stopBackgroundRunning(context);
       }
-    } finally {
-      this.task = undefined;
-      this.owner = undefined;
+      VpnDiagnostics.record('keepRelease', [], session);
+    } catch {
+      // A context-wide retry could stop a successor. Check the original ID
+      // before retrying a failed stop, without tying up the lifecycle queue.
+      try {
+        if (id !== undefined) {
+          const tasks = await backgroundTaskManager.getAllContinuousTasks(context);
+          if (this.task === id || !tasks.some((t: backgroundTaskManager.ContinuousTaskInfo) =>
+            t.continuousTaskId === id)) {
+            return;
+          }
+          await backgroundTaskManager.stopBackgroundRunning(context, id);
+          VpnDiagnostics.record('keepRelease', [], session);
+          return;
+        }
+      } catch {
+        // Report an unconfirmed release below.
+      }
+      VpnDiagnostics.record('keepStopError', [], session);
     }
-    AppStorage.setOrCreate('locationKeepAliveStatus', '');
+  }
+
+  private release(): void {
+    this.attempt++;
+    this.clearGrace();
+    this.clearRetry();
+    clearTimeout(this.startTimer);
+    this.startTimer = -1;
+    if (this.position) {
+      try {
+        geoLocationManager.off('locationChange', this.position);
+      } catch {
+        // Permission may already have been revoked.
+      }
+      this.position = undefined;
+    }
+    if (this.cancelled) {
+      try {
+        backgroundTaskManager.off('continuousTaskCancel', this.cancelled);
+      } catch {
+        // The task may have been cancelled by the system.
+      }
+      this.cancelled = undefined;
+    }
+    if (this.task !== undefined && this.owner) {
+      this.stopTask(this.owner, this.task);
+    } else if (this.requesting && this.context) {
+      // This ability has no other continuous task. Cancel even if start hangs.
+      this.stopTask(this.context);
+    }
+    this.requesting = false;
+    this.task = undefined;
+    this.owner = undefined;
   }
 }
 

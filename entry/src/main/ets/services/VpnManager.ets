@@ -35,6 +35,7 @@ export class VpnManager {
     // Capture the target session identity before awaiting the extension; a
     // later disk read error must not make a replacement session look like it.
     const key = store.captureVpnStopKey();
+    store.beginVpnStop(key);
     let accepted = false;
     try {
       await vpnExtension.stopVpnExtensionAbility(VpnManager.want());

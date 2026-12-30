@@ -695,7 +695,9 @@ writeFileSync(runtime, [
   'const hilog = { info() {} };',
   'const native = { bridgeVersion: () => "test", startCore: () => 0, listenStart: () => 0, listenStop() {} };',
   'export const publications = [];',
-  'const CoreSession = { socketPath: () => "/test", clear() {}, write: dir => !!publications.push(dir) };',
+  'let published = null;',
+  'const CoreSession = { socketPath: () => "/test", read: () => published, clear() { published = null; },',
+  '  write(dir, socket, token) { published = { socket, token }; return !!publications.push(dir); } };',
   'const RecipeHooks = { forApply: r => ({ ...r, applied: true }),',
   '  applyOptions: () => ({ testOption: true }), tailscaleInbound: () => ({ enabled: true }) };',
   // A deterministic async kit stub lets us close while verification is suspended.
@@ -885,6 +887,18 @@ await sessionCheck('owner publishes only after successful init', async core => {
   await reply(rpc, null);
   ok(await ready);
   eq(publications, ['/home']);
+  rpc.failAll(new Error('owner IPC dropped'));
+  const redial = core.reconnectOwner();
+  const restored = clients.at(-1);
+  await tick();
+  ok(restored !== rpc);
+  await reply(restored, { protocol: 1, engine: { state: 'running' } });
+  ok(await redial);
+  eq(restored.sent.map(m => m.method), ['core.hello'], 'recovery does not reload or start');
+  eq(publications, ['/home'], 'recovery must not publish another session');
+  restored.failAll(new Error('drop'));
+  core.token = 'replacement';
+  eq(await core.reconnectOwner(), false, 'mismatched identity cannot redial');
 });
 await sessionCheck('whole and compose apply inherit the official three-minute timeout', async core => {
   const calls = [];
