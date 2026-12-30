@@ -431,6 +431,12 @@ export class ConcordCore {
       CoreSession.markRunning(this.filesDir, CoreSession.diagnosticId, this.token);
   }
 
+  /** Remove only this listener's hand-over, even if ownership changed during cleanup. */
+  clearPublication(): boolean {
+    return this.usingNative && this.publishedSession &&
+      CoreSession.clear(this.filesDir, this.token, (): boolean => native.ownsListener());
+  }
+
   /** Refuse a late teardown or redial against a replacement publication. */
   ownsPublication(): boolean {
     if (!this.publishedSession || !this.usingNative) {
@@ -809,6 +815,7 @@ export class ConcordCore {
   stop(): void {
     const hadNative = this.usingNative;
     const published = this.ownsPublication();
+    const retiredToken = this.token;
     const dir = this.filesDir;
     this.usingNative = false;
     this.publishedSession = false;
@@ -828,7 +835,7 @@ export class ConcordCore {
       }
     }
     if (published && dir !== '') {
-      CoreSession.clear(dir);
+      CoreSession.clear(dir, retiredToken);
     }
     this.log('stop: listener stopped, session cleared (published=' + (published ? '1' : '0') + ')');
     this.lastDropCause = 6;

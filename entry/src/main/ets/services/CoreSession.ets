@@ -100,7 +100,6 @@ export class CoreSession {
       return false;
     }
     const target = CoreSession.path(filesDir);
-    const previous = CoreSession.read(filesDir);
     let publication = '';
     try {
       publication = util.generateRandomUUID(false);
@@ -115,11 +114,20 @@ export class CoreSession {
       startedAt: safeNumber(startedAt),
       startedUptimeMs: safeNumber(startedUptimeMs)
     };
-    if (!CoreSession.publish(target, JSON.stringify(info), publication)) {
+    const lock = CoreSession.acquire(filesDir);
+    if (!lock) {
       return false;
     }
-    CoreSession.removeStamp(filesDir, previous);
-    return true;
+    try {
+      const previous = CoreSession.read(filesDir);
+      if (!CoreSession.publish(target, JSON.stringify(info), publication)) {
+        return false;
+      }
+      CoreSession.removeStamp(filesDir, previous);
+      return true;
+    } finally {
+      CoreSession.release(lock);
+    }
   }
 
   private static stampPath(filesDir: string, publication: string): string {
@@ -273,43 +281,80 @@ export class CoreSession {
     return true;
   }
 
-  /** Removes the hand-over file (extension teardown). */
-  static clear(filesDir: string): void {
-    if (filesDir === '') {
-      return;
+  // A stable inode is essential: the hand-over itself is replaced by rename.
+  // Never unlink this lock file. Contention or I/O failure vetoes the action.
+  private static acquire(filesDir: string): fs.File | null {
+    if (!filesDir) {
+      return null;
     }
-    const previous = CoreSession.read(filesDir);
+    let lock: fs.File | undefined;
     try {
-      const target = CoreSession.path(filesDir);
-      if (fs.accessSync(target)) {
-        fs.unlinkSync(target);
-        CoreSession.removeStamp(filesDir, previous);
+      lock = fs.openSync(CoreSession.path(filesDir) + '.lock', fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
+      lock.tryLock(true);
+      return lock;
+    } catch {
+      if (lock) {
+        try {
+          fs.closeSync(lock);
+        } catch {
+          // No lock acquired.
+        }
       }
-    } catch (err) {
-      // best effort
-    }
-    try {
-      const tmp = CoreSession.path(filesDir) + '.tmp';
-      if (fs.accessSync(tmp)) {
-        fs.unlinkSync(tmp);
-      }
-    } catch (err) {
-      // best effort
+      return null;
     }
   }
 
-  /** Removes the listener socket file (extension teardown, before conn.destroy). */
-  static clearSocket(filesDir: string): void {
-    if (filesDir === '') {
+  private static release(lock: fs.File): void {
+    try {
+      lock.unlock();
+    } catch {
+      // Still close the descriptor if explicit unlock fails.
+    }
+    try {
+      fs.closeSync(lock);
+    } catch {
+      // Never interrupt connection teardown after an attempted release.
+    }
+  }
+
+  /** Revalidate the retiring owner under the same lock used by write(). */
+  static clear(filesDir: string, expectedToken: string, ownsSocket?: () => boolean): boolean {
+    const lock = CoreSession.acquire(filesDir);
+    if (!lock) {
+      return false;
+    }
+    try {
+      const current = CoreSession.read(filesDir);
+      if (!current || current.token !== expectedToken || current.socket !== CoreSession.socketPath(filesDir)) {
+        return false;
+      }
+      fs.unlinkSync(CoreSession.path(filesDir));
+      CoreSession.removeStamp(filesDir, current);
+      if (ownsSocket && ownsSocket()) {
+        fs.unlinkSync(CoreSession.socketPath(filesDir));
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      CoreSession.release(lock);
+    }
+  }
+
+  /** Exclude a replacement publication while an ability-wide stop is in flight. */
+  static async stopIfVacant(filesDir: string, stop: () => Promise<void>): Promise<void> {
+    const lock = CoreSession.acquire(filesDir);
+    if (!lock) {
       return;
     }
     try {
-      const target = CoreSession.socketPath(filesDir);
-      if (fs.accessSync(target)) {
-        fs.unlinkSync(target);
+      if (CoreSession.inspect(filesDir).status === 'missing' && !fs.accessSync(CoreSession.socketPath(filesDir))) {
+        await stop();
       }
-    } catch (err) {
-      // best effort
+    } catch {
+      // Uncertain listener state vetoes dispatch. Never retry a global stop.
+    } finally {
+      CoreSession.release(lock);
     }
   }
 

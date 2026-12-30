@@ -43,7 +43,7 @@ const kit = {
       return info ? { status: 'ok', info, error: '' } : { status: 'missing', info: null, error: '' };
     },
     key: info => info?.token ?? '',
-    clear: noop, clearSocket: noop, markRunning: () => true
+    stopIfVacant: async (_, stop) => stop(), markRunning: () => true
   },
   emptyProxyGroups: () => ({}), hilog: { info: noop, warn: noop, error: noop },
   VpnExtensionAbility: class { context = { filesDir: dir }; },
@@ -243,6 +243,7 @@ kit.native.adoptFd = () => { adoptions++; return '1'; };
 kit.AppStore = { get: () => ({ init: noop, notify: noop, startTunnelMonitor: noop, stopTunnelMonitor: noop, setCoreRecoveryHandler: noop, settings: {}, selectedProfileId: '' }) };
 kit.ProfilesState = { ensure: () => ({}) };
 core.ownsPublication = () => true;
+core.clearPublication = () => false;
 core.markTunnelRunning = () => kit.CoreSession.markRunning(dir);
 core.stop = noop;
 core.state = 'connected';
@@ -316,8 +317,11 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   };
   kit.native.adoptFd = () => { calls.push('adopt'); return '1'; };
   kit.native.clearProtectCallback = () => calls.push('clearCallback');
-  kit.CoreSession.clear = () => calls.push('clearSession');
-  kit.CoreSession.clearSocket = () => calls.push('clearSocket');
+  core.clearPublication = () => {
+    if (!core.ownsPublication()) return false;
+    calls.push('clearSession', 'clearSocket');
+    return true;
+  };
   kit.CoreSession.markRunning = () => { calls.push('markRunning'); return true; };
   core.tunStart = async () => calls.push('tun');
   core.engineStart = async () => calls.push('engine');
@@ -385,8 +389,11 @@ for (const mode of ['reject', 'throw', 'none', 'ok', 'meta-ok', 'meta-reject', '
   kit.native.clearProtectCallback = noop;
   kit.native.adoptFd = () => '1';
   kit.CoreSession.markRunning = () => { calls.push('markRunning'); return true; };
-  kit.CoreSession.clear = () => calls.push('clearSession');
-  kit.CoreSession.clearSocket = () => calls.push('clearSocket');
+  core.clearPublication = () => {
+    if (!core.ownsPublication()) return false;
+    calls.push('clearSession', 'clearSocket');
+    return true;
+  };
   const engineGate = Promise.withResolvers();
   core.tunStart = async () => calls.push('tun');
   core.engineStart = async () => { calls.push('engine:start'); return engineGate.promise; };
@@ -510,11 +517,20 @@ assert.equal(retry.vpnActive, true);
 const files = new Map();
 let fsClock = 700000;
 let bootClock = 123456;
+const locks = new Set();
 const memFs = {
   OpenMode: { CREATE: 1, TRUNC: 2, WRITE_ONLY: 4 },
   accessSync: p => files.has(p),
   unlinkSync: p => files.delete(p),
-  openSync: p => ({ fd: p }),
+  openSync: p => ({
+    fd: p,
+    tryLock(exclusive) {
+      assert.equal(exclusive, true);
+      if (locks.has(p)) throw Error('busy');
+      locks.add(p);
+    },
+    unlock() { assert.ok(locks.delete(p)); }
+  }),
   writeSync: (fd, text) => files.set(fd, text),
   closeSync: () => {},
   renameSync: (a, b) => { files.set(b, files.get(a)); files.delete(a); },
@@ -563,8 +579,61 @@ assert.equal(info.startedUptimeMs, 123456);
   assert.equal(CS.read(dir).startedAt, 0);
   assert.ok(CS.markRunning(dir, 0, 'B'));
   assert.equal(CS.read(dir).startedAt, fsClock);
-  CS.clear(dir);
+  assert.ok(CS.clear(dir, 'B'));
   assert.ok(![...files.keys()].some(k => k.startsWith(dir + '/')));
+}
+// A validated its ownership before teardown. B can win before A acquires
+// the publication lock, but never between the locked read and unlink.
+{
+  const dir = '/retire';
+  const path = CS.path(dir);
+  const socket = CS.socketPath(dir);
+  assert.ok(CS.write(dir, socket, 'A'));
+  const retired = CS.read(dir);
+  assert.ok(CS.write(dir, socket, 'B'));
+  files.set(socket, 'B listener');
+  assert.equal(CS.clear(dir, retired.token, () => true), false);
+  assert.equal(CS.inspect(dir).status, 'ok');
+  assert.equal(CS.read(dir).token, 'B');
+  assert.equal(files.get(socket), 'B listener');
+  const unlink = memFs.unlinkSync;
+  let overlap;
+  memFs.unlinkSync = p => {
+    if (p === path) overlap = CS.write(dir, socket, 'C');
+    return unlink(p);
+  };
+  assert.ok(CS.clear(dir, 'B', () => true));
+  memFs.unlinkSync = unlink;
+  assert.equal(overlap, false, 'publisher excluded during final unlink');
+  assert.ok(CS.write(dir, socket, 'C'));
+  assert.equal(CS.clear(dir, 'B'), false);
+  assert.equal(CS.read(dir).token, 'C');
+  assert.ok(CS.clear(dir, 'C'));
+  let stops = 0;
+  files.set(path, 'broken');
+  await CS.stopIfVacant(dir, async () => stops++);
+  files.delete(path);
+  files.set(socket, 'starting');
+  await CS.stopIfVacant(dir, async () => stops++);
+  assert.equal(stops, 0, 'unknown owner or new listener vetoes ability stop');
+  files.delete(socket);
+  const access = memFs.accessSync;
+  memFs.accessSync = p => {
+    if (p === socket) throw Error('listener status unknown');
+    return access(p);
+  };
+  await CS.stopIfVacant(dir, async () => stops++);
+  assert.equal(stops, 0);
+  memFs.accessSync = access;
+  await CS.stopIfVacant(dir, async () => { throw Error('stop failed'); });
+  assert.equal(locks.size, 0, 'failed global stop releases publication lock');
+  const stopGate = Promise.withResolvers();
+  const stopping = CS.stopIfVacant(dir, () => stopGate.promise);
+  assert.equal(CS.write(dir, socket, 'D'), false);
+  stopGate.resolve();
+  await stopping;
+  assert.ok(CS.write(dir, socket, 'D'));
+  assert.equal(locks.size, 0);
 }
 fsClock += 9999;
 bootClock += 999999;

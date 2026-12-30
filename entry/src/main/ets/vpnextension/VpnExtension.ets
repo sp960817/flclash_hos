@@ -402,12 +402,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     // anything awaited after it (core.stop() -> CoreSession.clear) would never
     // run and a stale concord-session.json would survive teardown (the UI
     // process would then keep trying to dial a dead socket).
-    const dir: string = this.context.filesDir;
-    if (this.core.ownsPublication()) {
-      CoreSession.clear(dir);
-      if (native.ownsListener()) {
-        CoreSession.clearSocket(dir);
-      }
+    if (this.core.clearPublication()) {
       hilog.info(DOMAIN, TAG, 'cleared owned session before conn.destroy');
     }
     // Publish local readiness drop before conn.destroy() for the same reason.
@@ -433,7 +428,15 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
 
   private async stopSelfExtension(): Promise<void> {
     try {
-      await vpnExtension.stopVpnExtensionAbility({ bundleName: 'com.flclash.harmony', abilityName: 'FlClashVpnExtension' });
+      if (this.destroyed) {
+        return;
+      }
+      // conn.destroy() can yield long enough for another extension to publish.
+      await CoreSession.stopIfVacant(this.context.filesDir, (): Promise<void> => {
+        return vpnExtension.stopVpnExtensionAbility({
+          bundleName: 'com.flclash.harmony', abilityName: 'FlClashVpnExtension'
+        });
+      });
     } catch (err) {
       // best effort
     }

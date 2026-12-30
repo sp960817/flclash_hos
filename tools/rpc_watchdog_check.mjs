@@ -43,6 +43,7 @@ function loadInContext(env, rel, returnExpr) {
 function createMemoryFs() {
   const files = new Map();
   const handles = new Map();
+  const locks = new Set();
   let fdSeq = 0;
   const OPEN_CREATE = 1, OPEN_TRUNC = 2, OPEN_APPEND = 8;
   const fs = {
@@ -57,6 +58,11 @@ function createMemoryFs() {
       }
       if (flags & OPEN_TRUNC) files.set(path, '');
       const handle = { fd: ++fdSeq, path, flags, offset: 0 };
+      handle.tryLock = () => {
+        if (locks.has(path)) throw Error('busy');
+        locks.add(path);
+      };
+      handle.unlock = () => locks.delete(path);
       handles.set(handle.fd, handle);
       return handle;
     },
@@ -919,13 +925,18 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
       stopTunnelMonitor: noop, vpnActive: true, notify: noop, settings: {},
       setCoreRecoveryHandler: noop
     };
-    const sessionWrapper = {
-      diagnosticId: 321,
-      clear: d => { order.push('clearSession'); w.CoreSession.clear(d); },
-      clearSocket: d => { order.push('clearSocket'); w.CoreSession.clearSocket(d); },
-      read: d => w.CoreSession.read(d),
-      socketPath: d => w.CoreSession.socketPath(d)
+    const unlink = w.fs.unlinkSync;
+    let trace = order;
+    w.fs.unlinkSync = p => {
+      if (p === w.CoreSession.path(dir)) trace.push('clearSession');
+      if (p === w.CoreSession.socketPath(dir)) trace.push('clearSocket');
+      return unlink(p);
     };
+    const owner = token => Object.assign(new w.ConcordCore(), {
+      usingNative: true, publishedSession: true, filesDir: dir,
+      socketPath: w.CoreSession.socketPath(dir), token
+    });
+    coreMock.clearPublication = () => owner('tokTD').clearPublication();
     const conn = {
       destroy: async () => {
         order.push('connDestroy');
@@ -941,7 +952,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
       native: w.env.native,
       ConcordCore: { get: () => coreMock },
       VpnDiagnostics: w.VpnDiagnostics,
-      CoreSession: sessionWrapper,
+      CoreSession: w.CoreSession,
       AppStore: { get: () => storeMock },
       ProfilesState: { ensure: () => ({}) },
       AccessPolicy: { get: () => ({ init: noop, vpnPolicy: () => ({}) }) },
@@ -973,21 +984,10 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     w.CoreSession.diagnosticId = 322;
     w.CoreSession.write(dir, w.CoreSession.socketPath(dir), 'tokTD2', 1, 1);
     w.files.set(w.CoreSession.socketPath(dir), 'socket-node');
-    const ext2 = new Ext();
-    ext2.core = coreOk;
+    trace = order2;
     const store2 = { stopTunnelMonitor: noop, vpnActive: true, notify: noop };
-    ext2.store = store2;
-    ext2.conn = {
-      destroy: async () => {
-        order2.push('connDestroy');
-        assert.equal(w.files.has(w.CoreSession.path(dir)), false);
-        assert.equal(store2.vpnActive, false);
-      }
-    };
-    // Share native/CoreSession bindings via fresh context for ext2.
-    const extEnv2 = { ...extEnv, ConcordCore: { get: () => coreOk }, AppStore: { get: () => store2 },
-      CoreSession: { ...sessionWrapper, clear: d => { order2.push('clearSession'); w.CoreSession.clear(d); },
-        clearSocket: d => { order2.push('clearSocket'); w.CoreSession.clearSocket(d); } } };
+    coreOk.clearPublication = () => owner('tokTD2').clearPublication();
+    const extEnv2 = { ...extEnv, ConcordCore: { get: () => coreOk }, AppStore: { get: () => store2 } };
     const Ext2 = loadInContext(extEnv2, 'vpnextension/VpnExtension', 'FlClashVpnExtension');
     const ext3 = new Ext2();
     ext3.core = coreOk;
@@ -1012,6 +1012,30 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     await flush(10);
     assert.ok(order2.includes('connDestroy') && order2.includes('clearSession') && order2.includes('coreStop'));
     assert.ok(order2.indexOf('clearSession') < order2.indexOf('connDestroy'));
+    assert.equal(order.filter(e => e === 'stopVpnExtension').length, 1, 'no successor: stop dispatched');
+
+    // A has removed its own publication but conn.destroy has not settled.
+    // B starts with the same diagnostic ID: only the publication matters.
+    const socket = w.CoreSession.socketPath(dir);
+    assert.ok(w.CoreSession.write(dir, socket, 'oldA', 1, 1));
+    w.files.set(socket, 'old listener');
+    const delayed = new Ext2();
+    const retiring = owner('oldA');
+    retiring.isConnected = () => false;
+    delayed.core = retiring;
+    const destroyGate = Promise.withResolvers();
+    delayed.conn = { destroy: () => destroyGate.promise };
+    delayed.stopUnresponsiveCore();
+    await flush();
+    assert.equal(w.CoreSession.inspect(dir).status, 'missing');
+    assert.ok(w.CoreSession.write(dir, socket, 'newB', 1, 1));
+    w.files.set(socket, 'new listener');
+    destroyGate.resolve();
+    await delayed.cleanupTask;
+    await flush(10);
+    assert.equal(order.filter(e => e === 'stopVpnExtension').length, 1, 'late A cannot globally stop B');
+    assert.equal(w.CoreSession.read(dir).token, 'newB');
+    assert.equal(w.files.get(socket), 'new listener');
   }
   console.log('PASS rpc_watchdog: audit watchdog, doze stale-latch recovery, pacing, coreRestart, appExit, iron-rule teardown');
 }
