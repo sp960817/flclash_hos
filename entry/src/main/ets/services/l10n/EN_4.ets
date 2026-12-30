@@ -24,7 +24,7 @@ export const EN_4: string[] = [
 "diag_auditTimeout\u0001Tunnel audit timed out at stage {0} after {1}s (count {2}); latch released",
 "diag_auditResume\u0001Tunnel audit resumed after {0} timeouts (ok={1})",
 "diag_ipcRebuild\u0001Core control IPC client rebuilt (reason {0}, detail {1})",
-"diag_coreRestart\u0001Core unresponsive; controlled session restart (reason {0}, failures {1})",
+"diag_coreRestart\u0001VPN shutdown requested. Reconnect manually (reason {0}, failures {1})",
 "diag_appExit\u0001App process fault event (type {0}, pid {1}, reason {2})",
 "diag_uiAttachFailed\u0001UI could not reach the published session after {0} attempts",
 "diag_uiDestroy\u0001UI destroyed",

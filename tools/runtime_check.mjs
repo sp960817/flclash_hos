@@ -452,6 +452,28 @@ assert.equal(released, 1);
   owner.netAvailableCb({ netId: 18 });
   assert.equal(await fireTimerByMs(300), true);
   assert.deepEqual(calls.slice(3), [['network.update', false]], 'coalesced same-link bounce refreshes safely');
+  // A DNS-only update is in flight when the same default route disappears
+  // and returns. Its success must not acknowledge the later loss.
+  const pendingDns = Promise.withResolvers();
+  const updates = [];
+  env.connection.getConnectionPropertiesSync = () => ({
+    interfaceName: 'private', dnses: [{ address: '9.9.9.9', family: 1, port: 53 }]
+  });
+  owner.core.request = async (method, params) => {
+    updates.push(params);
+    if (updates.length === 1) await pendingDns.promise;
+  };
+  const reporting = owner.reportNetworkChange();
+  assert.deepEqual([...updates[0].dnsServers], ['9.9.9.9:53']);
+  owner.netLostCb({ netId: 18 });
+  owner.netAvailableCb({ netId: 18 });
+  assert.equal(await fireTimerByMs(300), true);
+  assert.equal(updates.length, 1);
+  pendingDns.resolve();
+  await reporting;
+  assert.equal(updates.length, 2, 'same-route loss during DNS RPC requires a second refresh');
+  assert.ok(updates.every(p => p.interfaceChanged === false));
+  assert.equal(owner.netOfflinePending, false);
   owner.stopTunnelMonitor();
   screenOn();
   assert.equal(screenOff, 1);
@@ -1220,6 +1242,69 @@ async function keepFire(ms) {
   keep.destroy();
   original.stopBackgroundRunning = stop;
   assert.equal(keepTimers.size, 0);
+}
+// The system accepts a pending start after access changed in background.
+for (const issue of ['keepAliveLocation', 'keepAlivePermission']) {
+  keepSettingsWrites.length = 0;
+  keepCalls.length = 0;
+  keepStartGate = Promise.withResolvers();
+  keep.bind(keepContext);
+  keep.setForeground(true);
+  await keep.toggle(true);
+  await tick();
+  assert.equal(keepCalls.at(-1), 'start');
+  keep.setForeground(false);
+  keepLocation = issue !== 'keepAliveLocation';
+  keepPermission = issue !== 'keepAlivePermission';
+  keep.setForeground(true);
+  keepStartGate.resolve({ continuousTaskId: 71 });
+  await tick();
+  assert.deepEqual(keepCalls.slice(-3), ['locOff', 'cancelOff', 'stop:71']);
+  assert.equal(keep.task, undefined);
+  assert.equal(keepStorage.locationKeepAliveStatus, issue);
+  keepLocation = keepPermission = true;
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 72 }) };
+  await keepFire(5000);
+  assert.equal(keep.task, 72);
+  assert.deepEqual(keepSettingsWrites, [true]);
+  keep.destroy();
+}
+// Both direct dismissal and an early notification removal must survive IPC
+// churn and foreground access refresh until a real foreground transition.
+for (const early of [false, true]) {
+  keepSettingsWrites.length = 0;
+  keepStartGate = Promise.withResolvers();
+  keep.bind(keepContext);
+  keep.setForeground(true);
+  await keep.toggle(true);
+  await tick();
+  if (early) {
+    cancelCallback({ id: 73, reason: 2, detailedReason: 3 });
+    cancelCallback({ id: 90, reason: 2, detailedReason: 8 });
+  }
+  keepStartGate.resolve({ continuousTaskId: 73 });
+  await tick();
+  if (!early) cancelCallback({ id: 73, reason: 1 });
+  assert.equal(keep.task, undefined);
+  const before = wantCalls;
+  keepStore.emit({ ready: false });
+  keepStore.emit({ ready: true });
+  keep.refreshAccess();
+  await tick();
+  assert.equal(wantCalls, before);
+  assert.equal(keepTimers.size, 0);
+  assert.equal(keepStorage.locationKeepAliveStatus, 'keepAliveCancelled');
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 74 }) };
+  keep.setForeground(false);
+  keep.setForeground(true);
+  await tick();
+  assert.equal(keep.task, 74);
+  cancelCallback({ id: 74, reason: 2, detailedReason: 8 });
+  keepStartGate = { promise: Promise.resolve({ continuousTaskId: 75 }) };
+  await keepFire(5000);
+  assert.equal(keep.task, 75);
+  assert.deepEqual(keepSettingsWrites, [true]);
+  keep.destroy();
 }
 // A frozen UI can observe a reconnect before its expired timer runs.
 {

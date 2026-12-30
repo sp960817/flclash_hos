@@ -53,23 +53,34 @@ int main() {
 
   assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
   std::vector<uint32_t> held;
+  std::vector<int> copies;
   for (size_t i = 0; i < gate.kLimit; ++i) {
     std::promise<uint32_t> queued;
     auto result = launch(queued, 2s);
     auto key = queued.get_future().get();
-    assert(gate.Dispatch(key) >= 0);
+    copies.push_back(gate.Dispatch(key));
+    assert(copies.back() >= 0);
     gate.Cancel();
     assert(!result.get());
     held.push_back(key);
   }
   assert(!gate.Run(pair[0], [](uint32_t) { assert(false); return true; }));
-  for (auto key : held) gate.Finish(key, false);
+  // A full quarantine cannot recycle descriptors still borrowed by the SDK.
+  for (int fd : copies) assert(fcntl(fd, F_GETFD) >= 0);
+  gate.Finish(held.front(), false);
+  assert(fcntl(copies.front(), F_GETFD) < 0);
+  // Just one late callback restores one slot, even if the other 63 never settle.
   std::promise<uint32_t> fresh;
   auto result = launch(fresh, 2s);
   auto key = fresh.get_future().get();
   assert(gate.Dispatch(key) >= 0);
   gate.Finish(key, true);
   assert(result.get());
+  for (size_t i = 1; i < held.size(); ++i) {
+    assert(fcntl(copies[i], F_GETFD) >= 0);
+    gate.Finish(held[i], false);
+    assert(fcntl(copies[i], F_GETFD) < 0);
+  }
   close(pair[0]);
   close(pair[1]);
 }

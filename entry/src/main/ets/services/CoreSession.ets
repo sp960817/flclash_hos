@@ -4,11 +4,13 @@
  * The VPN extension process owns the one Concord core whenever the VPN is on.
  * After `concord_listen` succeeds it writes `filesDir/concord-session.json`:
  *
- *     {"socket": "...", "token": "...", "startedAt": 0, "startedUptimeMs": 0}
+ *     {"publication": "...", "socket": "...", "token": "...", "startedAt": 0, "startedUptimeMs": 0}
  *
  * `startedAt` (wall-clock ms) and `startedUptimeMs` (monotonic ms since boot,
  * including deep sleep) stay 0 until the extension has actually started the
- * tunnel (`markRunning`). The UI derives the running duration from the
+ * tunnel (`markRunning`). Each publication has a UUID-scoped atomic running
+ * stamp read by inspect(); a late stamp never replaces the session file.
+ * The UI derives the running duration from the
  * monotonic pair so lock screen, UI restart and wall-clock changes cannot
  * shrink or reset it; a new session file (new token) starts a new duration.
  *
@@ -24,6 +26,7 @@
  * explicit 0600. The socket itself is created by concord with mode 0600
  * (`crates/ffi/src/listen.rs`).
  */
+import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { systemDateTime } from '@kit.BasicServicesKit';
 
@@ -33,7 +36,13 @@ export const SOCKET_FILE_NAME: string = 'concord.sock';
 /** Which process the AppStore runs in: the UI ability or the VPN extension ability. */
 export type CoreRole = 'ui' | 'extension';
 
+interface RunningStamp {
+  startedAt: number;
+  startedUptimeMs: number;
+}
+
 export interface CoreSessionInfo {
+  publication?: string;
   diagnosticId?: number;
   socket: string;
   token: string;
@@ -91,20 +100,44 @@ export class CoreSession {
       return false;
     }
     const target = CoreSession.path(filesDir);
-    const tmp = target + '.tmp';
+    const previous = CoreSession.read(filesDir);
+    let publication = '';
+    try {
+      publication = util.generateRandomUUID(false);
+    } catch {
+      return false;
+    }
     const info: CoreSessionInfo = {
+      publication: publication,
       diagnosticId: CoreSession.diagnosticId,
       socket: socketPath,
       token: token,
       startedAt: safeNumber(startedAt),
       startedUptimeMs: safeNumber(startedUptimeMs)
     };
-    let text = '';
-    try {
-      text = JSON.stringify(info);
-    } catch (err) {
+    if (!CoreSession.publish(target, JSON.stringify(info), publication)) {
       return false;
     }
+    CoreSession.removeStamp(filesDir, previous);
+    return true;
+  }
+
+  private static stampPath(filesDir: string, publication: string): string {
+    return filesDir + '/' + publication + '.concord-running';
+  }
+
+  private static removeStamp(filesDir: string, info: CoreSessionInfo | null): void {
+    if (info && info.publication) {
+      try {
+        fs.unlinkSync(CoreSession.stampPath(filesDir, info.publication));
+      } catch {
+        // An unstarted publication has no stamp.
+      }
+    }
+  }
+
+  private static publish(target: string, text: string, publication: string): boolean {
+    const tmp = target + '.' + publication + '.tmp';
     try {
       const file = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
       try {
@@ -169,14 +202,24 @@ export class CoreSession {
       if (socketPath === '' || token === '') {
         return { status: 'error', info: null, error: 'empty session fields' };
       }
+      const raw = parsed['publication'];
+      const publication = typeof raw === 'string' && /^[a-f0-9-]{36}$/i.test(raw as string) ? raw as string : '';
+      let stamp = parsed;
+      if (publication !== '') {
+        const path = CoreSession.stampPath(filesDir, publication);
+        if (fs.accessSync(path)) {
+          stamp = JSON.parse(fs.readTextSync(path)) as Record<string, Object>;
+        }
+      }
       return {
         status: 'ok',
         info: {
+          publication: publication,
           diagnosticId: safeNumber(parsed['diagnosticId']),
           socket: socketPath,
           token: token,
-          startedAt: safeNumber(parsed['startedAt']),
-          startedUptimeMs: safeNumber(parsed['startedUptimeMs'])
+          startedAt: safeNumber(stamp['startedAt']),
+          startedUptimeMs: safeNumber(stamp['startedUptimeMs'])
         },
         error: ''
       };
@@ -210,8 +253,24 @@ export class CoreSession {
     if (!(wall > 0) && !(uptime > 0)) {
       return false;
     }
-    return CoreSession.write(filesDir, info.socket, info.token,
-      wall > 0 ? wall : 0, uptime > 0 ? uptime : 0);
+    const publication = info.publication;
+    if (!publication) {
+      // Legacy files remain readable but have no isolated write destination.
+      return false;
+    }
+    const stamp: RunningStamp = { startedAt: safeNumber(wall), startedUptimeMs: safeNumber(uptime) };
+    if (!CoreSession.publish(CoreSession.stampPath(filesDir, publication), JSON.stringify(stamp), publication)) {
+      return false;
+    }
+    const current = CoreSession.inspect(filesDir);
+    if (current.status === 'error') {
+      return false;
+    }
+    if (!current.info || current.info.publication !== publication) {
+      CoreSession.removeStamp(filesDir, info);
+      return false;
+    }
+    return true;
   }
 
   /** Removes the hand-over file (extension teardown). */
@@ -219,10 +278,12 @@ export class CoreSession {
     if (filesDir === '') {
       return;
     }
+    const previous = CoreSession.read(filesDir);
     try {
       const target = CoreSession.path(filesDir);
       if (fs.accessSync(target)) {
         fs.unlinkSync(target);
+        CoreSession.removeStamp(filesDir, previous);
       }
     } catch (err) {
       // best effort

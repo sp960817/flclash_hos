@@ -24,6 +24,7 @@ class LocationKeepAlive {
   private foreground = false;
   private stopEpoch = 0;
   private stopping = false;
+  private dismissed = false;
   private sessionKey = '';
   private graceTimer = -1;
   private graceDeadline = 0;
@@ -84,6 +85,7 @@ class LocationKeepAlive {
       return;
     }
     if (resumed) {
+      this.dismissed = false;
       this.retries = 0;
     }
     const issue = this.checkAccess();
@@ -141,6 +143,7 @@ class LocationKeepAlive {
     }
     this.cancelPermission();
     const intent = this.intent;
+    this.dismissed = false;
     this.enabled = true;
     this.retries = 0;
     SettingsStore.get().setBoolean(PREF, true);
@@ -211,6 +214,7 @@ class LocationKeepAlive {
       VpnDiagnostics.record('keepCancel', [code, detail]);
       // Respect notification dismissal. Retry only on a later foreground.
       if (code === 1 || code === 3 || detail === 3) {
+        this.dismissed = true;
         return;
       }
     } else if (reason === 'keepAliveWaiting') {
@@ -240,7 +244,7 @@ class LocationKeepAlive {
 
   private sync(): void {
     const context = this.context;
-    if (!this.enabled || !context || this.permissionTimer !== -1) {
+    if (!this.enabled || this.dismissed || !context || this.permissionTimer !== -1) {
       return;
     }
     // A suspended timer can be delivered after the first recovery callback.
@@ -313,17 +317,13 @@ class LocationKeepAlive {
         return;
       }
       // A cancellation can precede delivery of the task ID.
-      let earlyId = -1;
-      let earlyReason = -1;
-      let earlyDetail = 0;
+      const early = new Map<number, backgroundTaskManager.ContinuousTaskCancelInfo>();
       this.cancelled = (event: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
         if (attempt !== this.attempt) {
           return;
         }
         if (this.task === undefined) {
-          earlyId = event.id;
-          earlyReason = event.reason;
-          earlyDetail = event.detailedReason ?? 0;
+          early.set(event.id, event);
         } else if (event.id === this.task) {
           if (Date.now() - this.grantedAt > 60000) {
             this.retries = 0;
@@ -362,9 +362,11 @@ class LocationKeepAlive {
         this.stopTask(context);
         throw new Error('Missing task ID');
       }
-      if (id === earlyId) {
+      const cancellation = early.get(id);
+      early.clear();
+      if (cancellation) {
         this.release();
-        this.fail('keepAliveCancelled', earlyReason, earlyDetail);
+        this.fail('keepAliveCancelled', cancellation.reason, cancellation.detailedReason ?? 0);
         return;
       }
       this.owner = context;
@@ -372,6 +374,14 @@ class LocationKeepAlive {
       if (!AppStore.get().confirmTunnel(this.sessionKey)) {
         this.release();
         this.fail('keepAliveWaiting');
+        return;
+      }
+      // Access can change while the system is granting the task. Background
+      // alone is allowed, but invalid access requires releasing this exact ID.
+      const grantIssue = this.checkAccess();
+      if (grantIssue !== '') {
+        this.release();
+        this.fail(grantIssue);
         return;
       }
       this.grantedAt = Date.now();

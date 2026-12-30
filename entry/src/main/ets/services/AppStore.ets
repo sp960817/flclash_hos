@@ -104,11 +104,9 @@ export const AUDIT_NETWORK_RESET_TIMEOUT_MS: number = 10000;
 /** Backoff bounds between failed extension owner-IPC reconnects. */
 export const AUDIT_RECONNECT_BASE_MS: number = 5000;
 export const AUDIT_RECONNECT_MAX_MS: number = 30000;
-/** Consecutive failed owner IPC reconnects before controlled core session restart. */
-export const OWNER_RECONNECT_FAIL_LIMIT: number = 3;
-/** Consecutive failed detail-stats samples on a connected core before restart escalation. */
-export const AUDIT_STATS_FAIL_LIMIT: number = 3;
-/** Cooldown between controlled core restarts to avoid restart loops. */
+/** Initial dial and three timed retries before a controlled shutdown. */
+export const OWNER_RECONNECT_FAIL_LIMIT: number = 4;
+/** Rate limit repeated shutdown requests in the same process. */
 export const CORE_RESTART_COOLDOWN_MS: number = 600000;
 /** Age after which a stuck syncingOwner latch may be superseded. */
 export const OWNER_SYNC_STALE_MS: number = 45000;
@@ -306,7 +304,7 @@ export class AppStore {
   private auditRecoverNeeded: boolean = false;
   private ownerReconnectFails: number = 0;
   private nextOwnerReconnectAt: number = 0;
-  private statsFails: number = 0;
+  private ownerRetryTimer: number = -1;
   private lastCoreRestartAt: number = 0;
   private coreRecoveryHandler: (() => void) | null = null;
   private resetPending: boolean = false;
@@ -319,6 +317,7 @@ export class AppStore {
   private netEpoch: number = 0;
   private netReportedUplink: string = '';
   private netReportedDnsKey: string = '';
+  private netLossVersion: number = 0;
   private netOfflinePending: boolean = false;
   private netDirty: boolean = false;
   private netFlushRunning: boolean = false;
@@ -631,7 +630,8 @@ export class AppStore {
         const movedToOrDeleted = 0x80 | 0x200;
         const watcher = fs.createWatcher(this.filesDir, movedToOrDeleted, (event) => {
           if (this.ownerWatcher !== null && (event.fileName === SESSION_FILE_NAME ||
-            event.fileName.endsWith('/' + SESSION_FILE_NAME))) {
+            event.fileName.endsWith('/' + SESSION_FILE_NAME) ||
+            event.fileName.endsWith('.concord-running'))) {
             this.syncCoreOwner().catch(() => {
               // Concurrent calls set ownerSyncDirty so this event is not lost.
             });
@@ -1101,6 +1101,9 @@ export class AppStore {
   private onCoreState(state: CoreState, detail: string): void {
     const previous = this.coreState;
     if (this.role === 'extension' && (state === 'connected' || previous === 'connected')) {
+      if (state === 'connected') {
+        this.resetOwnerRetries();
+      }
       VpnDiagnostics.record(state === 'connected' ? 'ipcUp' : 'ipcDown');
     }
     if (this.role === 'ui' && this.coreOwner === 'extension' && previous === 'connected' && state !== 'connected') {
@@ -1450,9 +1453,7 @@ export class AppStore {
       return;
     }
     this.sleepBaseline = this.sleepTime();
-    this.ownerReconnectFails = 0;
-    this.nextOwnerReconnectAt = 0;
-    this.statsFails = 0;
+    this.resetOwnerRetries();
     this.tunnelTimer = setInterval(() => {
       this.auditTunnel().catch(() => {});
     }, 300000);
@@ -1474,6 +1475,7 @@ export class AppStore {
   }
 
   stopTunnelMonitor(): void {
+    this.resetOwnerRetries();
     const screen = this.screen;
     this.screen = undefined;
     if (screen) {
@@ -1501,7 +1503,7 @@ export class AppStore {
     this.stopNetworkMonitor();
   }
 
-  /** AppStore supplies the controlled teardown/restart path from VpnExtension. */
+  /** AppStore supplies the controlled teardown path from VpnExtension. */
   setCoreRecoveryHandler(handler: (() => void) | null): void {
     this.coreRecoveryHandler = handler;
   }
@@ -1717,52 +1719,51 @@ export class AppStore {
     this.core.dropSessionClient('audit watchdog released stalled IPC');
   }
 
-  private noteOwnerReconnectFailure(): void {
-    this.ownerReconnectFails++;
-    const shift = Math.min(this.ownerReconnectFails - 1, 3);
-    const delay = Math.min(AUDIT_RECONNECT_MAX_MS, AUDIT_RECONNECT_BASE_MS * Math.pow(2, shift));
-    this.nextOwnerReconnectAt = Date.now() + delay;
-    if (this.ownerReconnectFails >= OWNER_RECONNECT_FAIL_LIMIT) {
-      this.requestCoreRecovery(1, this.ownerReconnectFails);
-    }
-  }
-
-  private noteStatsFailure(): void {
-    if (!this.core.isConnected()) {
-      this.statsFails = 0;
-      return;
-    }
-    this.statsFails++;
-    if (this.statsFails < AUDIT_STATS_FAIL_LIMIT) {
-      return;
-    }
-    const fails = this.statsFails;
-    this.statsFails = 0;
-    if (this.role === 'extension' && this.core.ownsPublication()) {
-      this.requestCoreRecovery(2, fails);
-    }
-  }
-
-  /**
-   * Bounded, cooled-down controlled recovery when extension core IPC or engine
-   * RPC stays unresponsive across fresh client attempts. Records coreRestart
-   * BEFORE VpnExtension teardown/conn.destroy() so the log survives the kill.
-   */
-  private requestCoreRecovery(reason: number, attempts: number): void {
+  private resetOwnerRetries(): void {
+    clearTimeout(this.ownerRetryTimer);
+    this.ownerRetryTimer = -1;
     this.ownerReconnectFails = 0;
-    this.statsFails = 0;
-    const now = Date.now();
-    if (this.lastCoreRestartAt > 0 && now - this.lastCoreRestartAt < CORE_RESTART_COOLDOWN_MS) {
-      this.nextOwnerReconnectAt = now + AUDIT_RECONNECT_MAX_MS;
+    this.nextOwnerReconnectAt = 0;
+  }
+
+  private noteOwnerReconnectFailure(): void {
+    if (this.role !== 'extension' || this.tunnelTimer === -1 || this.core.isConnected() ||
+      !this.core.ownsPublication()) {
+      this.resetOwnerRetries();
       return;
     }
-    this.lastCoreRestartAt = now;
-    this.nextOwnerReconnectAt = now + CORE_RESTART_COOLDOWN_MS;
-    VpnDiagnostics.record('coreRestart', [reason, attempts]);
+    const attempts = ++this.ownerReconnectFails;
+    const now = Date.now();
     const handler = this.coreRecoveryHandler;
-    if (handler !== null) {
+    if (attempts >= OWNER_RECONNECT_FAIL_LIMIT && handler !== null &&
+      (this.lastCoreRestartAt === 0 || now - this.lastCoreRestartAt >= CORE_RESTART_COOLDOWN_MS)) {
+      this.resetOwnerRetries();
+      this.lastCoreRestartAt = now;
+      // Keep the historical event key for persisted logs. No automatic restart.
+      VpnDiagnostics.record('coreRestart', [1, attempts]);
       handler();
+      return;
     }
+    const shift = Math.min(attempts - 1, 3);
+    this.scheduleOwnerRetry(Math.min(AUDIT_RECONNECT_MAX_MS, AUDIT_RECONNECT_BASE_MS * Math.pow(2, shift)));
+  }
+
+  private scheduleOwnerRetry(delay: number): void {
+    this.nextOwnerReconnectAt = Date.now() + delay;
+    clearTimeout(this.ownerRetryTimer);
+    const timer = setTimeout(() => {
+      if (this.ownerRetryTimer !== timer) {
+        return;
+      }
+      this.ownerRetryTimer = -1;
+      this.nextOwnerReconnectAt = 0;
+      if (this.tunnelTimer === -1 || this.core.isConnected() || !this.core.ownsPublication()) {
+        this.resetOwnerRetries();
+        return;
+      }
+      this.auditTunnel().catch(() => {});
+    }, delay);
+    this.ownerRetryTimer = timer;
   }
 
   private async auditTunnel(): Promise<void> {
@@ -1805,6 +1806,13 @@ export class AppStore {
           VpnDiagnostics.record('sampleFailed', [1, 0]);
           return;
         }
+        if (this.role !== 'extension' || !this.core.ownsPublication()) {
+          this.resetOwnerRetries();
+          VpnDiagnostics.record('sampleFailed', [1, 0]);
+          return;
+        }
+        clearTimeout(this.ownerRetryTimer);
+        this.ownerRetryTimer = -1;
         this.samplingStage = 1;
         let reconnected = false;
         let reconnectTimedOut = false;
@@ -1817,7 +1825,7 @@ export class AppStore {
         if (!isCurrent()) {
           return;
         }
-        if (!reconnected) {
+        if (!reconnected && !this.core.isConnected()) {
           if (reconnectTimedOut) {
             VpnDiagnostics.record('ipcRebuild', [2, 1]);
             this.core.dropSessionClient('audit reconnectOwner timed out');
@@ -1827,9 +1835,8 @@ export class AppStore {
           VpnDiagnostics.record('sampleFailed', [1, reconnectTimedOut ? 1 : 0]);
           return;
         }
-        this.ownerReconnectFails = 0;
-        this.nextOwnerReconnectAt = 0;
       }
+      this.resetOwnerRetries();
       if (!isCurrent() || epoch !== this.netEpoch) {
         return;
       }
@@ -1850,23 +1857,27 @@ export class AppStore {
       const t = stats.tun;
       if (t) {
         VpnDiagnostics.record('tunSample', [t.rxPackets, t.rxDropped, t.txErrors, t.tcpActive, t.udpReplies]);
-        this.statsFails = 0;
         if (this.auditRecoverNeeded || this.auditTimeouts > 0) {
           VpnDiagnostics.record('auditResume', [this.auditTimeouts, 1]);
         }
         this.auditTimeouts = 0;
         this.auditRecoverNeeded = false;
       } else {
+        // Optional counters and the stats fallback are not liveness signals.
         VpnDiagnostics.record('sampleFailed', [3, 0]);
-        this.noteStatsFailure();
       }
     } catch (err) {
       if (!isCurrent()) {
         return;
       }
       VpnDiagnostics.record('sampleFailed', [this.samplingStage, 1]);
-      if (this.samplingStage === 3) {
-        this.noteStatsFailure();
+      // ConcordCore handles RPC timeout streaks. If even the outer stats
+      // deadline fired, recover IPC only; never stop a VPN on stats alone.
+      if (this.samplingStage === 3 && (err as Error)?.message === 'audit step timeout' &&
+        this.role === 'extension' && this.core.ownsPublication()) {
+        VpnDiagnostics.record('ipcRebuild', [2, 3]);
+        this.core.dropSessionClient('audit stats deadline');
+        this.scheduleOwnerRetry(AUDIT_RECONNECT_BASE_MS);
       }
     } finally {
       if (this.samplingToken === round) {
@@ -1944,6 +1955,7 @@ export class AppStore {
         // sockets may be stale. Ignore loss events for retired registrations.
         if (this.role === 'extension' && this.netConn === nc && this.netEpoch === epoch &&
           this.netReportedUplink.startsWith(lost.netId.toString() + ':')) {
+          this.netLossVersion++;
           this.netOfflinePending = true;
         }
         changed();
@@ -2133,6 +2145,7 @@ export class AppStore {
         if (!this.netOfflinePending && this.role === 'extension') {
           VpnDiagnostics.record('netOffline');
         }
+        this.netLossVersion++;
         this.netOfflinePending = true;
       }
       return;
@@ -2149,6 +2162,7 @@ export class AppStore {
       return;
     }
     const session = this.sessionGeneration;
+    const lossVersion = this.netLossVersion;
     const payloadDns: string[] | null = dnsChanged ? state.dns : null;
     let ok = false;
     try {
@@ -2178,7 +2192,12 @@ export class AppStore {
     if (payloadDns !== null || this.netReportedDnsKey === '') {
       this.netReportedDnsKey = state.dnsKey;
     }
-    this.netOfflinePending = false;
+    // Only acknowledge losses observed before this RPC was sent.
+    if (lossVersion === this.netLossVersion) {
+      this.netOfflinePending = false;
+    } else {
+      this.netDirty = true;
+    }
     this.netRetryAttempts = 0;
   }
 

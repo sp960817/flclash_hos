@@ -278,7 +278,7 @@ function createWorld(options = {}) {
   };
   if (options.hiAppEvent) env.hiAppEvent = options.hiAppEvent;
 
-  const csExports = loadInContext({ fs, Date: clock.Date, systemDateTime }, 'services/CoreSession',
+  const csExports = loadInContext({ fs, util: env.util, Date: clock.Date, systemDateTime }, 'services/CoreSession',
     '({ CoreSession, sessionUptimeMs })');
   env.CoreSession = csExports.CoreSession;
   env.sessionUptimeMs = csExports.sessionUptimeMs;
@@ -628,7 +628,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
 
 // ---------------------------------------------------------------------------
 // 3. AppStore.auditTunnel watchdog, doze timer deferral recovery, pacing and
-//    controlled core restart escalation; VpnExtension iron-rule teardown.
+//    controlled shutdown escalation; VpnExtension iron-rule teardown.
 // ---------------------------------------------------------------------------
 {
   // 3a. Inner step deadline releases a hung reconnectOwner when timers DO run.
@@ -756,73 +756,101 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(w.clock.timers.size, 0, 'stopTunnelMonitor released interval/watchdog/net timers');
   }
 
-  // 3d. Stats failures on live engine escalate to bounded cooled-down coreRestart before handler runs.
+  // 3d. Optional stats and even the fallback after a rejected stats RPC
+  // do not establish that an active VPN has failed.
   {
     const w = createWorld();
     const store = new w.AppStore();
     store.role = 'extension';
-    store.filesDir = '/audit-d';
     const core = createConcordMocks();
     core.connectedFlag = true;
-    core.ownsPublication = () => true;
     store.core = core;
     store.replayNetworkChange = noop;
     store.tunnelTimer = 999;
-    const order = [];
-    store.setCoreRecoveryHandler(() => order.push('handler'));
-    core.statsImpl = async () => ({ rss: 0 }); // no tun -> stats failure
-    for (let i = 0; i < 3; i++) {
-      await store.auditTunnel();
-      await flush();
-    }
-    const restartRows = w.VpnDiagnostics.recent().filter(r => r.event === 'coreRestart');
-    assert.equal(restartRows.length, 1, '3 consecutive stats failures on live engine trigger one coreRestart');
-    assert.deepEqual(plain(restartRows[0].values), [2, 3], 'coreRestart reason 2 = engine stats unresponsive');
-    assert.deepEqual(order, ['handler'], 'recovery handler invoked once after coreRestart record');
-    // Immediate repeat failures inside cooldown must NOT trigger another restart.
-    for (let i = 0; i < 3; i++) {
-      await store.auditTunnel();
-      await flush();
-    }
-    assert.equal(w.VpnDiagnostics.recent().filter(r => r.event === 'coreRestart').length, 1, 'cooldown bounds restart loops');
+    let stops = 0;
+    store.setCoreRecoveryHandler(() => stops++);
+    core.statsImpl = async () => ({ rss: 0 });
+    for (let i = 0; i < 6; i++) await store.auditTunnel();
+    core.statsImpl = async () => { throw Error('not supported'); };
+    for (let i = 0; i < 3; i++) await store.auditTunnel();
+    assert.equal(core.dropCalls, 0);
+    assert.equal(stops, 0);
+    assert.ok(w.VpnDiagnostics.recent().some(r => r.event === 'sampleFailed'));
+    assert.ok(!w.VpnDiagnostics.recent().some(r => r.event === 'coreRestart'));
+    core.statsImpl = () => new Promise(() => {});
+    const hanging = store.auditTunnel();
+    await w.clock.advance(12000);
+    await hanging;
+    assert.equal(core.dropCalls, 1, 'outer deadline recovers IPC only');
+    assert.equal(store.ownerReconnectFails, 0);
+    core.statsImpl = async () => ({ rss: 1 });
+    await w.clock.advance(5000);
+    assert.equal(core.reconnectCalls, 1);
+    assert.equal(stops, 0);
     store.stopTunnelMonitor();
+    assert.equal(w.clock.timers.size, 0);
   }
 
-  // 3e. Owner reconnect failures back off with rhythm, emit liveness rows, and trigger bounded restart.
-  {
+  // 3e. Advance the clock without manual audits. Losing publication before
+  // or during the final dial must not stop another session.
+  for (const mode of ['failed', 'absent', 'replaced', 'during', 'healthy', 'stop']) {
     const w = createWorld();
     const store = new w.AppStore();
     store.role = 'extension';
-    store.filesDir = '/audit-e';
     const core = createConcordMocks();
     core.connectedFlag = false;
-    core.reconnectImpl = async () => false; // fails fast
-    core.ownsPublication = () => true;
+    let owned = mode !== 'absent';
+    core.ownsPublication = () => owned;
+    core.reconnectImpl = async () => {
+      if (core.reconnectCalls === 4 && mode === 'during') owned = false;
+      return mode === 'healthy' && core.reconnectCalls === 2;
+    };
     store.core = core;
     store.replayNetworkChange = noop;
     store.tunnelTimer = 111;
-    let restarts = 0;
-    store.setCoreRecoveryHandler(() => { restarts++; });
-
+    let stops = 0;
+    store.setCoreRecoveryHandler(() => stops++);
     await store.auditTunnel();
-    assert.equal(core.reconnectCalls, 1);
-    assert.equal(store.sampling, false);
-    // Within 5s backoff: no new dial, but liveness rows still emitted.
     await store.auditTunnel();
-    assert.equal(core.reconnectCalls, 1, 'retry pacing suppresses immediate redial during backoff');
-    assert.ok(w.VpnDiagnostics.recent().filter(r => r.event === 'protectTotal').length >= 2, 'backoff still emits liveness');
-
-    await w.clock.advance(5100, true);
-    await store.auditTunnel(); // fail #2 -> backoff 10s
-    assert.equal(core.reconnectCalls, 2);
-    await store.auditTunnel();
-    assert.equal(core.reconnectCalls, 2, 'second failure spaced by longer backoff');
-    await w.clock.advance(10100, true);
-    await store.auditTunnel(); // fail #3 -> threshold reached
-    assert.equal(core.reconnectCalls, 3);
-    assert.equal(restarts, 1, '3 failed owner reconnects trigger controlled core recovery');
-    assert.ok(w.VpnDiagnostics.recent().some(r => r.event === 'coreRestart' && r.values[0] === 1 && r.values[1] === 3));
+    if (mode === 'absent') {
+      await w.clock.advance(90000);
+      assert.equal(core.reconnectCalls, 0);
+    } else {
+      assert.equal(core.reconnectCalls, 1);
+      await w.clock.advance(4999);
+      assert.equal(core.reconnectCalls, 1);
+      await w.clock.advance(1);
+      assert.equal(core.reconnectCalls, 2);
+      if (mode === 'stop') store.stopTunnelMonitor();
+      await w.clock.advance(9999);
+      assert.equal(core.reconnectCalls, 2);
+      await w.clock.advance(1);
+      if (mode === 'healthy' || mode === 'stop') {
+        await w.clock.advance(60000);
+        assert.equal(core.reconnectCalls, 2);
+      } else {
+        assert.equal(core.reconnectCalls, 3);
+        if (mode === 'replaced') owned = false;
+        await w.clock.advance(19999);
+        assert.equal(stops, 0);
+        assert.equal(core.reconnectCalls, 3);
+        await w.clock.advance(1);
+        assert.equal(core.reconnectCalls, mode === 'replaced' ? 3 : 4);
+      }
+    }
+    assert.equal(stops, mode === 'failed' ? 1 : 0, mode);
+    const rows = w.VpnDiagnostics.recent().filter(r => r.event === 'coreRestart');
+    assert.equal(rows.length, stops);
+    if (stops) {
+      assert.deepEqual(plain(rows[0].values), [1, 4]);
+      await store.auditTunnel();
+      await w.clock.advance(35000);
+      assert.equal(stops, 1, 'cooldown bounds controlled shutdown');
+    } else {
+      assert.equal(w.clock.timers.size, 0, mode);
+    }
     store.stopTunnelMonitor();
+    assert.equal(w.clock.timers.size, 0);
   }
 
   // 3f. hiAppEvent app-level OS fault watcher writes integer-only appExit rows, dedups and cleans up.
@@ -936,7 +964,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
       'bounded teardown completes cleanup before conn.destroy despite hung RPCs');
     assert.ok(w.VpnDiagnostics.recent().some(r => r.event === 'stopFailed'), 'tun.stop timeout recorded as stopFailed');
 
-    // Controlled recovery restart path also cleans session/socket before destroy and stops VPN extension.
+    // Controlled shutdown path also cleans session/socket before destroy and stops VPN extension.
     const order2 = [];
     const coreOk = {
       isConnected: () => true, tunStop: async () => {}, engineStop: async () => true,
@@ -968,11 +996,18 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     ext3.conn = {
       destroy: async () => {
         order2.push('connDestroy');
-        assert.equal(w.files.has(w.CoreSession.path(dir)), false, 'restart path cleared session before destroy');
+        assert.equal(w.files.has(w.CoreSession.path(dir)), false, 'shutdown path cleared session before destroy');
         assert.equal(store2.vpnActive, false);
       }
     };
-    ext3.restartUnresponsiveCore();
+    ext3.stopUnresponsiveCore();
+    assert.equal(ext3.cleanupTask, null, 'recovered IPC vetoes shutdown');
+    coreOk.isConnected = () => false;
+    coreOk.ownsPublication = () => false;
+    ext3.stopUnresponsiveCore();
+    assert.equal(ext3.cleanupTask, null, 'unowned publication vetoes shutdown');
+    coreOk.ownsPublication = () => true;
+    ext3.stopUnresponsiveCore();
     await w.clock.advance(10, true);
     await flush(10);
     assert.ok(order2.includes('connDestroy') && order2.includes('clearSession') && order2.includes('coreStop'));

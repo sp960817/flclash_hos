@@ -24,7 +24,7 @@ export const KO_4: string[] = [
 "diag_auditTimeout\u0001터널 점검이 단계 {0}에서 시간 초과({1}초, {2}회), 잠금 해제됨",
 "diag_auditResume\u0001터널 점검이 시간 초과 {0}회 후 재개됨(정상={1})",
 "diag_ipcRebuild\u0001코어 제어 IPC 클라이언트 재구성(원인 {0}, 상세 {1})",
-"diag_coreRestart\u0001코어 무응답으로 세션 통제 재시작(원인 {0}, 연속 실패 {1})",
+"diag_coreRestart\u0001VPN 중지를 요청했습니다. 수동으로 다시 연결하세요(원인 {0}, 연속 실패 {1})",
 "diag_appExit\u0001앱 프로세스 이상 이벤트(유형 {0}, PID {1}, 사유 {2})",
 "diag_uiAttachFailed\u0001UI에서 게시된 세션에 {0}회 연결 실패",
 "diag_uiDestroy\u0001UI 종료",

@@ -24,7 +24,7 @@ export const ES_4: string[] = [
 "diag_auditTimeout\u0001Tiempo de espera agotado en la autocomprobación del túnel en etapa {0} tras {1}s (n.º {2}); bloqueo liberado",
 "diag_auditResume\u0001Autocomprobación del túnel reanudada tras {0} tiempos de espera (ok={1})",
 "diag_ipcRebuild\u0001Cliente IPC de control del núcleo reconstruido (motivo {0}, detalle {1})",
-"diag_coreRestart\u0001Núcleo sin respuesta; reinicio controlado de sesión (motivo {0}, fallos {1})",
+"diag_coreRestart\u0001Se solicitó detener la VPN. Vuelve a conectar manualmente (motivo {0}, fallos {1})",
 "diag_appExit\u0001Evento de fallo de proceso de la app (tipo {0}, pid {1}, motivo {2})",
 "diag_uiAttachFailed\u0001La interfaz no contactó con la sesión tras {0} intentos",
 "diag_uiDestroy\u0001Interfaz cerrada",

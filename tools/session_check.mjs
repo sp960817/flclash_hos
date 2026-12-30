@@ -525,6 +525,7 @@ const sessionModule = runInNewContext(stripTypeScriptTypes(
     .replace(/^import [^;]+;/gm, '').replace(/^export /gm, '')
 ) + '\n({ CoreSession, sessionUptimeMs })', {
   fs: memFs,
+  util: { generateRandomUUID: () => crypto.randomUUID() },
   Date: { now: () => fsClock },
   systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: () => bootClock }
 });
@@ -543,6 +544,28 @@ assert.equal(info.token, token32);
 assert.equal(info.socket, '/sandbox/concord.sock');
 assert.equal(info.startedAt, 700000);
 assert.equal(info.startedUptimeMs, 123456);
+// Interleave B immediately before A's final atomic rename, after all A checks.
+{
+  const dir = '/interleaved';
+  const socket = CS.socketPath(dir);
+  assert.ok(CS.write(dir, socket, 'A'));
+  const rename = memFs.renameSync;
+  let publishedB;
+  memFs.renameSync = (from, to) => {
+    memFs.renameSync = rename;
+    assert.ok(CS.write(dir, socket, 'B'));
+    publishedB = files.get(CS.path(dir));
+    rename(from, to);
+  };
+  assert.equal(CS.markRunning(dir, 0, 'A'), false);
+  assert.ok(publishedB);
+  assert.equal(files.get(CS.path(dir)), publishedB, 'late A cannot overwrite B');
+  assert.equal(CS.read(dir).startedAt, 0);
+  assert.ok(CS.markRunning(dir, 0, 'B'));
+  assert.equal(CS.read(dir).startedAt, fsClock);
+  CS.clear(dir);
+  assert.ok(![...files.keys()].some(k => k.startsWith(dir + '/')));
+}
 fsClock += 9999;
 bootClock += 999999;
 assert.equal(CS.markRunning(sdir), true);

@@ -24,7 +24,7 @@ export const FR_4: string[] = [
 "diag_auditTimeout\u0001Délai dépassé de l’audit du tunnel à l’étape {0} après {1} s (n° {2}) ; verrou libéré",
 "diag_auditResume\u0001Audit du tunnel repris après {0} délais dépassés (ok={1})",
 "diag_ipcRebuild\u0001Client IPC de contrôle du noyau reconstruit (raison {0}, détail {1})",
-"diag_coreRestart\u0001Noyau sans réponse ; redémarrage contrôlé de session (raison {0}, échecs {1})",
+"diag_coreRestart\u0001Arrêt du VPN demandé. Reconnectez-vous manuellement (motif {0}, échecs {1})",
 "diag_appExit\u0001Événement de défaillance de processus (type {0}, pid {1}, cause {2})",
 "diag_uiAttachFailed\u0001Session inaccessible à l’interface après {0} tentatives",
 "diag_uiDestroy\u0001Interface fermée",

@@ -47,7 +47,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
   private store: AppStore = AppStore.get();
   private cleanupTask: Promise<void> | null = null;
   private destroyed: boolean = false;
-  private restarting: boolean = false;
+  private recoveryStopping: boolean = false;
   private tunFd: number = -1;
   private adoptedSession: string = '';
   private tunRequested: boolean = false;
@@ -295,7 +295,7 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
     this.store.vpnActive = true;
     this.store.notify();
     this.store.setCoreRecoveryHandler((): void => {
-      this.restartUnresponsiveCore();
+      this.stopUnresponsiveCore();
     });
     this.store.startTunnelMonitor();
 
@@ -333,12 +333,13 @@ export default class FlClashVpnExtension extends VpnExtensionAbility {
    * completes BEFORE conn.destroy(), because the system kills the process
    * ~3 ms after conn.destroy() resolves.
    */
-  private restartUnresponsiveCore(): void {
-    if (this.destroyed || this.restarting || this.cleanupTask !== null) {
+  private stopUnresponsiveCore(): void {
+    if (this.destroyed || this.recoveryStopping || this.cleanupTask !== null ||
+      this.core.isConnected() || !this.core.ownsPublication()) {
       return;
     }
-    this.restarting = true;
-    hilog.warn(DOMAIN, TAG, 'unresponsive core; running controlled session restart');
+    this.recoveryStopping = true;
+    hilog.warn(DOMAIN, TAG, 'owner IPC unavailable, stopping VPN, manual reconnect required');
     this.cleanup().then(() => {
       this.stopSelfExtension().then(() => {
         this.exitExtensionProcess();

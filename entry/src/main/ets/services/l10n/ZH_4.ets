@@ -24,7 +24,7 @@ export const ZH_4: string[] = [
 "diag_auditTimeout\u0001隧道自检在阶段 {0} 超时（{1} 秒，第 {2} 次），已强制释放",
 "diag_auditResume\u0001隧道自检已恢复（此前超时 {0} 次，正常={1}）",
 "diag_ipcRebuild\u0001内核控制 IPC 客户端已重建（原因 {0}，详情 {1}）",
-"diag_coreRestart\u0001内核无响应，执行受控会话重启（原因 {0}，连续失败 {1} 次）",
+"diag_coreRestart\u0001已请求停止 VPN，请手动重新连接（原因 {0}，连续失败 {1} 次）",
 "diag_appExit\u0001应用进程异常退出/卡死事件（类型 {0}，PID {1}，原因 {2}）",
 "diag_uiAttachFailed\u0001界面尝试 {0} 次仍无法连接已发布的会话",
 "diag_uiDestroy\u0001界面销毁",
