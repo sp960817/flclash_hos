@@ -2,7 +2,11 @@
 
 **STATUS: BUILT ✅** — the real Concord core is compiled, linked and packaged in the HAP.
 
-## Result
+The hashes and sizes below describe the original unpatched build. Current builds
+apply [the socket lifetime fix](VPN-SOCKET-FD.md) on top of the same pin and
+verify the packaged ELF. See that note for the current build and test commands.
+
+## Original result
 
 | Item | Value |
 | --- | --- |

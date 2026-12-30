@@ -36,6 +36,22 @@ if [ ! -d "$CORE_DIR/.git" ]; then
   git -C "$CORE_DIR" fetch --depth 1 origin "$CONCORD_COMMIT"
   git -C "$CORE_DIR" checkout -q FETCH_HEAD
 fi
+# Accept only the pin or exactly the reviewed patch on top of it. Compare
+# against an isolated index so repeated builds never reset a developer's edits.
+PATCH="$ROOT/core/patches/stream-drain.patch"
+(
+  cd "$CORE_DIR"
+  [[ "$(git rev-parse HEAD)" == "$CONCORD_COMMIT" ]] || { echo "wrong Concord revision" >&2; exit 1; }
+  git diff --cached --quiet || { echo "staged Concord edits" >&2; exit 1; }
+  [[ -z "$(git ls-files --others --exclude-standard)" ]] || { echo "untracked Concord sources" >&2; exit 1; }
+  if git diff --quiet; then git apply "$PATCH"; fi
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  export GIT_INDEX_FILE="$tmp/index"
+  git read-tree HEAD
+  git apply --cached "$PATCH"
+  git diff --exit-code --stat || { echo "unexpected Concord edits" >&2; exit 1; }
+)
 TOOLCHAIN="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$CORE_DIR/rust-toolchain.toml")"
 TOOLCHAIN="${TOOLCHAIN:-1.100.0}"
 echo ">> toolchain $TOOLCHAIN (concord @ $(git -C "$CORE_DIR" rev-parse HEAD))"
@@ -84,14 +100,17 @@ export AWS_LC_SYS_NO_JITTER_ENTROPY=1
 #   cargo clean -p aws-lc-sys --release --target aarch64-unknown-linux-ohos
 # ---- 3. Build --------------------------------------------------------------
 cd "$CORE_DIR"
-LOG="$ROOT/docs/core-build.log"
+LOG="$ROOT/core/concord-build.log"
 echo ">> cargo build --release -p concord-ohos --target $TARGET"
-cargo build --release -p concord-ohos --target "$TARGET" 2>&1 | tee "$LOG"
+cargo build --locked --release -p concord-ohos --target "$TARGET" 2>&1 | tee "$LOG"
 SO="$CORE_DIR/target/$TARGET/release/libconcord_ohos.so"
 if [ ! -f "$SO" ]; then
   echo "!! expected $SO not found" >&2
   exit 1
 fi
+LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$SO" || {
+  echo "missing Concord stream drain fix" >&2; exit 1
+}
 echo ">> built: $SO"
 ls -l "$SO"
 file "$SO" || true

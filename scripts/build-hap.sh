@@ -4,6 +4,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Reject a stale real core before assembling or signing the archive.
+core=entry/libs/arm64-v8a/libconcord.so
+if [[ -f "$core" ]] && ! LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$core"; then
+  echo "Rebuild the patched core with bash scripts/build-concord-ohos.sh" >&2
+  exit 1
+fi
 bash scripts/build-native-bridge.sh
 export DEVECO_DIR="${DEVECO_STUDIO_HOME:-/Applications/DevEco-Studio.app/Contents}"
 export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-$DEVECO_DIR/sdk}"
@@ -32,6 +38,7 @@ if [ -f "entry/libs/$ABI/libconcord.so" ]; then
       fi
     fi
   done
+  LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$TMP/libconcord.so"
   dynamic="$("$BIN/llvm-readelf" -d "$TMP/libconcordbridge.so")"
   preload=0
   if grep -q '(NEEDED).*\[libconcord_tsnet.so\]' <<< "$dynamic"; then

@@ -344,6 +344,38 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
   const Client = w.JsonRpcClient;
   const token = '0123456789abcdef0123456789abcdef';
 
+  for (const local of [true, false]) {
+    for (const stage of ['on', 'connect', 'reject']) {
+      const socket = fakeSockFactory();
+      const sock = socket.constructLocalSocketInstance();
+      const fail = () => { throw new Error('setup failed'); };
+      if (stage === 'on') sock.on = fail;
+      sock.connectImpl = stage === 'reject' ? async () => fail() : fail;
+      socket.constructLocalSocketInstance = socket.constructTCPSocketInstance = () => sock;
+      const client = new (createWorld({ socket }).JsonRpcClient)();
+      await assert.rejects(local ? client.connectUnix('/tmp/c.sock', token) :
+        client.connectTcp('127.0.0.1', 1, token), /setup failed|socket connect failed/);
+      client.close();
+      assert.equal(sock.closeCalls, 1);
+    }
+  }
+
+  // Reusing a client must retire the old timeout before installing a new socket.
+  {
+    const client = new Client();
+    const first = client.connectUnix('/tmp/a.sock', token).catch(e => e.message);
+    await flush();
+    const old = fac.socks.at(-1);
+    const second = client.connectUnix('/tmp/b.sock', token).catch(e => e.message);
+    await flush();
+    assert.equal(old.closeCalls, 1);
+    assert.equal(client.closeWaiters.size, 1);
+    assert.equal(fac.socks.at(-1).closeCalls, 0);
+    client.close();
+    assert.equal(await first, 'client closed');
+    assert.equal(await second, 'client closed');
+  }
+
   // 1a. Native connect never settles AND timers never run -> close() still settles await.
   {
     const client = new Client();
@@ -355,7 +387,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     client.close();
     await flush();
     assert.deepEqual(outcome, ['err', 'client closed'], 'close() rejects hanging connect without timer delivery');
-    assert.ok(sock.closeCalls >= 1);
+    assert.equal(sock.closeCalls, 1);
     await p;
   }
 
@@ -379,7 +411,7 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     const before = sock.closeCalls;
     late.resolve();
     await flush(6);
-    assert.ok(sock.closeCalls > before, 'late native connect fd is closed explicitly');
+    assert.equal(sock.closeCalls, before + 1, 'late native connect fd is closed explicitly');
     await p;
   }
 

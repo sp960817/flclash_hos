@@ -244,34 +244,36 @@ export class JsonRpcClient {
   /** Dials a core listening on a unix socket (LocalSocket). */
   async connectUnix(path: string, token: string): Promise<void> {
     this.endpointLabel = path;
-    this.closeSockets();
+    if (this.local !== null || this.tcp !== null) {
+      this.close();
+    }
     const sock = socket.constructLocalSocketInstance();
     this.local = sock;
-    sock.on('message', (info: socket.LocalSocketMessageInfo) => {
-      if (this.local !== sock) {
-        return;
-      }
-      this.onChunk(new Uint8Array(info.message));
-    });
-    sock.on('error', (err: BusinessError) => {
-      if (this.local !== sock) {
-        return;
-      }
-      this.failAll(new Error('local socket error: ' + err.code + ' ' + err.message));
-    });
-    sock.on('close', () => {
-      if (this.local !== sock) {
-        return;
-      }
-      this.failAll(new Error('local socket closed'));
-    });
-    const connectWork = sock.connect({ address: { address: path }, timeout: 5000 }).then(() => {
-      if (this.local !== sock) {
-        // Native connect completed after close()/timeout: close the fd again.
-        JsonRpcClient.closeLocalInstance(sock);
-      }
-    });
     try {
+      sock.on('message', (info: socket.LocalSocketMessageInfo) => {
+        if (this.local !== sock) {
+          return;
+        }
+        this.onChunk(new Uint8Array(info.message));
+      });
+      sock.on('error', (err: BusinessError) => {
+        if (this.local !== sock) {
+          return;
+        }
+        this.failAll(new Error('local socket error: ' + err.code + ' ' + err.message));
+      });
+      sock.on('close', () => {
+        if (this.local !== sock) {
+          return;
+        }
+        this.failAll(new Error('local socket closed'));
+      });
+      const connectWork = sock.connect({ address: { address: path }, timeout: 5000 }).then(() => {
+        if (this.local !== sock) {
+          // Native connect completed after close()/timeout: close the fd again.
+          JsonRpcClient.closeLocalInstance(sock);
+        }
+      });
       await this.guardAsync(connectWork, LOCAL_CONNECT_TIMEOUT_MS, 'local socket connect timed out');
       if (this.local !== sock) {
         throw new Error('socket closed during connect');
@@ -279,12 +281,10 @@ export class JsonRpcClient {
       await this.handshake(token);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('local socket connect failed');
-      // Close a socket that finished connecting after close()/timeout as well,
-      // never leaving an unreferenced open fd to the core listener behind.
+      // A detached socket was already closed. Only a late successful connect
+      // can acquire another descriptor, handled by connectWork above.
       if (this.local === sock) {
         this.failAll(error);
-      } else {
-        JsonRpcClient.closeLocalInstance(sock);
       }
       throw error;
     }
@@ -293,33 +293,35 @@ export class JsonRpcClient {
   /** Dials a core listening on TCP (desktop concord daemon) - fallback path. */
   async connectTcp(host: string, port: number, token: string): Promise<void> {
     this.endpointLabel = host + ':' + port.toString();
-    this.closeSockets();
+    if (this.local !== null || this.tcp !== null) {
+      this.close();
+    }
     const sock = socket.constructTCPSocketInstance();
     this.tcp = sock;
-    sock.on('message', (info: socket.SocketMessageInfo) => {
-      if (this.tcp !== sock) {
-        return;
-      }
-      this.onChunk(new Uint8Array(info.message));
-    });
-    sock.on('error', (err: BusinessError) => {
-      if (this.tcp !== sock) {
-        return;
-      }
-      this.failAll(new Error('tcp socket error: ' + err.code + ' ' + err.message));
-    });
-    sock.on('close', () => {
-      if (this.tcp !== sock) {
-        return;
-      }
-      this.failAll(new Error('tcp socket closed'));
-    });
-    const connectWork = sock.connect({ address: { address: host, port: port, family: 1 }, timeout: 5000 }).then(() => {
-      if (this.tcp !== sock) {
-        JsonRpcClient.closeTcpInstance(sock);
-      }
-    });
     try {
+      sock.on('message', (info: socket.SocketMessageInfo) => {
+        if (this.tcp !== sock) {
+          return;
+        }
+        this.onChunk(new Uint8Array(info.message));
+      });
+      sock.on('error', (err: BusinessError) => {
+        if (this.tcp !== sock) {
+          return;
+        }
+        this.failAll(new Error('tcp socket error: ' + err.code + ' ' + err.message));
+      });
+      sock.on('close', () => {
+        if (this.tcp !== sock) {
+          return;
+        }
+        this.failAll(new Error('tcp socket closed'));
+      });
+      const connectWork = sock.connect({ address: { address: host, port: port, family: 1 }, timeout: 5000 }).then(() => {
+        if (this.tcp !== sock) {
+          JsonRpcClient.closeTcpInstance(sock);
+        }
+      });
       await this.guardAsync(connectWork, TCP_CONNECT_TIMEOUT_MS, 'tcp socket connect timed out');
       if (this.tcp !== sock) {
         throw new Error('socket closed during connect');
@@ -329,8 +331,6 @@ export class JsonRpcClient {
       const error = err instanceof Error ? err : new Error('tcp socket connect failed');
       if (this.tcp === sock) {
         this.failAll(error);
-      } else {
-        JsonRpcClient.closeTcpInstance(sock);
       }
       throw error;
     }

@@ -13,6 +13,8 @@
 #include <hilog/log.h>
 
 #include "protect_gate.h"
+#include "fd_sample.h"
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <mutex>
@@ -114,12 +116,41 @@ napi_value FinishProtect(napi_env env, napi_callback_info info) {
   return undef;
 }
 
+// Piggyback on the existing VPN health audit. Never scan on the JS thread
+// that acknowledges protect, and do not add a timer that wakes the process.
+void MaybeSampleFds(napi_env env) {
+  using namespace std::chrono;
+  static std::atomic<int64_t> next{0};
+  const auto now = duration_cast<seconds>(steady_clock::now().time_since_epoch()).count();
+  auto due = next.load();
+  if (now < due || !next.compare_exchange_strong(due, now + 300)) return;
+  napi_value name;
+  if (napi_create_string_utf8(env, "vpnFdSample", NAPI_AUTO_LENGTH, &name) != napi_ok) return;
+  auto work = new napi_async_work{};
+  auto execute = [](napi_env, void *) {
+    auto s = SampleFds();
+    LOGI("fdSample total=%{public}d sockets=%{public}d stream=%{public}d dgram=%{public}d missed=%{public}d",
+         s.total, s.sockets, s.streams, s.datagrams, s.missed);
+  };
+  auto complete = [](napi_env env, napi_status, void *data) {
+    auto pending = static_cast<napi_async_work *>(data);
+    napi_delete_async_work(env, *pending);
+    delete pending;
+  };
+  if (napi_create_async_work(env, nullptr, name, execute, complete, work, work) != napi_ok) {
+    delete work;
+  } else if (napi_queue_async_work(env, *work) != napi_ok) {
+    complete(env, napi_cancelled, work);
+  }
+}
+
 napi_value ProtectFailures(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value arg, out;
   bool timeouts = false;
   napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
   if (argc) napi_get_value_bool(env, arg, &timeouts);
+  if (!timeouts) MaybeSampleFds(env);
   napi_create_uint32(env, gate.Failures(timeouts), &out);
   return out;
 }
