@@ -405,7 +405,7 @@ assert.equal(released, 1);
     stats: async view => { assert.equal(view, 'detail'); return { tun: t }; },
     resetNetwork: async () => calls.push(['resolver'])
   };
-  env.native = { protectFailures: timeouts => timeouts ? 1 : 3 };
+  env.native = { protectFailures: timeouts => timeouts ? 1 : 3, fdSample: () => [] };
   env.systemDateTime = { TimeType: { STARTUP: 0, ACTIVE: 1 }, getUptime: type => 100000 + (type ? 0 : sleep) };
   env.commonEventManager = {
     Support: { COMMON_EVENT_SCREEN_ON: 'on' },

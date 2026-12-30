@@ -36,22 +36,11 @@ if [ ! -d "$CORE_DIR/.git" ]; then
   git -C "$CORE_DIR" fetch --depth 1 origin "$CONCORD_COMMIT"
   git -C "$CORE_DIR" checkout -q FETCH_HEAD
 fi
-# Accept only the pin or exactly the reviewed patch on top of it. Compare
+# Accept only the pin or exactly the reviewed patches on top of it. Compare
 # against an isolated index so repeated builds never reset a developer's edits.
-PATCH="$ROOT/core/patches/stream-drain.patch"
-(
-  cd "$CORE_DIR"
-  [[ "$(git rev-parse HEAD)" == "$CONCORD_COMMIT" ]] || { echo "wrong Concord revision" >&2; exit 1; }
-  git diff --cached --quiet || { echo "staged Concord edits" >&2; exit 1; }
-  [[ -z "$(git ls-files --others --exclude-standard)" ]] || { echo "untracked Concord sources" >&2; exit 1; }
-  if git diff --quiet; then git apply "$PATCH"; fi
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
-  export GIT_INDEX_FILE="$tmp/index"
-  git read-tree HEAD
-  git apply --cached "$PATCH"
-  git diff --exit-code --stat || { echo "unexpected Concord edits" >&2; exit 1; }
-)
+# shellcheck source=scripts/concord-patches.sh
+. "$ROOT/scripts/concord-patches.sh"
+prepare_concord_patches "$ROOT" "$CORE_DIR" "$CONCORD_COMMIT" || exit 1
 TOOLCHAIN="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$CORE_DIR/rust-toolchain.toml")"
 TOOLCHAIN="${TOOLCHAIN:-1.100.0}"
 echo ">> toolchain $TOOLCHAIN (concord @ $(git -C "$CORE_DIR" rev-parse HEAD))"

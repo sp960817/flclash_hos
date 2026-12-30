@@ -50,6 +50,9 @@ std::string g_last_error;
 napi_threadsafe_function g_protect_tsfn = nullptr;
 
 ProtectGate gate;
+std::mutex fdSampleMutex;
+FdSample lastFdSample;
+bool hasFdSample = false;
 #ifdef FLCLASH_HAVE_CONCORD
 // Concord's SocketFile::drop unlinks by name. A delayed stop must not
 // remove a new process's listener after the same path has been rebound.
@@ -129,8 +132,15 @@ void MaybeSampleFds(napi_env env) {
   auto work = new napi_async_work{};
   auto execute = [](napi_env, void *) {
     auto s = SampleFds();
-    LOGI("fdSample total=%{public}d sockets=%{public}d stream=%{public}d dgram=%{public}d missed=%{public}d",
-         s.total, s.sockets, s.streams, s.datagrams, s.missed);
+    {
+      std::lock_guard<std::mutex> lock(fdSampleMutex);
+      lastFdSample = s;
+      hasFdSample = true;
+    }
+    LOGI("fdSample total=%{public}d sockets=%{public}d stream=%{public}d dgram=%{public}d missed=%{public}d "
+         "tcp=%{public}d udp=%{public}d unix=%{public}d netlink=%{public}d other=%{public}d",
+         s.total, s.sockets, s.streams, s.datagrams, s.missed,
+         s.tcp, s.udp, s.unixs, s.netlink, s.other);
   };
   auto complete = [](napi_env env, napi_status, void *data) {
     auto pending = static_cast<napi_async_work *>(data);
@@ -142,6 +152,35 @@ void MaybeSampleFds(napi_env env) {
   } else if (napi_queue_async_work(env, *work) != napi_ok) {
     complete(env, napi_cancelled, work);
   }
+}
+
+napi_value FdSampleValue(napi_env env, napi_callback_info) {
+  FdSample s;
+  bool ready = false;
+  {
+    std::lock_guard<std::mutex> lock(fdSampleMutex);
+    ready = hasFdSample;
+    s = lastFdSample;
+    hasFdSample = false;
+  }
+  napi_value out;
+  if (napi_create_array_with_length(env, ready ? 15 : 0, &out) != napi_ok) {
+    napi_get_undefined(env, &out);
+    return out;
+  }
+  if (!ready) return out;
+  const int values[15] = {
+      s.total, s.sockets, s.streams, s.datagrams, s.missed,
+      s.tcp, s.udp, s.unixs, s.netlink, s.other,
+      s.tcpEstablished, s.tcpCloseWait, s.tcpFinWait, s.tcpTimeWait, s.tcpOther,
+  };
+  for (int i = 0; i < 15; ++i) {
+    napi_value value;
+    if (napi_create_int32(env, values[i], &value) == napi_ok) {
+      napi_set_element(env, out, static_cast<uint32_t>(i), value);
+    }
+  }
+  return out;
 }
 
 napi_value ProtectFailures(napi_env env, napi_callback_info info) {
@@ -374,6 +413,7 @@ napi_value Init(napi_env env, napi_value exports) {
       {"setProtectCallback", nullptr, SetProtectCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"finishProtect", nullptr, FinishProtect, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"protectFailures", nullptr, ProtectFailures, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"fdSample", nullptr, FdSampleValue, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"clearProtectCallback", nullptr, ClearProtectCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"bridgeVersion", nullptr, BridgeVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"lastError", nullptr, LastError, nullptr, nullptr, nullptr, napi_default, nullptr},

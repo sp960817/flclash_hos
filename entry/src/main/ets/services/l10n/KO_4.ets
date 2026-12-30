@@ -37,4 +37,7 @@ export const KO_4: string[] = [
 "diag_keepRelease\u0001작업 해제",
 "diag_keepStopError\u0001작업 종료 확인 불가",
 "diag_keepTimeout\u0001작업 요청 시간 초과",
+"diag_fdSample\u0001FD {0} · 소켓 {1} · 스트림 {2} · 데이터그램 {3} · 누락 {4}",
+"diag_fdKinds\u0001소켓 종류 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · 기타 {4}",
+"diag_fdTcp\u0001TCP 상태 · 연결됨 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · 기타 {4}",
 ];

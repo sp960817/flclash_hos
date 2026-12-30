@@ -1766,6 +1766,21 @@ export class AppStore {
     this.ownerRetryTimer = timer;
   }
 
+  private recordFdSample(): void {
+    try {
+      const s: number[] = native.fdSample();
+      if (!Array.isArray(s) || s.length < 15) {
+        return;
+      }
+      const v = (i: number): number => Number.isSafeInteger(s[i]) ? s[i] : -1;
+      VpnDiagnostics.record('fdSample', [v(0), v(1), v(2), v(3), v(4)]);
+      VpnDiagnostics.record('fdKinds', [v(5), v(6), v(7), v(8), v(9)]);
+      VpnDiagnostics.record('fdTcp', [v(10), v(11), v(12), v(13), v(14)]);
+    } catch {
+      // Optional native diagnostics must never affect the audit.
+    }
+  }
+
   private async auditTunnel(): Promise<void> {
     if (this.tunnelTimer === -1) {
       return;
@@ -1880,6 +1895,10 @@ export class AppStore {
         this.scheduleOwnerRetry(AUDIT_RECONNECT_BASE_MS);
       }
     } finally {
+      if (this.role === 'extension' && this.sampling && this.samplingToken === round &&
+        this.tunnelTimer !== -1 && epoch === this.netEpoch) {
+        this.recordFdSample();
+      }
       if (this.samplingToken === round) {
         if (this.samplingWatchdog !== -1) {
           clearTimeout(this.samplingWatchdog);

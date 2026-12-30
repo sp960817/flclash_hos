@@ -37,4 +37,7 @@ export const ZH_4: string[] = [
 "diag_keepRelease\u0001定位任务已释放",
 "diag_keepStopError\u0001未确认定位任务释放成功",
 "diag_keepTimeout\u0001定位任务申请超时",
+"diag_fdSample\u0001FD {0} · 套接字 {1} · 流 {2} · 数据报 {3} · 漏采 {4}",
+"diag_fdKinds\u0001套接字类型 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · 其它 {4}",
+"diag_fdTcp\u0001TCP 状态 · 已建立 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · 其它 {4}",
 ];

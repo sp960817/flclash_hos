@@ -37,4 +37,7 @@ export const FR_4: string[] = [
 "diag_keepRelease\u0001Tâche libérée",
 "diag_keepStopError\u0001Arrêt de tâche non confirmé",
 "diag_keepTimeout\u0001Délai de la demande dépassé",
+"diag_fdSample\u0001FD {0} · sockets {1} · flux {2} · datagrammes {3} · manqués {4}",
+"diag_fdKinds\u0001Types de socket · TCP {0} · UDP {1} · Unix {2} · netlink {3} · autres {4}",
+"diag_fdTcp\u0001États TCP · établi {0} · close-wait {1} · fin-wait {2} · time-wait {3} · autres {4}",
 ];

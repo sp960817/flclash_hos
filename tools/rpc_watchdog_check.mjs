@@ -252,7 +252,8 @@ function createWorld(options = {}) {
     native: {
       bridgeVersion: () => 'concord-test', startCore: () => 0, listenStart: () => 0,
       listenStop: noop, ownsListener: () => true, protectFailures: () => 0,
-      clearProtectCallback: noop, setProtectCallback: () => 0, finishProtect: noop, adoptFd: () => '1'
+      clearProtectCallback: noop, setProtectCallback: () => 0, finishProtect: noop, adoptFd: () => '1',
+      fdSample: () => []
     },
     systemDateTime,
     connection: {
@@ -695,6 +696,17 @@ const tickFrames = () => new Promise(resolve => setImmediate(resolve));
     await store.auditTunnel();
     assert.equal(store.sampling, false);
     assert.ok(w.VpnDiagnostics.recent().some(r => r.event === 'tunSample'));
+    // Native classification samples are persisted as three <=6-value rows.
+    w.env.native.fdSample = () => [111, 50, 10, 35, 0, 10, 35, 5, 0, 0, 4, 2, 1, 0, 3];
+    await store.auditTunnel();
+    const fdRows = w.VpnDiagnostics.recent();
+    assert.deepEqual(plain(fdRows.find(r => r.event === 'fdSample').values), [111, 50, 10, 35, 0]);
+    assert.deepEqual(plain(fdRows.find(r => r.event === 'fdKinds').values), [10, 35, 5, 0, 0]);
+    assert.deepEqual(plain(fdRows.find(r => r.event === 'fdTcp').values), [4, 2, 1, 0, 3]);
+    for (const row of fdRows.filter(r => ['fdSample', 'fdKinds', 'fdTcp'].includes(r.event))) {
+      assert.match(row.event, /^[a-zA-Z]{1,24}$/);
+      assert.ok(row.values.length <= 6 && row.values.every(Number.isSafeInteger));
+    }
     store.stopTunnelMonitor();
   }
 

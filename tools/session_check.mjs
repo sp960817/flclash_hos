@@ -47,7 +47,7 @@ const kit = {
   },
   emptyProxyGroups: () => ({}), hilog: { info: noop, warn: noop, error: noop },
   VpnExtensionAbility: class { context = { filesDir: dir }; },
-  installIntegrationHooks: noop, native: { ownsListener: () => true, clearProtectCallback: noop, protectFailures: () => 0 },
+  installIntegrationHooks: noop, native: { ownsListener: () => true, clearProtectCallback: noop, protectFailures: () => 0, fdSample: () => [] },
   setTimeout: () => 1, clearTimeout: noop
 };
 function load(file, name) {

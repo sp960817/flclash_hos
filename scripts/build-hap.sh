@@ -39,6 +39,10 @@ if [ -f "entry/libs/$ABI/libconcord.so" ]; then
     fi
   done
   LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$TMP/libconcord.so"
+  if [ -f "entry/libs/$ABI/libconcord_tsnet.so" ]; then
+    LC_ALL=C grep -aFq 'concord: getifaddrs' "$TMP/libconcord_tsnet.so" ||
+      { echo "!! packaged tsnet lacks the OHOS interface getter fix" >&2; exit 1; }
+  fi
   dynamic="$("$BIN/llvm-readelf" -d "$TMP/libconcordbridge.so")"
   preload=0
   if grep -q '(NEEDED).*\[libconcord_tsnet.so\]' <<< "$dynamic"; then

@@ -37,4 +37,7 @@ export const RU_4: string[] = [
 "diag_keepRelease\u0001Задача завершена",
 "diag_keepStopError\u0001Завершение задачи не подтверждено",
 "diag_keepTimeout\u0001Тайм-аут запроса задачи",
+"diag_fdSample\u0001FD {0} · сокеты {1} · поток {2} · датаграммы {3} · пропущено {4}",
+"diag_fdKinds\u0001Типы сокетов · TCP {0} · UDP {1} · Unix {2} · netlink {3} · прочие {4}",
+"diag_fdTcp\u0001Состояния TCP · установлено {0} · close-wait {1} · fin-wait {2} · time-wait {3} · прочие {4}",
 ];

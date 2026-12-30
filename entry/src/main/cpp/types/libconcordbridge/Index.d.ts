@@ -15,6 +15,7 @@ export const adoptFd: (fd: number) => string;
 export const setProtectCallback: (cb: (fd: number, requestId: number) => void) => number;
 export const finishProtect: (requestId: number, ok: boolean) => void;
 export const protectFailures: (timeoutsOnly: boolean) => number;
+export const fdSample: () => number[];
 export const clearProtectCallback: () => void;
 export const bridgeVersion: () => string;
 export const lastError: () => string;

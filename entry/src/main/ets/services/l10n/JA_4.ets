@@ -37,4 +37,7 @@ export const JA_4: string[] = [
 "diag_keepRelease\u0001タスクを解放",
 "diag_keepStopError\u0001タスク終了を確認できません",
 "diag_keepTimeout\u0001タスク要求がタイムアウト",
+"diag_fdSample\u0001FD {0} · ソケット {1} · ストリーム {2} · データグラム {3} · 欠落 {4}",
+"diag_fdKinds\u0001ソケット種別 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · その他 {4}",
+"diag_fdTcp\u0001TCP 状態 · 確立 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · その他 {4}",
 ];

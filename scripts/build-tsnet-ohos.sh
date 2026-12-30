@@ -14,9 +14,9 @@ go="${OHOS_GO_FORK:-$HOME/DevEcoStudioProjects/MeshRoute/.deps/ohos-go}/bin/go"
 name=libconcord_tsnet.so
 
 pin="$(tr -d '[:space:]' < "$root/core/concord.pin")"
-[[ "$(git -C "$core" rev-parse HEAD)" == "$pin" ]] || fail "set CONCORD_DIR to Concord $pin"
-[[ -z "$(git -C "$core" status --porcelain -- crates/tsnet/go vendor/tailscale)" ]] ||
-  fail "modified tsnet or vendored Tailscale sources"
+# shellcheck source=scripts/concord-patches.sh
+. "$root/scripts/concord-patches.sh"
+prepare_concord_patches "$root" "$core" "$pin" || fail "cannot prepare Concord $pin"
 [[ -x "$go" ]] || fail "set OHOS_GO_FORK to a built OHOS Go tree"
 export GOTOOLCHAIN=local GOWORK=off
 "$go" tool dist list | grep -x 'openharmony/arm64' >/dev/null || fail "unsupported Go toolchain"
@@ -34,11 +34,13 @@ echo '{ global: cts_*; local: *; };' > "$tmp/exports.map"
 so="$tmp/$name"
 (
   cd "$core/crates/tsnet/go"
-  tags="$(tr '\n' ' ' < omit-tags.txt)"
+  tags="$(tr '\n' ' ' < omit-tags.txt) ohos"
   "$go" build -mod=readonly -buildmode=c-shared -trimpath -buildvcs=false -tags "$tags" \
     -ldflags "-s -w -buildid= -linkmode external -extldflags '-Wl,--version-script=$tmp/exports.map -Wl,-soname,$name -Wl,-z,defs'" \
     -o "$so" .
 )
+
+LC_ALL=C grep -aFq 'concord: getifaddrs' "$so" || fail "missing libc interface getter fix"
 
 "$bin/llvm-readelf" -hld "$so" > "$tmp/elf"
 grep -q 'Machine:.*AArch64' "$tmp/elf" || fail "wrong architecture"

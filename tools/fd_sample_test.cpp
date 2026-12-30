@@ -35,6 +35,10 @@ int main() {
       }
       const auto live = SampleFds(path);
       assert(live.streams == base.streams + 16 && live.datagrams == base.datagrams + 16);
+#ifdef SO_DOMAIN
+      assert(live.tcp == base.tcp + 16 && live.udp == base.udp + 16);
+      assert(live.unixs == base.unixs && live.netlink == base.netlink);
+#endif
       if (wave % 2) gate.Cancel();
       for (int i = 15; i >= 0; --i) {
         gate.Finish(ids[i], i % 3 != 0);
@@ -48,7 +52,11 @@ int main() {
       }
     }
     const auto after = SampleFds(path);
-    printf("round %d: %d/%d -> %d/%d\n", round + 1, base.total, base.sockets, after.total, after.sockets);
+    printf("round %d: %d/%d stream=%d dgram=%d tcp=%d udp=%d -> %d/%d stream=%d dgram=%d tcp=%d udp=%d\n",
+           round + 1, base.total, base.sockets, base.streams, base.datagrams, base.tcp, base.udp,
+           after.total, after.sockets, after.streams, after.datagrams, after.tcp, after.udp);
     assert(base.total == after.total && base.sockets == after.sockets);
+    assert(after.tcp == base.tcp && after.udp == base.udp);
+    assert(after.unixs == base.unixs && after.netlink == base.netlink);
   }
 }

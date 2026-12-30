@@ -73,7 +73,8 @@ export struct VpnHealthSection {
     this.eventsOnly = events;
     this.page = 0;
     this.rows = events ? this.snapshot.filter((r: VpnRecord) =>
-      r.event !== 'tunSample' && r.event !== 'protectTotal') : this.snapshot;
+      r.event !== 'tunSample' && r.event !== 'protectTotal' && r.event !== 'fdSample' &&
+      r.event !== 'fdKinds' && r.event !== 'fdTcp') : this.snapshot;
   }
 
   private async refresh(): Promise<void> {

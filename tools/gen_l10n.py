@@ -901,6 +901,33 @@ HARMONY = {
         'Тайм-аут запроса задачи',
         '定位任务申请超时',
     ),
+    'diag_fdSample': (
+        'FDs {0} · sockets {1} · stream {2} · dgram {3} · missed {4}',
+        'FD {0} · sockets {1} · stream {2} · datagramas {3} · perdidos {4}',
+        'FD {0} · sockets {1} · flux {2} · datagrammes {3} · manqués {4}',
+        'FD {0} · ソケット {1} · ストリーム {2} · データグラム {3} · 欠落 {4}',
+        'FD {0} · 소켓 {1} · 스트림 {2} · 데이터그램 {3} · 누락 {4}',
+        'FD {0} · сокеты {1} · поток {2} · датаграммы {3} · пропущено {4}',
+        'FD {0} · 套接字 {1} · 流 {2} · 数据报 {3} · 漏采 {4}',
+    ),
+    'diag_fdKinds': (
+        'Socket kinds · TCP {0} · UDP {1} · Unix {2} · netlink {3} · other {4}',
+        'Tipos de socket · TCP {0} · UDP {1} · Unix {2} · netlink {3} · otros {4}',
+        'Types de socket · TCP {0} · UDP {1} · Unix {2} · netlink {3} · autres {4}',
+        'ソケット種別 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · その他 {4}',
+        '소켓 종류 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · 기타 {4}',
+        'Типы сокетов · TCP {0} · UDP {1} · Unix {2} · netlink {3} · прочие {4}',
+        '套接字类型 · TCP {0} · UDP {1} · Unix {2} · netlink {3} · 其它 {4}',
+    ),
+    'diag_fdTcp': (
+        'TCP states · established {0} · close-wait {1} · fin-wait {2} · time-wait {3} · other {4}',
+        'Estados TCP · establecido {0} · close-wait {1} · fin-wait {2} · time-wait {3} · otros {4}',
+        'États TCP · établi {0} · close-wait {1} · fin-wait {2} · time-wait {3} · autres {4}',
+        'TCP 状態 · 確立 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · その他 {4}',
+        'TCP 상태 · 연결됨 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · 기타 {4}',
+        'Состояния TCP · установлено {0} · close-wait {1} · fin-wait {2} · time-wait {3} · прочие {4}',
+        'TCP 状态 · 已建立 {0} · close-wait {1} · fin-wait {2} · time-wait {3} · 其它 {4}',
+    ),
 }
 
 
