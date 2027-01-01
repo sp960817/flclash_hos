@@ -1,3 +1,4 @@
+import { OnDemand } from '../services/OnDemand';
 import { VpnDiagnostics } from '../services/VpnDiagnostics';
 import { locationKeepAlive } from '../services/LocationKeepAlive';
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
@@ -24,6 +25,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    OnDemand.foreground(true);
     AppStore.get().setUiForeground(true);
     locationKeepAlive.setForeground(true);
     AppStorage.setOrCreate('appForeground', true);
@@ -34,12 +36,14 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    OnDemand.foreground(false);
     AppStore.get().setUiForeground(false);
     locationKeepAlive.setForeground(false);
     AppStorage.setOrCreate('appForeground', false);
   }
 
   onDestroy(): void {
+    OnDemand.foreground(false);
     AppStorage.setOrCreate('appForeground', false);
     AppStore.get().setUiForeground(false);
     AppStore.get().stopOwnerMonitor();

@@ -41,12 +41,11 @@ const calls = [];
 const core = {
   isConnected: () => online,
   decryptConfig: async (_, key) => ({text: key === 'right' ? good : ''}),
-  async request(method, params) {
-    if (!online) throw Error('offline');
-    if (method === 'convert.subscription') {
-      return {proxies: files.get(params.profile.path) === 'links' ? [{name:'converted'}] : []};
+  async localProfile(params) {
+    if (params.links) {
+      return {proxies: files.get(params.path) === 'links' ? [{name:'converted'}] : []};
     }
-    assert.equal(method, 'profile.preview');
+
     assert.equal(params.document, true);
     const text = files.get(params.compose.source.path);
     if (text === 'links' || text === 'malformed') throw new RpcError('bad YAML', 'rejected', 0, null);

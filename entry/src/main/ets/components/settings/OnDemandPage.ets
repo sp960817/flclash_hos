@@ -1,17 +1,10 @@
-/**
- * On-demand page (S9) — FlClash `views/config/on_demand.dart` is a
- * macOS/Windows/iOS concept (start the VPN when a network appears, with
- * SSID rules). HarmonyOS NEXT has no public on-demand VPN trigger for
- * VpnExtensionAbility: the VPN is started by the user (VpnManager.start) or
- * the system VPN settings. This page keeps the FlClash preference shape
- * (enable + note) as a local-only record and says so honestly.
- */
+import { OnDemand, ON_DEMAND_PREF } from '../../services/OnDemand';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { SettingsStore } from '../../services/SettingsStore';
 import { SettingsSection, SettingsToggleRow } from './SettingsKit';
 
-const ON_DEMAND_PREF: string = 'settings.onDemand';
+const ACTIONS: string[] = ['manual', 'run', 'pause'];
 
 @Component
 export struct OnDemandPage {
@@ -23,54 +16,53 @@ export struct OnDemandPage {
     this.onDemandOn = SettingsStore.get().getBoolean(ON_DEMAND_PREF, false);
   }
 
+  @StorageProp('demandError') error: string = '';
+
+  private options(): SelectOption[] {
+    return Strings.current() === 'zh' ? [{ value: '不改变' }, { value: '运行' }, { value: '暂停' }] :
+      [{ value: 'Keep current' }, { value: 'Run' }, { value: 'Pause' }];
+  }
+
+  @Builder
+  network(kind: string, title: string) {
+    Row({ space: 12 }) {
+      Text(title).layoutWeight(1).fontColor(this.theme.colors.onSurface)
+      Select(this.options())
+        .selected(ACTIONS.indexOf(SettingsStore.get().getString(ON_DEMAND_PREF + '.' + kind, 'manual')))
+        .onSelect((index: number) => {
+          SettingsStore.get().setString(ON_DEMAND_PREF + '.' + kind, ACTIONS[index]);
+          OnDemand.changed();
+        })
+    }.padding(16).width('100%')
+  }
+
   build() {
     Scroll() {
       Column() {
         SettingsSection({
           title: Strings.t(K.onDemand),
-          footer: 'local · not supported by VpnExtensionAbility'
+          footer: Strings.current() === 'zh' ? '应用在前台时，根据默认物理网络启动或停止 VPN。暂停后流量将不再通过 VPN。' :
+            'Applies to the default physical network while this app is in the foreground. Pause stops the VPN.'
         }) {
           Column() {
             SettingsToggleRow({
               title: Strings.t(K.onDemand),
-              subtitle: 'saved locally only — HarmonyOS starts the VPN from the app',
               isOn: this.onDemandOn,
               onToggle: (v: boolean) => {
                 this.onDemandOn = v;
                 SettingsStore.get().setBoolean(ON_DEMAND_PREF, v);
+                OnDemand.changed();
               }
             })
-          }
-          .width('100%')
+            this.network('wifi', 'Wi-Fi')
+            this.network('mobile', Strings.current() === 'zh' ? '移动网络' : 'Cellular')
+            this.network('ethernet', Strings.current() === 'zh' ? '以太网' : 'Ethernet')
+          }.width('100%')
         }
-
-        SettingsSection() {
-          Column({ space: 4 }) {
-            Text('Not ported from FlClash on-demand')
-              .fontSize(this.theme.scaled(17))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.theme.colors.onSurface)
-              .fontFamily(this.theme.fontFamily)
-              .lineHeight(this.theme.scaled(22))
-            Text('SSID / network rules, "connect on demand" triggers and the per-network switch have no HarmonyOS equivalent for a VpnExtensionAbility. The value is kept so a backup/restore round-trips.')
-              .fontSize(this.theme.scaled(15))
-              .fontColor(this.theme.colors.onSurfaceVariant)
-              .fontFamily(this.theme.fontFamily)
-              .lineHeight(this.theme.scaled(20))
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        if (this.error !== '') {
+          Text(this.error).fontColor(this.theme.colors.error)
         }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 2, bottom: 28 })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Off)
-    .align(Alignment.Top)
-    .backgroundColor(this.theme.colors.background)
+      }.width('100%').padding(16)
+    }.align(Alignment.Top).height('100%')
   }
 }

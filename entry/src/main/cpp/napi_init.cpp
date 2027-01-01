@@ -24,6 +24,8 @@
 #ifdef FLCLASH_HAVE_CONCORD
 #include <cstdint>
 extern "C" {
+char *flclash_profile(const char *);
+void flclash_profile_free(char *);
 int32_t concord_start(void);
 int32_t concord_set_platform_host(const void *host);
 int32_t concord_listen(const char *path, const char *token);
@@ -251,6 +253,56 @@ napi_value IsCoreRunning(napi_env env, napi_callback_info) {
 #endif
 }
 
+struct ProfileJob {
+  napi_async_work work{};
+  napi_deferred deferred{};
+  std::string input;
+  std::string output;
+};
+
+void ProcessProfile(napi_env, void *data) {
+  auto *job = static_cast<ProfileJob *>(data);
+#ifdef FLCLASH_HAVE_CONCORD
+  char *out = flclash_profile(job->input.c_str());
+  if (out) {
+    job->output.assign(out);
+    flclash_profile_free(out);
+  }
+#endif
+}
+
+void FinishProfile(napi_env env, napi_status status, void *data) {
+  auto *job = static_cast<ProfileJob *>(data);
+  if (status == napi_ok && !job->output.empty()) {
+    napi_resolve_deferred(env, job->deferred, MakeString(env, job->output));
+  } else {
+    napi_value err;
+    napi_create_error(env, nullptr, MakeString(env, "Concord profile host unavailable"), &err);
+    napi_reject_deferred(env, job->deferred, err);
+  }
+  if (job->work) napi_delete_async_work(env, job->work);
+  delete job;
+}
+
+napi_value Profile(napi_env env, napi_callback_info info) {
+  size_t count = 1;
+  napi_value arg, promise;
+  bool ok = false;
+  napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr);
+  auto *job = new ProfileJob();
+  if (count) job->input = TakeString(env, arg, &ok);
+  if (napi_create_promise(env, &job->deferred, &promise) != napi_ok) {
+    delete job;
+    return nullptr;
+  }
+  if (!ok || napi_create_async_work(env, nullptr, MakeString(env, "profile"),
+        ProcessProfile, FinishProfile, job, &job->work) != napi_ok ||
+      napi_queue_async_work(env, job->work) != napi_ok) {
+    FinishProfile(env, napi_generic_failure, job);
+  }
+  return promise;
+}
+
 napi_value ListenStart(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value argv[2] = {nullptr, nullptr};
@@ -388,7 +440,7 @@ napi_value ClearProtectCallback(napi_env env, napi_callback_info) {
 
 napi_value BridgeVersion(napi_env env, napi_callback_info) {
 #ifdef FLCLASH_HAVE_CONCORD
-  return MakeString(env, "concord-ohos bridge @ 75f4014");
+  return MakeString(env, "concord-ohos bridge @ c6d556a");
 #else
   return MakeString(env, "stub (libconcord.so absent)");
 #endif
@@ -406,6 +458,7 @@ napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
       {"startCore", nullptr, StartCore, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isCoreRunning", nullptr, IsCoreRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"profile", nullptr, Profile, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"listenStart", nullptr, ListenStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"ownsListener", nullptr, OwnsListener, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"listenStop", nullptr, ListenStop, nullptr, nullptr, nullptr, napi_default, nullptr},

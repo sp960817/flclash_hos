@@ -9,16 +9,12 @@
  *   - proxy.states {names?}                  → {proxies: ProxyState[]}
  *   - proxy.groups                           → ProxyGroups
  *   - delay.test {proxy, url?, timeout?, expected?} → DelayResult {name,url,value}
- *   - delay.run {proxies[], url?, timeout?, concurrency?, expected?}
- *       → stream (ConcordCore.watchDelayRun; events on the onDelayRun sink,
- *         ends with {type:'done'}; cancel with unwatch('delayRun'))
  *   - provider.list                          → {providers: ProviderInfo[]}
  *   - provider.get {name}                    → ProviderInfo
  *   - provider.update {name}                 → {}
- *   - provider.healthCheck {name}            → {}
  *   - provider.sideLoad {name, data}         → {}
  *
- * Shapes mirror concord pin 75f4014 `schema/api.json` ($defs as noted above).
+ * Shapes mirror concord pin c6d556a `schema/api.json` ($defs as noted above).
  */
 import { AppStore } from './AppStore';
 import { ConcordCore, Params } from './ConcordCore';
@@ -161,24 +157,6 @@ export class ProxyApi {
     return parseDelayResult(result);
   }
 
-  /**
-   * delay.run {proxies, url?, timeout?, concurrency?, expected?} — opens the
-   * batch stream on ConcordCore's registry (one active `delayRun` watch; a new
-   * call replaces the previous one). Results arrive on `ConcordCore.onDelayRun`
-   * as DelayRunEvent {type:'result', name, url, value} … {type:'done'}.
-   */
-  async startDelayRun(proxies: string[], url: string, timeout: number, expected: string,
-    concurrency?: number): Promise<boolean> {
-    const u: string | undefined = url !== '' ? url : undefined;
-    const e: string | undefined = expected !== '' ? expected : undefined;
-    return await this.core().watchDelayRun(proxies, u, timeout, concurrency, e);
-  }
-
-  /** Ends the delay.run stream (sends `$/cancel` through unwatch). */
-  stopDelayRun(): void {
-    this.core().unwatch('delayRun');
-  }
-
   // ---- providers ----------------------------------------------------------
 
   /** provider.list → ProviderInfo[] (proxy + rule providers). */
@@ -189,14 +167,14 @@ export class ProxyApi {
 
   /** provider.get {name} → ProviderInfo (throws RpcError kind 'not_found'). */
   async getProvider(name: string): Promise<ProviderInfo | null> {
-    const params = new Params().set('name', name).build();
+    const params = new Params().set('type', 'proxy').set('name', name).build();
     const result = await this.core().request('provider.get', params, PROVIDER_TIMEOUT_MS);
     return parseProviderInfo(result);
   }
 
   /** provider.update {name}: re-downloads the provider and reloads its nodes. */
   async updateProvider(name: string): Promise<void> {
-    const params = new Params().set('name', name).build();
+    const params = new Params().set('type', 'proxy').set('name', name).build();
     await this.core().request('provider.update', params, PROVIDER_TIMEOUT_MS);
   }
 
@@ -213,15 +191,10 @@ export class ProxyApi {
     return failures;
   }
 
-  /** provider.healthCheck {name}: tests every node of a proxy provider. */
-  async healthCheckProvider(name: string): Promise<void> {
-    const params = new Params().set('name', name).build();
-    await this.core().request('provider.healthCheck', params, PROVIDER_TIMEOUT_MS);
-  }
 
   /** provider.sideLoad {name, data}: replaces a provider's content with text. */
   async sideLoadProvider(name: string, data: string): Promise<void> {
-    const params = new Params().set('name', name).set('data', data).build();
+    const params = new Params().set('type', 'proxy').set('name', name).set('data', data).build();
     await this.core().request('provider.sideLoad', params, PROVIDER_TIMEOUT_MS);
   }
 }

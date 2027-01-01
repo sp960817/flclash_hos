@@ -79,6 +79,7 @@ struct ToolsViewBody {
     return [
       new ToolRow(Strings.t(K.general), ['general'], $r('app.media.ic_settings')),
       new ToolRow(Strings.t(K.tun), ['tun'], $r('app.media.ic_tools_tun')),
+      new ToolRow(Strings.current() === 'zh' ? '规则与 DNS 查询' : 'Lookup', ['lookup'], $r('app.media.ic_requests')),
       new ToolRow('DNS', ['dns'], $r('app.media.ic_tools_dns')),
       new ToolRow(Strings.t(K.sniffer), ['sniffer'], $r('app.media.ic_tools_sniffer')),
       new ToolRow('NTP', ['ntp'], $r('app.media.ic_tools_ntp')),

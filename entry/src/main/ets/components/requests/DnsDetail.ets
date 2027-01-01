@@ -241,7 +241,7 @@ export struct DnsDetail {
           Column() {
             DetailRowView({
               label: this.failureTitle(e),
-              value: e.error !== '' ? e.error : e.rcode,
+              value: e.timedOut ? Strings.t(K.timeout) : e.error !== '' ? e.error : e.rcode,
               danger: true,
               stacked: true
             })

@@ -1,3 +1,4 @@
+import { decodeLinks as decodeProfileLinks } from './ProfileApi';
 /**
  * WS3b — editors & builders service layer.
  *
@@ -185,7 +186,7 @@ export class EditorApi {
     if (lines.length === 0) {
       return [];
     }
-    const decoded: Object[][] = await EditorApi.decodeLinks(lines);
+    const decoded: Object[][] = await decodeProfileLinks(lines, AppStore.get().filesDir);
     const out: CustomProxyDef[] = [];
     for (let i = 0; i < decoded.length; i++) {
       const group: Object[] = decoded[i];
@@ -344,6 +345,9 @@ export class EditorApi {
       return '';
     }
     const lines: string[] = draft.extraYaml.slice();
+    if (Object.keys(draft.dns).length > 0) {
+      lines.push('dns: ' + JSON.stringify(draft.dns));
+    }
 
     if (draft.proxies.length > 0) {
       lines.push('proxies:');
@@ -446,7 +450,13 @@ export class EditorApi {
       draft.parseError = true;
       return draft;
     }
-    draft.extraYaml = EditorApi.extraLines(root, ['proxies', 'proxy-providers', 'rule-providers', 'proxy-groups', 'rules']);
+    const dns = asRecord(root['dns']);
+    if (root['dns'] !== undefined && dns === null) {
+      draft.parseError = true;
+      return draft;
+    }
+    draft.dns = dns ?? {};
+    draft.extraYaml = EditorApi.extraLines(root, ['dns', 'proxies', 'proxy-providers', 'rule-providers', 'proxy-groups', 'rules']);
     // proxies
     const rawProxies: Object | undefined = root['proxies'];
     if (rawProxies !== undefined && Array.isArray(rawProxies)) {

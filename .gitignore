@@ -22,3 +22,6 @@ entry/oh_modules/
 # OS
 .DS_Store
 alma-snapshots/
+
+# Generated OHOS linker aliases
+core/linklibs/

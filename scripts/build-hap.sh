@@ -6,8 +6,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 # Reject a stale real core before assembling or signing the archive.
 core=entry/libs/arm64-v8a/libconcord.so
-if [[ -f "$core" ]] && ! LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$core"; then
+if [[ -f "$core" ]] && ! LC_ALL=C grep -aFq 'flclash_profile_free' "$core"; then
   echo "Rebuild the patched core with bash scripts/build-concord-ohos.sh" >&2
+  exit 1
+fi
+if [[ -f entry/libs/arm64-v8a/libconcord_tsnet.so ]]; then
+  echo "Remove the obsolete libconcord_tsnet.so from entry/libs/arm64-v8a before packaging" >&2
   exit 1
 fi
 bash scripts/build-native-bridge.sh
@@ -15,8 +19,14 @@ export DEVECO_DIR="${DEVECO_STUDIO_HOME:-/Applications/DevEco-Studio.app/Content
 export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-$DEVECO_DIR/sdk}"
 export JAVA_HOME="${JAVA_HOME:-$DEVECO_DIR/jbr/Contents/Home}"
 export PATH="$DEVECO_DIR/tools/node/bin:$DEVECO_DIR/tools/ohpm/bin:$PATH"
-ohpm install
-"$DEVECO_DIR/tools/hvigor/bin/hvigorw" assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
+if [[ "$OSTYPE" == cygwin* || "$OSTYPE" == msys* ]]; then
+  "$DEVECO_DIR/tools/ohpm/bin/ohpm.bat" install
+  HVIGOR="$DEVECO_DIR/tools/hvigor/bin/hvigorw.bat"
+else
+  ohpm install
+  HVIGOR="$DEVECO_DIR/tools/hvigor/bin/hvigorw"
+fi
+"$HVIGOR" assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
 HAP="$ROOT/entry/build/default/outputs/default/entry-default-signed.hap"
 if [ ! -f "$HAP" ]; then
   HAP="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
@@ -28,7 +38,7 @@ if [ -f "entry/libs/$ABI/libconcord.so" ]; then
   BIN="$DEVECO_SDK_HOME/default/openharmony/native/llvm/bin"
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
-  for name in libconcord.so libconcordbridge.so libconcord_tsnet.so; do
+  for name in libconcord.so libconcordbridge.so; do
     unzip -p "$HAP" "libs/$ABI/$name" > "$TMP/$name"
     if ! cmp -s "entry/libs/$ABI/$name" "$TMP/$name"; then
       "$BIN/llvm-strip" --strip-all -o "$TMP/stripped" "entry/libs/$ABI/$name"
@@ -38,20 +48,7 @@ if [ -f "entry/libs/$ABI/libconcord.so" ]; then
       fi
     fi
   done
-  LC_ALL=C grep -aFq 'closed datagram stream drain expired' "$TMP/libconcord.so"
-  if [ -f "entry/libs/$ABI/libconcord_tsnet.so" ]; then
-    LC_ALL=C grep -aFq 'concord: getifaddrs' "$TMP/libconcord_tsnet.so" ||
-      { echo "!! packaged tsnet lacks the OHOS interface getter fix" >&2; exit 1; }
-  fi
-  dynamic="$("$BIN/llvm-readelf" -d "$TMP/libconcordbridge.so")"
-  preload=0
-  if grep -q '(NEEDED).*\[libconcord_tsnet.so\]' <<< "$dynamic"; then
-    preload=1
-  fi
-  if [ "$preload" != "${FLCLASH_TSNET_PRELOAD:-0}" ]; then
-    echo "!! packaged bridge has unexpected tsnet dependency (preload=$preload)" >&2
-    exit 1
-  fi
+  LC_ALL=C grep -aFq 'flclash_profile_free' "$TMP/libconcord.so"
 fi
 echo ">> HAP: $HAP"
 ls -l "$HAP"

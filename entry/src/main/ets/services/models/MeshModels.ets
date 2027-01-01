@@ -272,7 +272,6 @@ export class TailscaleSettings {
     out['enable'] = true;
     out['accept-routes'] = this.acceptRoutes;
     out['ephemeral'] = this.ephemeral;
-    out['exit-node-allow-lan-access'] = this.exitNodeAllowLanAccess;
     if (this.hostname !== '') {
       out['hostname'] = this.hostname;
     }

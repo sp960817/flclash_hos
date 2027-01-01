@@ -352,6 +352,12 @@ export class MitmState extends FeatureState {
   }
 
   /** Options: 'skipVerify' | 'blockQuic' | 'h2' | 'decryptUntrusted' | 'capture'. */
+  async setCaptureEntries(limit: number): Promise<boolean> {
+    const next = cloneMitmPrefs(this.prefs);
+    next.captureEntries = limit;
+    return await this.commit(next);
+  }
+
   async setOption(option: string, value: boolean): Promise<boolean> {
     const next: MitmPrefs = cloneMitmPrefs(this.prefs);
     if (option === 'skipVerify') {

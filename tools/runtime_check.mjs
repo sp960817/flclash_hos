@@ -401,14 +401,14 @@ assert.equal(released, 1);
   const t = { rxPackets: 22, rxDropped: 1, txErrors: 0, tcpActive: 1, udpReplies: 10 };
   owner.core = {
     isConnected: () => true, watchEngineState: async () => true,
-    request: async (method, params) => calls.push([method, params.interfaceChanged]),
+    request: async (method, params) => calls.push([method, params?.interfaceChanged]),
     stats: async view => { assert.equal(view, 'detail'); return { tun: t }; },
     resetNetwork: async () => calls.push(['resolver'])
   };
   env.native = { protectFailures: timeouts => timeouts ? 1 : 3, fdSample: () => [] };
   env.systemDateTime = { TimeType: { STARTUP: 0, ACTIVE: 1 }, getUptime: type => 100000 + (type ? 0 : sleep) };
   env.commonEventManager = {
-    Support: { COMMON_EVENT_SCREEN_ON: 'on' },
+    Support: { COMMON_EVENT_SCREEN_ON: 'on', COMMON_EVENT_SCREEN_OFF: 'off' },
     createSubscriberSync: opts => opts,
     subscribe: (_, cb) => { screenOn = cb; }, unsubscribe: () => screenOff++
   };
@@ -437,6 +437,8 @@ assert.equal(released, 1);
   await tick();
   assert.deepEqual(intervalMs(), [300000]);
   assert.ok(journal.some(([event, values]) => event === 'tunSample' && values.join() === '22,1,0,1,10'));
+  screenOn(null, {event:'off'});
+  assert.deepEqual(calls.pop(), ['network.closeIdle', undefined]);
   sleep = 80000;
   screenOn();
   assert.equal(await fireTimerByMs(300), true);

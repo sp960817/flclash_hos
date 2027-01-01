@@ -597,6 +597,7 @@ export class CustomDialerDef {
 }
 
 export class CustomProfileDraft {
+  dns: Record<string, Object> = {};
   parseError: boolean = false;
   extraYaml: string[] = [];
   id: string = '';
@@ -610,6 +611,7 @@ export class CustomProfileDraft {
 
   clone(): CustomProfileDraft {
     const d: CustomProfileDraft = new CustomProfileDraft();
+    d.dns = JSON.parse(JSON.stringify(this.dns)) as Record<string, Object>;
     d.parseError = this.parseError;
     d.extraYaml = this.extraYaml.slice();
     d.id = this.id;

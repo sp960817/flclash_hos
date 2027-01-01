@@ -3,12 +3,8 @@
  *
  *  - HTTP subscription download with `subscription-userinfo` + `content-disposition` parsing
  *  - file picker (DocumentViewPicker), QR scan (ScanKit), clipboard
- *  - concord RPCs: config.apply source.compose (Recipe), profile.preview, profile.inspect,
- *    config.validate, convert.subscription / encodeLinks / decodeLinks, ruleSet.dump /
- *    inspect / compile, geo.update, provider.sideLoad / list / update
- *
- * Everything goes through `ConcordCore.get().request(...)` (ARCHITECTURE §6.1) or the
- * typed helpers WS0 exposed on ConcordCore; no WS0-owned file is edited.
+ *  - local Rust worker for preview, inspection, age and subscription conversion
+ *  - Concord RPCs for validation, links, providers, rules and GEO updates
  */
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
@@ -213,11 +209,11 @@ export class PickedFile {
 
 /** DocumentViewPicker profile file import (FlClash `addProfileFormFile`). */
 export async function pickProfileFile(context: common.Context): Promise<PickedFile | null> {
-  return await pickAnyTextFile(context, ['Clash profiles|.yaml,.yml,.txt,.conf,.json']);
+  return await pickAnyTextFile(context, ['Clash profiles|.yaml,.yml,.txt,.conf,.json'], true);
 }
 
 /** DocumentViewPicker with custom suffix filters → file name + UTF-8 text. */
-export async function pickAnyTextFile(context: common.Context, filters: string[]): Promise<PickedFile | null> {
+export async function pickAnyTextFile(context: common.Context, filters: string[], reportReadError: boolean = false): Promise<PickedFile | null> {
   try {
     const options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
@@ -234,6 +230,9 @@ export async function pickAnyTextFile(context: common.Context, filters: string[]
       const size: number = fs.statSync(file.fd).size;
       const buffer: ArrayBuffer = new ArrayBuffer(size);
       const read: number = fs.readSync(file.fd, buffer);
+      if (read !== size) {
+        throw new Error('Incomplete file read');
+      }
       const bytes: Uint8Array = new Uint8Array(buffer, 0, read);
       content = util.TextDecoder.create('utf-8').decodeToString(bytes);
     } finally {
@@ -244,6 +243,9 @@ export async function pickAnyTextFile(context: common.Context, filters: string[]
     picked.content = content;
     return picked;
   } catch (err) {
+    if (reportReadError) {
+      throw new Error(errorText(err));
+    }
     return null;
   }
 }
@@ -331,20 +333,20 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 
 // ---- concord RPCs -----------------------------------------------------------
 
-/** `profile.preview {compose: Recipe, sections?, document?}` → ProfilePreview. */
+/** Preview a composed document without changing the running profile. */
 export async function previewProfile(recipe: Recipe, document: boolean = false): Promise<ProfilePreview | null> {
   const params = new Params().set('compose', recipe.toJson());
   if (document) {
     params.set('document', true);
   }
-  const result = await ConcordCore.get().request('profile.preview', params.build(), 30000);
+  const result = await ConcordCore.get().localProfile(params.build());
   return ProfilePreview.parse(result);
 }
 
-/** `profile.inspect {profile:{path}}` → ProfileInspect. */
+/** Inspect the local source document. */
 export async function inspectProfile(path: string): Promise<ProfileInspect | null> {
   const ref: RpcParams = new Params().set('path', path).build();
-  const result = await ConcordCore.get().request('profile.inspect', new Params().set('profile', ref).build());
+  const result = await ConcordCore.get().localProfile(ref);
   return ProfileInspect.parse(result);
 }
 
@@ -363,7 +365,7 @@ export function isAgeArmored(text: string): boolean {
 }
 
 /**
- * `config.decrypt {profile:{path}, key, output:{inline:true}}` → plaintext.
+ * Local age decryption returns plaintext to the profile importer.
  * Throws when the core rejects the key or the file is not a valid age message.
  */
 export async function decryptProfileText(path: string, key: string): Promise<string> {
@@ -398,10 +400,9 @@ export async function saveTextFile(context: common.Context, fileName: string, te
   }
 }
 
-/** `convert.subscription {profile:{path}}` → proxies (flattened raw JSON objects). */
+/** Decode subscription links locally into raw proxy definitions. */
 export async function convertSubscription(path: string): Promise<Object[]> {
-  const ref: RpcParams = new Params().set('path', path).build();
-  const result = await ConcordCore.get().request('convert.subscription', new Params().set('profile', ref).build(), 30000);
+  const result = await ConcordCore.get().localProfile(new Params().set('path', path).set('links', true).build());
   const rec = asRecord(result);
   if (rec === null) {
     return [];
@@ -462,7 +463,20 @@ export async function encodeLinks(proxies: Object[]): Promise<string[]> {
 }
 
 /** `convert.decodeLinks {lines}` (param is `lines`, not `links`) → one proxy list per line. */
-export async function decodeLinks(lines: string[]): Promise<Object[][]> {
+export async function decodeLinks(lines: string[], filesDir: string = ''): Promise<Object[][]> {
+  if (filesDir !== '' && !ConcordCore.get().isConnected()) {
+    const temp = filesDir + '/' + util.generateRandomUUID(false) + '.links';
+    try {
+      if (!writeProfileFile(temp, lines.join('\n'))) {
+        throw new Error('Failed to stage share links');
+      }
+      return [await convertSubscription(temp)];
+    } finally {
+      try {
+        fs.unlinkSync(temp);
+      } catch (err) {}
+    }
+  }
   const result = await ConcordCore.get().request('convert.decodeLinks', new Params().set('lines', lines).build(), 30000);
   const rec = asRecord(result);
   if (rec === null) {
@@ -499,15 +513,6 @@ export async function ruleSetInspect(name: string, url: string = ''): Promise<Ru
   return RuleSetInfo.parse(result);
 }
 
-/** `ruleSet.compile {name, url?}` → {behavior, format}. */
-export async function ruleSetCompile(name: string, url: string = ''): Promise<RuleSetInfo | null> {
-  const params = new Params().set('name', name);
-  if (url !== '') {
-    params.set('url', url);
-  }
-  const result = await ConcordCore.get().request('ruleSet.compile', params.build(), 60000);
-  return RuleSetInfo.parse(result);
-}
 
 /** `geo.update {type}` — types the core accepts: MMDB, ASN, GEOSITE. */
 export async function geoUpdate(kind: string): Promise<void> {
@@ -521,13 +526,13 @@ export async function providerList(): Promise<ProviderInfo[]> {
 }
 
 /** `provider.update {name}`. */
-export async function providerUpdate(name: string): Promise<void> {
-  await ConcordCore.get().request('provider.update', new Params().set('name', name).build(), 120000);
+export async function providerUpdate(name: string, type: string): Promise<void> {
+  await ConcordCore.get().request('provider.update', new Params().set('type', type).set('name', name).build(), 120000);
 }
 
 /** `provider.sideLoad {name, data}` — replace a provider's content with pasted text. */
-export async function providerSideLoad(name: string, data: string): Promise<void> {
-  await ConcordCore.get().request('provider.sideLoad', new Params().set('name', name).set('data', data).build(), 60000);
+export async function providerSideLoad(name: string, data: string, type: string): Promise<void> {
+  await ConcordCore.get().request('provider.sideLoad', new Params().set('type', type).set('name', name).set('data', data).build(), 60000);
 }
 
 // ---- Recipe apply (P15 / F11) ----------------------------------------------
@@ -583,8 +588,7 @@ export function profileApplyPending(): boolean {
 }
 
 /**
- * Applies a profile through `config.apply { source: { compose: { compose: Recipe, selection,
- * options, tailscaleInbound } } }` (FlClash v0.9.7 always applies via Recipe).
+ * Make the effective profile locally and apply it through source.whole.
  */
 export async function applyProfileWithRecipe(profile: ProfileItem, options: RecipeOptions,
   selection: Record<string, Object>): Promise<ApplyResult> {

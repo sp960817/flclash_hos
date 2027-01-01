@@ -288,12 +288,17 @@ export struct ProvidersPanel {
     this.message = '';
     this.info = '';
     try {
-      await ProxyApi.get().healthCheckProvider(this.detailName);
+      const nodes = this.ps.nodesOfProvider(this.detailName);
+      for (const node of nodes) {
+        if (!node.unavailable) {
+          await this.ps.testNode(node.name);
+        }
+      }
       await this.ps.refreshStates();
       await this.reloadDetail();
       this.info = Strings.t(K.done);
     } catch (err) {
-      this.message = rpcErrorMessage(err, 'provider.healthCheck failed');
+      this.message = rpcErrorMessage(err, 'delay.test failed');
     }
     this.busy = '';
   }

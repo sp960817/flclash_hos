@@ -1,3 +1,4 @@
+import { fetchSubscription } from '../../services/ProfileApi';
 /**
  * MITM module editor (WS7) — FlClash `features/mitm/module_editor.dart` +
  * `views/config/mitm_module_detail.dart` in a simpler form: one multiline
@@ -53,6 +54,31 @@ export struct MitmModuleEditorView {
 
   @State name: string = '';
   @State text: string = '';
+  @State moduleUrl: string = '';
+  @State remoteText: string = '';
+
+  private async previewLink(): Promise<void> {
+    const url = this.moduleUrl.trim();
+    if (!/^https?:\/\//i.test(url) || this.busy) {
+      return;
+    }
+    this.busy = true;
+    this.remoteText = '';
+    try {
+      const response = await fetchSubscription(url);
+      if (url !== this.moduleUrl.trim()) {
+        return;
+      }
+      if (response.ok) {
+        this.remoteText = response.content;
+        this.setNote('', false);
+      } else {
+        this.setNote(response.error, true);
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
   @State existing: boolean = false;
   @State loaded: boolean = false;
   @State busy: boolean = false;
@@ -282,6 +308,26 @@ export struct MitmModuleEditorView {
         this.headerRow()
 
         if (!this.existing) {
+          Row({ space: 8 }) {
+            TextInput({ text: this.moduleUrl, placeholder: 'https://…/module' })
+              .layoutWeight(1).onChange((url: string) => {
+                this.moduleUrl = url;
+                this.remoteText = '';
+              })
+            Button(Strings.current() === 'zh' ? '预览' : 'Preview').enabled(!this.busy)
+              .onClick(() => { this.previewLink(); })
+          }.padding({ left: 14, right: 14 })
+          if (this.remoteText !== '') {
+            TextArea({ text: this.remoteText }).height(140).enableKeyboardOnFocus(false)
+              .onChange((value: string) => { this.remoteText = value; })
+            Button(Strings.current() === 'zh' ? '替换编辑器内容' : 'Replace editor text')
+              .onClick(() => {
+                this.text = this.remoteText;
+                this.remoteText = '';
+                this.parsed = false;
+                this.validate();
+              })
+          }
           Row({ space: 8 }) {
             TextInput({ text: this.name, placeholder: Strings.t(K.nameKey) })
               .fontSize(this.theme.scaled(14))

@@ -5,7 +5,7 @@
  * extension point; this file never edits ConcordCore.ets). Rejections are
  * `RpcError` — branch on `err.kind`.
  *
- * Mapped RPCs (concord pin 75f4014 schema/api.json):
+ * Mapped RPCs (concord pin c6d556a schema/api.json):
  *   config.general   → GeneralState
  *   config.patch     → ChangeSeq {seq}   (ConfigPatchParams: 21 optional fields)
  *   config.validate  → ConfigValidateResult {issues: Issue[]}

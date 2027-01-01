@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Validate the pinned Concord checkout and leave only the reviewed patches
-# applied. Shared by scripts/build-concord-ohos.sh and build-tsnet-ohos.sh.
+# applied. Used by scripts/build-concord-ohos.sh.
 prepare_concord_patches() {
   local root="$1" core="$2" pin="$3"
   local patches=("$root"/core/patches/*.patch)

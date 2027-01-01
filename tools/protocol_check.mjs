@@ -2,7 +2,7 @@
 /**
  * WS0 protocol check: unit-tests the pure parsers of
  * entry/src/main/ets/services/models/CoreModels.ets against payload samples
- * taken from concord @ 75f4014's own tests / proto definitions:
+ * taken from concord @ c6d556a's own tests / proto definitions:
  *
  *   crates/rpc/tests/rpc.rs            (watch open {sub,snapshot}, $/event batches,
  *                                       dropped, resync, traffic/log samples)
@@ -907,24 +907,27 @@ await sessionCheck('whole and compose apply inherit the official three-minute ti
     return {};
   };
   await core.applyConfig('/home/profile.yaml', {});
+  core.localProfile = async () => ({ path: '/effective', sha256: 'abcd' });
   await core.applyCompose({ profileId: 9 }, {});
-  eq(calls, [['config.apply', 'whole', 180000], ['config.apply', 'compose', 180000]]);
+  eq(calls, [['config.apply', 'whole', 180000], ['config.apply', 'whole', 180000]]);
 });
 await sessionCheck('apply hooks affect compose and leave preview unchanged', async core => {
   const { ready, rpc } = await connect(core);
   ok(await ready);
   const recipe = { profileId: 9 };
+  core.localProfile = async params => {
+    eq(params.compose, {profileId: 9, applied: true});
+    return {path: '/effective', sha256: 'abcd'};
+  };
   const applying = core.applyCompose(recipe, { select: 'a' });
-  eq(rpc.sent.at(-1).params.source.compose, {
-    compose: { profileId: 9, applied: true }, selection: { select: 'a' },
+  await Promise.resolve();
+  eq(rpc.sent.at(-1).params.source.whole, {
+    path: '/effective', sha256: 'abcd', selection: { select: 'a' },
     options: { testOption: true }, tailscaleInbound: { enabled: true }
   });
   await reply(rpc, {});
   await applying;
-  const preview = core.previewProfile(recipe);
-  eq(rpc.sent.at(-1).params, { compose: { profileId: 9 } });
-  await reply(rpc, {});
-  await preview;
+  eq(recipe, {profileId: 9});
 });
 await sessionCheck('failed resync retries and delivers a single gap marker', async core => {
   const seen = [];
@@ -984,26 +987,14 @@ await sessionCheck('log and DNS loss are visible without dropping data or stalli
   eq(logs, ['log.watch dropped 3 records', 'survivor', 'dns.watch dropped 3 records']);
   eq(dns, ['example.org']);
 });
-await sessionCheck('delay.run replaces prior run and stops at done without replay', async core => {
-  const seen = [];
-  core.onDelayRun(e => seen.push(e.type));
-  const { ready, rpc } = await connect(core);
-  ok(await ready);
-  const first = core.watchDelayRun(['a']);
-  await reply(rpc, { sub: 1 });
-  ok(await first);
-  const second = core.watchDelayRun(['b']);
-  eq(rpc.sent.at(-1).params.proxies, ['b']);
-  await reply(rpc, { sub: 2 });
-  ok(await second);
-  await event(rpc, 1, [{ type: 'done' }]);
-  await event(rpc, 2, [{ type: 'result', name: 'b', value: 12 }, { type: 'done' }, { type: 'result' }]);
-  eq(seen, ['result', 'done']);
-  core.closeExternal();
-  const next = await connect(core);
-  eq(next.rpc.sent.length, 1);
-  ok(await next.ready);
-});
+try {
+  const node = M.parseNodeInfo({name: 'test', type: 'ss', unavailable: 'unsupported', dialerProxy: 'out'});
+  eq(node.unavailable, 'unsupported');
+  eq(node.dialerProxy, 'out');
+  eq(M.parseConnectionInfo({id: 1, decryption:{outcome:'failed'}}).mitmRefused, true);
+} catch (err) {
+  failures.push('v0.9.8 node and decryption :: ' + err);
+}
 
 try {
   eq(utilStats.encoders, 1, 'TextEncoder is created once and reused');

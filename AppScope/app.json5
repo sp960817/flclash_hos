@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.flclash.harmony",
     "vendor": "flclash",
-    "versionCode": 9070000,
-    "versionName": "0.9.7",
+    "versionCode": 9080002,
+    "versionName": "0.9.8-pre.1+2",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

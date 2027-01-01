@@ -1,7 +1,7 @@
 /**
  * MITM DTOs + pure parsers (WS7).
  *
- * Mirrors concord @ 75f4014 schema/api.json `$defs/Mitm*` (wire field names are
+ * Mirrors concord @ c6d556a schema/api.json `$defs/Mitm*` (wire field names are
  * exactly what the schema lists: camelCase for module views/statuses,
  * kebab-case for the capture DTOs like `request-size`, `status-class`,
  * `not-before`). PURE: no HarmonyOS imports, no globals.
@@ -47,6 +47,7 @@ export class MitmModuleSpec {
 export class MitmPrefs {
   enable: boolean = false;
   capture: boolean = true;
+  captureEntries: number = 2000;
   hostname: string[] = [];
   skipServerCertVerify: boolean = false;
   autoQuicBlock: boolean = true;
@@ -63,6 +64,7 @@ export function parseMitmPrefs(value: Object | null): MitmPrefs {
   }
   prefs.enable = recBool(rec, 'enable', false);
   prefs.capture = recBool(rec, 'capture', true);
+  prefs.captureEntries = recNum(rec, 'captureEntries', 2000);
   prefs.hostname = recStrArray(rec, 'hostname');
   prefs.skipServerCertVerify = recBool(rec, 'skipServerCertVerify', false);
   prefs.autoQuicBlock = recBool(rec, 'autoQuicBlock', true);
@@ -89,6 +91,7 @@ export function cloneMitmPrefs(prefs: MitmPrefs): MitmPrefs {
   const out: MitmPrefs = new MitmPrefs();
   out.enable = prefs.enable;
   out.capture = prefs.capture;
+  out.captureEntries = prefs.captureEntries;
   out.hostname = prefs.hostname.slice();
   out.skipServerCertVerify = prefs.skipServerCertVerify;
   out.autoQuicBlock = prefs.autoQuicBlock;

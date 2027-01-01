@@ -2,7 +2,7 @@
 /**
  * WS4 proxy model check: unit-tests the pure parsers/helpers of
  * entry/src/main/ets/services/models/ProxyModels.ets against concord pin
- * 75f4014's `schema/api.json` shapes ($defs ProviderList / ProviderInfo /
+ * c6d556a's `schema/api.json` shapes ($defs ProviderList / ProviderInfo /
  * SubscriptionInfo / ProviderKind) and FlClash v0.9.7 defaults
  * (models/config.dart ProxiesStyleProps, lib/common/constant.dart
  * defaultDelayTestTimeout, lib/ui/delay_color.dart thresholds).
@@ -348,7 +348,7 @@ check('nested probes use effective URL, deduplicate, skip cycles and isolate res
 });
 const errors = await ProxyApi.get().updateProviders([{ name: 'bad' }, { name: 'good' }]);
 check('update all attempts every provider and reports individual failures', () => {
-  eq(calls.splice(0), [['provider.update', { name: 'bad' }], ['provider.update', { name: 'good' }]]);
+  eq(calls.splice(0), [['provider.update', { type: 'proxy', name: 'bad' }], ['provider.update', { type: 'proxy', name: 'good' }]]);
   eq(errors, ['bad: offline']);
 });
 state.style.hideTimeoutProxies = true;

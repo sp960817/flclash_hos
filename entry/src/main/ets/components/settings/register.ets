@@ -1,3 +1,4 @@
+import { LookupPage } from './LookupPage';
 /**
  * WS2 route registration — Settings & config pages.
  *
@@ -50,6 +51,11 @@ export function tunBody(arg: SubPageArg) {
 @Builder
 export function tunOverrideBody(arg: SubPageArg) {
   OverridePage({ section: 'tun', profileId: arg.param })
+}
+
+@Builder
+export function lookupBody(_arg: SubPageArg) {
+  LookupPage()
 }
 
 @Builder
@@ -113,6 +119,7 @@ export function registerWs2Pages(): void {
   Ws2Bodies.register('tun_override', K.overrideEntries, wrapBuilder(tunOverrideBody));
   // FlClash titles these pages with literal 'DNS' / 'NTP' / 'Hosts' (not l10n
   // keys); Strings.t returns an unknown key verbatim, so pass the literals.
+  Ws2Bodies.register('lookup', 'Lookup', wrapBuilder(lookupBody));
   Ws2Bodies.register('dns', 'DNS', wrapBuilder(dnsBody));
   Ws2Bodies.register('sniffer', K.sniffer, wrapBuilder(snifferBody));
   Ws2Bodies.register('ntp', 'NTP', wrapBuilder(ntpBody));
@@ -126,6 +133,7 @@ export function registerWs2Pages(): void {
   reg.registerRoute('general', K.general, wrapBuilder(ws2HostBuilder), $r('app.media.ic_settings'));
   reg.registerRoute('tun', K.tun, wrapBuilder(ws2HostBuilder), $r('app.media.ic_resources'));
   reg.registerRoute('tun_override', K.overrideEntries, wrapBuilder(ws2HostBuilder), $r('app.media.ic_resources'));
+  reg.registerRoute('lookup', 'Lookup', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
   reg.registerRoute('dns', 'DNS', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
   reg.registerRoute('sniffer', K.sniffer, wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));
   reg.registerRoute('ntp', 'NTP', wrapBuilder(ws2HostBuilder), $r('app.media.ic_requests'));

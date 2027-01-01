@@ -35,8 +35,8 @@ export class MeshApi {
   }
 
   /** mesh.login {network:"tailscale"} — start an interactive login (login link arrives via mesh.watch). */
-  static async login(): Promise<void> {
-    const params: RpcParams = new Params().set('network', MeshApi.NETWORK).build();
+  static async login(useKey: boolean): Promise<void> {
+    const params = new Params().set('network', MeshApi.NETWORK).set('by', useKey ? 'authKey' : 'link').build();
     await ConcordCore.get().request('mesh.login', params);
   }
 
@@ -44,15 +44,6 @@ export class MeshApi {
   static async logout(): Promise<void> {
     const params: RpcParams = new Params().set('network', MeshApi.NETWORK).build();
     await ConcordCore.get().request('mesh.logout', params);
-  }
-
-  /** mesh.setExitNode {network, exitNode} — exitNode: peer address/name, "auto:any", or "" for none. */
-  static async setExitNode(exitNode: string): Promise<void> {
-    const params: RpcParams = new Params()
-      .set('network', MeshApi.NETWORK)
-      .set('exitNode', exitNode)
-      .build();
-    await ConcordCore.get().request('mesh.setExitNode', params);
   }
 
   /** mesh.ping {network, addr, timeoutMs} -> MeshPingResult. */

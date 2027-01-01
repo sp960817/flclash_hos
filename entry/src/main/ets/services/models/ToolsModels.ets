@@ -5,7 +5,7 @@
  */
 
 /** App version shown on About / used for the semver comparison (AppScope/app.json5). */
-export const APP_VERSION: string = '0.9.7';
+export const APP_VERSION: string = '0.9.8-pre.1+2';
 export const APP_NAME: string = 'FlClash';
 /** FlClash upstream repository (common/constant.dart `repository`). */
 export const UPSTREAM_REPO: string = 'concord-net/FlClash';

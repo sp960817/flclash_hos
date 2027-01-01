@@ -1,5 +1,5 @@
 /**
- * High-level client for the Concord core (concord-net/concord @ 75f4014).
+ * High-level client for the Concord core (concord-net/concord @ c6d556a).
  *
  * Two ways to reach the *one* core:
  *  - In-process: the NAPI bridge (`libconcord.so`) starts the core in the
@@ -40,7 +40,6 @@ import {
   CreditLedger,
   DnsEntry,
   DelayResult,
-  DelayRunEvent,
   EngineStatus,
   GeneralState,
   LogEntry,
@@ -66,7 +65,6 @@ import {
   parseCoreEvent,
   parseCoreStats,
   parseDelayResult,
-  parseDelayRunEvent,
   parseDnsEntry,
   parseEngineStatus,
   parseGeneralState,
@@ -102,7 +100,7 @@ export class Params {
 export const PROTOCOL_MIN: number = 1;
 export const PROTOCOL_MAX: number = 1;
 export const CLIENT_NAME: string = 'FlClash-HarmonyOS';
-export const CLIENT_VERSION: string = '0.9.7';
+export const CLIENT_VERSION: string = '0.9.8-pre.1+2';
 /** Android API level reported to core.init (mirrors the old port's constant). */
 export const CLIENT_SDK_INT: number = 26;
 
@@ -117,11 +115,10 @@ export type DnsSink = (entry: DnsEntry) => void;
 export type RouteSink = (stamp: RouteStamp) => void;
 export type MeshSink = (status: MeshStatus) => void;
 export type EventsSink = (event: CoreEvent) => void;
-export type DelayRunSink = (event: DelayRunEvent) => void;
 
 /** Every stream the core session can hold (one active subscription per kind). */
 export type StreamKind =
-  'engineState' | 'traffic' | 'proxies' | 'connections' | 'connectionCounters' | 'logs' | 'dns' | 'route' | 'mesh' | 'events' | 'delayRun';
+  'engineState' | 'traffic' | 'proxies' | 'connections' | 'connectionCounters' | 'logs' | 'dns' | 'route' | 'mesh' | 'events';
 
 // RpcCoreApi.applyConfig inherits CoreClient's three-minute default.
 const CONFIG_APPLY_TIMEOUT_MS: number = 180000;
@@ -188,7 +185,6 @@ export class ConcordCore {
   private routeSinks: RouteSink[] = [];
   private meshSinks: MeshSink[] = [];
   private eventsSinks: EventsSink[] = [];
-  private delayRunSinks: DelayRunSink[] = [];
 
   private proxyState: ProxyGroups = emptyProxyGroups();
   private engineStatus: EngineStatus | null = null;
@@ -318,9 +314,6 @@ export class ConcordCore {
     this.eventsSinks.push(sink);
   }
 
-  onDelayRun(sink: DelayRunSink): void {
-    this.delayRunSinks.push(sink);
-  }
 
   /** Current reduced proxy.watch state (snapshot + deltas applied). */
   getProxyState(): ProxyGroups {
@@ -908,7 +901,7 @@ export class ConcordCore {
     const existing = this.watchDefs.get(kind);
     if (existing !== undefined && existing.active && (existing.sub >= 0 || existing.resyncing ||
       ((kind === 'connections' || kind === 'connectionCounters') && existing.requestId > 0)) && this.rpc.connected &&
-      kind !== 'delayRun' && JSON.stringify(existing.params) === JSON.stringify(params)) {
+      JSON.stringify(existing.params) === JSON.stringify(params)) {
       return existing.sub >= 0;
     }
     if (existing !== undefined) {
@@ -917,16 +910,10 @@ export class ConcordCore {
     const def = new WatchDef(kind, method, params, onSnapshot, onEvent);
     this.watchDefs.set(kind, def);
     if (!this.sessionReady || !this.rpc.connected) {
-      if (kind === 'delayRun') {
-        this.unwatch(kind);
-      }
       // Not connected yet: afterHandshake -> resubscribeAll opens it on connect.
       return false;
     }
     const opened = await this.openWatch(def);
-    if (!opened && kind === 'delayRun' && this.watchDefs.get(kind) === def) {
-      this.watchDefs.delete(kind);
-    }
     return opened;
   }
 
@@ -1023,7 +1010,6 @@ export class ConcordCore {
   private detachSubs(): void {
     this.sessionReady = false;
     this.bySub.clear();
-    this.watchDefs.delete('delayRun');
     this.proxyState = emptyProxyGroups();
     this.watchDefs.forEach((def: WatchDef) => {
       def.sub = -1;
@@ -1072,12 +1058,6 @@ export class ConcordCore {
       }
     }
     for (const item of batch.data) {
-      if (def.kind === 'delayRun') {
-        const event = asRecord(item);
-        if (event !== null && event['type'] === 'done') {
-          this.unwatch('delayRun');
-        }
-      }
       try {
         def.onEvent(item);
       } catch (err) {
@@ -1308,37 +1288,6 @@ export class ConcordCore {
       });
   }
 
-  /** Batch delay test stream (`delay.run`): results arrive on the `onDelayRun` sink; ends with `{type:'done'}`. */
-  async watchDelayRun(proxies: string[], url?: string, timeout?: number, concurrency?: number,
-    expected?: string): Promise<boolean> {
-    const p = new Params().set('proxies', proxies);
-    if (url !== undefined && url !== '') {
-      p.set('url', url);
-    }
-    if (timeout !== undefined) {
-      p.set('timeout', timeout);
-    }
-    if (concurrency !== undefined) {
-      p.set('concurrency', concurrency);
-    }
-    if (expected !== undefined && expected !== '') {
-      p.set('expected', expected);
-    }
-    return await this.subscribe('delayRun', 'delay.run', p.build(),
-      (snapshot: Object | null) => {
-        const ev = parseDelayRunEvent(snapshot);
-        if (ev !== null) {
-          this.emitDelayRun(ev);
-        }
-      },
-      (event: Object) => {
-        const ev = parseDelayRunEvent(event);
-        if (ev !== null) {
-          this.emitDelayRun(ev);
-        }
-      });
-  }
-
   private emitEngineStatus(status: EngineStatus): void {
     for (const sink of this.engineStatusSinks) {
       sink(status);
@@ -1393,17 +1342,12 @@ export class ConcordCore {
     }
   }
 
-  private emitDelayRun(event: DelayRunEvent): void {
-    for (const sink of this.delayRunSinks) {
-      sink(event);
-    }
-  }
 
   // ---- RPC API surface mirrored from FlClash v0.9.7 -----------------------
 
   async engineStart(): Promise<boolean> {
     try {
-      await this.rpc.call('engine.start');
+      await this.rpc.call('engine.start', new Params().build());
       return true;
     } catch (err) {
       return false;
@@ -1490,18 +1434,27 @@ export class ConcordCore {
     return await this.rpc.call('config.apply', new Params().set('source', source).build(), CONFIG_APPLY_TIMEOUT_MS);
   }
 
-  /**
-   * Applies a Recipe (`config.apply source.compose`, P15/WS3):
-   * {compose: {compose: <Recipe JSON>, selection, options, host?, tailscaleInbound?}}.
-   */
-  async applyCompose(recipe: RpcParams, selection: Record<string, Object>): Promise<Object | null> {
-    const compose: RpcParams = new Params()
-      .set('compose', RecipeHooks.forApply(recipe))
-      .set('selection', selection)
-      .set('options', RecipeHooks.applyOptions())
-      .set('tailscaleInbound', RecipeHooks.tailscaleInbound())
-      .build();
-    const source: RpcParams = new Params().set('compose', compose).build();
+  /** Profile work runs on the native worker pool, independent of the VPN session. */
+  async localProfile(params: RpcParams): Promise<RpcParams> {
+    const result: RpcParams = JSON.parse(await native.profile(JSON.stringify(params))) as RpcParams;
+    if (typeof result['error'] === 'string') {
+      throw new RpcError(result['error'] as string, 'rejected', 0, null);
+    }
+    return result;
+  }
+
+  async applyCompose(recipe: RpcParams, selection: Record<string, Object>, inbound: RpcParams | null = null,
+    mitm: RpcParams | null = null, capture: boolean | null = null): Promise<Object | null> {
+    const options = RecipeHooks.applyOptions();
+    if (capture !== null) {
+      options['mitmCapture'] = capture;
+    }
+    const file = await this.localProfile(new Params().set('compose', RecipeHooks.forApply(recipe, mitm))
+      .set('outputDir', this.filesDir).build());
+    const whole = new Params().set('path', file['path']).set('sha256', file['sha256'])
+      .set('selection', selection).set('options', options)
+      .set('tailscaleInbound', inbound ?? RecipeHooks.tailscaleInbound()).build();
+    const source = new Params().set('whole', whole).build();
     return await this.rpc.call('config.apply', new Params().set('source', source).build(), CONFIG_APPLY_TIMEOUT_MS);
   }
 
@@ -1531,22 +1484,7 @@ export class ConcordCore {
   }
 
   async decryptConfig(profilePath: string, key: string): Promise<Object | null> {
-    const profile: RpcParams = new Params().set('path', profilePath).build();
-    return await this.rpc.call('config.decrypt', new Params().set('profile', profile).set('key', key).build());
-  }
-
-  /** profile.preview {compose: <Recipe JSON>, document?} (P20; param is a Recipe, not a path). */
-  async previewProfile(compose: RpcParams, document: boolean = false): Promise<Object | null> {
-    const params = new Params().set('compose', compose);
-    if (document) {
-      params.set('document', true);
-    }
-    return await this.rpc.call('profile.preview', params.build());
-  }
-
-  /** profile.clearEffect {profileId: int64} — the profile id is a JSON number, not a string. */
-  async clearProfileEffect(profileId: number): Promise<void> {
-    await this.rpc.call('profile.clearEffect', new Params().set('profileId', profileId).build());
+    return await this.localProfile(new Params().set('path', profilePath).set('key', key).build());
   }
 
   /** proxy.select {group, proxy} → {changed, seq}. */

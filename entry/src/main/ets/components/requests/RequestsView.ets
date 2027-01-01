@@ -1,3 +1,4 @@
+import { ensureMitmState, MitmState } from '../../services/state/MitmState';
 /**
  * Requests — FlClash v0.9.7 views/connection/requests.dart on HarmonyOS.
  *
@@ -337,14 +338,16 @@ export struct RequestsView {
   }
 
   private dnsFailed(e: DnsEntry): boolean {
-    return e.error !== '' || (e.rcode !== '' && e.rcode.toUpperCase() !== 'NOERROR' && e.rcode !== '0');
+    return e.timedOut === true || e.error !== '' || (e.rcode !== '' && e.rcode.toUpperCase() !== 'NOERROR' && e.rcode !== '0');
   }
 
   private mitmRows(): MitmExchangeSummary[] {
     if (this.rev < 0) {
       return [];
     }
-    return this.state.mitmExchanges;
+    const status = this.state.mitmStatus;
+    return status === '' ? this.state.mitmExchanges :
+      this.state.mitmExchanges.filter((row: MitmExchangeSummary) => row.statusClass === status);
   }
 
   private mitmRowKey(ex: MitmExchangeSummary): string {
@@ -814,7 +817,7 @@ export struct RequestsView {
 
   private dnsSummary(e: DnsEntry): string {
     if (this.dnsFailed(e)) {
-      return e.error !== '' ? e.error : e.rcode;
+      return e.timedOut ? Strings.t(K.timeout) : e.error !== '' ? e.error : e.rcode;
     }
     if (e.answers.length > 0) {
       return e.answers.join(', ');
@@ -1585,9 +1588,33 @@ export struct RequestsView {
     })
   }
 
+  private captureState(_rev: number): MitmState {
+    return ensureMitmState();
+  }
+
+  private async editCapture(on: boolean, limit: number): Promise<void> {
+    const state = this.captureState(this.rev);
+    const ok = limit > 0 ? await state.setCaptureEntries(limit) : await state.setOption('capture', on);
+    if (!ok) {
+      this.getUIContext().showAlertDialog({ message: state.message || Strings.t(K.httpCapture) });
+    }
+    this.rev++;
+    this.state.refreshMitm();
+  }
+
   @Builder
   httpSegment() {
     Column() {
+      Row({ space: 8 }) {
+        Text(Strings.t(K.httpCapture)).layoutWeight(1).fontColor(this.theme.colors.onSurface)
+        Select([{ value: '500' }, { value: '1000' }, { value: '2000' }, { value: '5000' },
+          { value: '10000' }, { value: '20000' }])
+          .value(this.captureState(this.rev).prefs.captureEntries.toString())
+          .accessibilityText(Strings.current() === 'zh' ? '抓取条数上限' : 'Capture limit')
+          .onSelect((_index: number, value: string) => { this.editCapture(false, Number(value)); })
+        Toggle({ type: ToggleType.Switch, isOn: this.captureState(this.rev).prefs.capture })
+          .onChange((on: boolean) => { this.editCapture(on, 0); })
+      }.width('100%').padding({ left: 14, right: 14 }).enabled(this.captureState(this.rev).busy === '')
       Row({ space: 8 }) {
         Row() {
           SearchField({

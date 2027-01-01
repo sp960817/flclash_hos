@@ -387,7 +387,7 @@ export class BackupApi {
   }
 
   static davFilePath(cfg: DavConfig): string {
-    return '/' + DAV_ROOT + '/' + cfg.fileName.trim();
+    return '/' + DAV_ROOT + '/' + encodeURIComponent(cfg.fileName.trim());
   }
 
   /** Builds an archive, ensures the remote folder exists and PUTs the zip. */
@@ -402,7 +402,12 @@ export class BackupApi {
         return mk;
       }
       const bytes: ArrayBuffer = BackupApi.readBytes(zipPath);
-      return await client.put(BackupApi.davFilePath(cfg), bytes);
+      if (bytes.byteLength === 0) {
+        return OpResult.failure('Empty backup');
+      }
+      const snapshot = cfg.clone();
+      snapshot.fileName = cfg.fileName.trim().replace(/\.zip$/i, '') + '-' + Date.now().toString() + '.zip';
+      return await client.put(BackupApi.davFilePath(snapshot), bytes);
     } catch (err) {
       return OpResult.failure(BackupApi.errorText(err));
     } finally {
@@ -580,6 +585,30 @@ export class DavClient {
   /** GET bytes of path. */
   async getBytes(path: string): Promise<DavResponse> {
     return await this.send('GET', this.urlFor(path, false), null, {}, true);
+  }
+
+  async archives(): Promise<string[]> {
+    const res = await this.send('PROPFIND', this.urlFor(BackupApi.davRoot(), true), null,
+      { 'Depth': '1' }, false);
+    if (!this.accept(res, [200, 207])) {
+      throw new Error(res.error || 'PROPFIND ' + res.status.toString());
+    }
+    const href = /<(?:[\w.-]+:)?href\b[^>]*>([^<]+)<\//gi;
+    const names: string[] = [];
+    let match = href.exec(res.text);
+    while (match !== null) {
+      const raw = match[1].trim().split('/').pop() ?? '';
+      try {
+        const name = decodeURIComponent(raw.replace(/&amp;/g, '&'));
+        if (/^[^/\\]+\.zip$/i.test(name) && !names.includes(name)) {
+          names.push(name);
+        }
+      } catch (err) {
+        // Ignore individual invalid hrefs. Never follow server-provided URLs.
+      }
+      match = href.exec(res.text);
+    }
+    return names.sort().reverse();
   }
 
   /** PROPFIND depth 0 on path (207/200 when the resource exists). */

@@ -235,6 +235,9 @@ export class ProfilesState extends FeatureState {
               items[key] = json;
             }
           }
+          if (Array.isArray(parsed.globalRules)) {
+            this.globalRules = parsed.globalRules.filter((line: string) => typeof line === 'string');
+          }
           if (parsed.scripts !== undefined && Array.isArray(parsed.scripts)) {
             const rawScripts: ScriptEntryJson[] = parsed.scripts as ScriptEntryJson[];
             for (let i = 0; i < rawScripts.length; i++) {
@@ -318,6 +321,7 @@ export class ProfilesState extends FeatureState {
     for (let i = 0; i < this.scriptList.length; i++) {
       scripts.push(this.scriptList[i].toJson());
     }
+    payload.globalRules = this.globalRules;
     payload.scripts = scripts;
     const iconSets: IconSetJson[] = [];
     for (let i = 0; i < this.iconSetList.length; i++) {
@@ -450,7 +454,7 @@ export class ProfilesState extends FeatureState {
     options.trustInbounds = meta.trustInbounds;
     options.scriptPath = this.resolvedScriptPath(meta);
     options.providersPath = providerDirectory(this.store.filesDir, item.id);
-    options.addedRules = meta.addedRules.slice();
+    options.addedRules = meta.useGlobalRules ? this.globalRules.concat(meta.addedRules) : meta.addedRules.slice();
     return options;
   }
 
@@ -703,7 +707,7 @@ export class ProfilesState extends FeatureState {
     let lastError: string = '';
     if (shareLines.length > 0) {
       try {
-        const decoded: Object[][] = await decodeLinks(shareLines);
+        const decoded: Object[][] = await decodeLinks(shareLines, this.store.filesDir);
         const proxies: Object[] = [];
         for (const group of decoded) {
           for (const proxy of group) {
@@ -745,7 +749,14 @@ export class ProfilesState extends FeatureState {
 
   /** Imports from the document picker (file chosen by the user). */
   async importFromFile(context: common.Context): Promise<ImportOutcome> {
-    const picked: PickedFile | null = await pickProfileFile(context);
+    let picked: PickedFile | null = null;
+    try {
+      picked = await pickProfileFile(context);
+    } catch (err) {
+      const failure = new ImportOutcome();
+      failure.message = err instanceof Error ? err.message : 'Unable to read file';
+      return failure;
+    }
     if (picked === null) {
       const cancelled: ImportOutcome = new ImportOutcome();
       cancelled.message = 'cancelled';
@@ -882,10 +893,10 @@ export class ProfilesState extends FeatureState {
       }
       await prepareSubscription(temp, fetched.content, key);
       if (this.find(id) !== item || item.url !== url || item.updatedAt !== stamp ||
-        key !== meta.ageSecretKey.trim() || this.applying || !this.store.core.isConnected()) {
-        return this.fail('Profile changed, busy or core disconnected');
+        key !== meta.ageSecretKey.trim() || this.applying) {
+        return this.fail('Profile changed or busy');
       }
-      const active: boolean = this.store.selectedProfileId === id;
+      const active: boolean = this.store.selectedProfileId === id && this.store.core.isConnected();
       if (active) {
         this.applying = true;
         locked = true;
@@ -1049,6 +1060,15 @@ export class ProfilesState extends FeatureState {
   // ---- added rules + filters (edited via rule_form / filter_form) ----------
 
   /** Raw added-rule strings of a profile (copy; fed to the rule form via RuleDef.parse). */
+  globalRules: string[] = [];
+
+  updateGlobalRules(id: string, enabled: boolean, rules: string[]): void {
+    this.globalRules = rules.slice();
+    this.metaOf(id).useGlobalRules = enabled;
+    this.persist();
+    this.touch();
+  }
+
   addedRulesOf(id: string): string[] {
     this.tryLoad();
     return this.metaOf(id).addedRules.slice();
@@ -1110,15 +1130,6 @@ export class ProfilesState extends FeatureState {
     this.store.deleteProfile(id);
     this.metas.delete(id);
     this.selections[id] = {};
-    // Only legacy numeric IDs can be represented by profile.clearEffect (int64).
-    const numericId: number = Number(id);
-    if (Number.isSafeInteger(numericId) && numericId > 0 && numericId.toString() === id &&
-      this.store.core.isConnected()) {
-      this.store.core.clearProfileEffect(numericId).catch(() => {
-        this.message = 'Failed to clear profile effects';
-        this.touch();
-      });
-    }
     const idx: number = this.order.indexOf(id);
     if (idx >= 0) {
       this.order.splice(idx, 1);

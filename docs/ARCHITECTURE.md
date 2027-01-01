@@ -1,11 +1,7 @@
 # Architecture — FlClash for HarmonyOS NEXT
 
-> WS0 (core protocol rewrite + single-core session + feature hooks) updated sections 2–8.
-> INT1 merged WS0 + WS1 into main and unified the sub-page routing on `SubPageRegistry`
-> (§6.3). Shell/theme/i18n/UI kit (WS1) live in `components/Shell.ets`, `services/ThemeManager.ets`,
-> `services/Strings.ets` + `services/l10n/*`.
-> Everything here is compile-verified and protocol-checked against concord `75f4014`; no
-> device run yet (see §9).
+The native client targets FlClash v0.9.8-pre.1+2. See [migration notes](MIGRATION-0.9.8.md)
+for differences from the earlier WS0–WS9 audit and the official Flutter OHOS host.
 
 ## 1. Stack
 
@@ -14,9 +10,20 @@
 | UI | ArkTS / ArkUI (Stage model, API 26, phone), one `@Entry` page (`pages/Index.ets`) with section views |
 | State | `AppStore` singleton (observer pattern via `subscribe()`), persisted to `filesDir/{settings,profiles}.json`; later workstreams add their own containers via `registerFeature()` (§8) |
 | Core client | `ConcordCore` (+ `JsonRpc`) — JSON-RPC 2.0 over HarmonyOS `LocalSocket` (unix domain socket), TCPSocket fallback |
-| Core | Concord `concord-ohos` cdylib → `libconcord.so` (Rust, `aarch64-unknown-linux-ohos`, pin `75f4014f32e149732979cf167485820199263400`) |
+| Core | Concord `concord-ohos` cdylib → `libconcord.so` (Rust, `aarch64-unknown-linux-ohos`, pin `c6d556a108df6e2127832515b945c9c2cc086fa1`) |
 | Bridge | `libconcordbridge.so` — NAPI module (`entry/src/main/cpp/napi_init.cpp`) wrapping the C ABI of `bins/ohos` + `crates/ffi` |
 | VPN | `FlClashVpnExtension` (`VpnExtensionAbility`, type `vpn`) using `@ohos.net.vpnExtension` |
+
+### Local profile worker
+
+`native.profile` queues N-API work on a background thread. The patch in
+`core/patches/profile-host.patch` links the pinned concord-compose and concord-config crates
+into concord-ohos. An import or preview reads the source without starting the engine.
+Normal application, Mesh and MITM call `ConcordCore.applyCompose`. The worker composes
+the recipe, writes a temporary file in the app sandbox, renames it to
+`flclash-effective.yaml`, and returns its path and SHA-256. The engine checks the digest
+when loading the whole file. The local recipe and decryption key stay off the RPC connection.
+The Tailscale implementation is built into Rust. No Go sidecar is packaged.
 
 ## 2. Single-core session wiring (WS0)
 
@@ -114,7 +121,7 @@ Concord's stream protocol (`crates/rpc/src/session.rs`, `pump.rs`, `envelope.rs`
 | cancel | client notification `$/cancel {"id": <watch request id>}` |
 
 `ConcordCore` keeps a subscription registry: `WatchDef` per `StreamKind`
-(`engineState | traffic | proxies | connections | logs | dns | route | mesh | events | delayRun`)
+(`engineState | traffic | proxies | connections | logs | dns | route | mesh | events`)
 with `sub id → WatchDef` (`bySub`). One active subscription per kind; re-subscribing replaces and
 `$/cancel`s the old one. On disconnect (`onDisconnect`) sub ids are detached but the definitions
 stay, and `afterHandshake → resubscribeAll()` re-opens them on the next session (external connect
@@ -135,7 +142,6 @@ Typed sinks (register with `onEngineStatus`, `onTraffic`, `onProxies`, `onConnec
 | `route.watch` | `RouteStamp` | same | `RouteSink` |
 | `mesh.watch {network}` | `MeshStatus` | same | `MeshSink` |
 | `events.watch {delays, state}` | — | `CoreEvent` | `EventsSink` |
-| `delay.run {proxies, url?, timeout?, concurrency?, expected?}` | — | `DelayRunEvent` (`result` … `done`) | `DelayRunSink` |
 
 `ConnectionDelta` apply order is the contract from `live.rs`: `opened` (a repeat replaces) →
 `counters`/`ended` → `closed` removes. `ConcordCore.snapshot(method, params?)` opens a watch just
@@ -154,8 +160,8 @@ legacy UI row types (`ConnectionItem`, `LogItem.message`, `ProxyGroup`, `RuleIte
 them.
 
 RPC surface on `ConcordCore`: `engineStart/Stop/State`, `capabilities`, `lastWarnings`, `stats`,
-`general`, `applyConfig`, `applyCompose` (`config.apply source.compose`), `tunStart`, `tunStop`,
-`patchConfig`, `decryptConfig`, `previewProfile(compose)`, `clearProfileEffect`, `selectProxy`,
+`general`, `applyConfig`, `applyCompose` (`config.apply source.whole`), `tunStart`, `tunStop`,
+`patchConfig`, `decryptConfig`, `localProfile`, `selectProxy`,
 `proxyDefinition`, `proxyGroups`, `proxyStates`, `delayTest`, `listRuleEntries/listRules`,
 `closeConnections/closeAllConnections`, `clearDnsCache`, `resetNetwork`, `geoUpdate`,
 `providerList/providerUpdate`, `decodeLinks(lines)`, `watchProxies/watchConnections/watchLogs/

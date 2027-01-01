@@ -31,15 +31,18 @@ let login = async () => {};
 let watches = 0, cancels = 0;
 const calls = [];
 const core = {
+  applyCompose: async (r, selection, inbound) => {
+    calls.push({compose: mock.RecipeHooks.forApply(r), selection, tailscaleInbound: inbound});
+    return apply();
+  },
   onMesh: sink => { emit = sink; }, isConnected: () => true,
   watchMesh: network => { assert.equal(network, 'tailscale'); watches++; return watch(); },
   unwatch: kind => { assert.equal(kind, 'mesh'); cancels++; },
   request: async (method, params) => {
     if (method === 'mesh.status') return query();
-    if (method === 'mesh.login') return login();
-    assert.equal(method, 'config.apply');
-    calls.push(params.source.compose);
-    return apply();
+    assert.equal(method, 'mesh.login');
+    assert.equal(params.by, 'authKey');
+    return login();
   }
 };
 const mock = {
@@ -73,7 +76,7 @@ assert.equal(calls[0].compose['exit-node'], 'peer');
 assert.deepEqual(calls[0].tailscaleInbound, { tcp: [80], udp: [] });
 assert.equal(mesh.status.state, 'needsLogin');
 for (const patch of [{ hostname: 'other' }, { ephemeral: true }, { controlUrl: 'https://test.invalid' },
-  { authKey: key + '2' }, { acceptRoutes: true }, { exitNodeAllowLanAccess: true }, { inboundUdp: [53] }]) {
+  { authKey: key + '2' }, { acceptRoutes: true }, { inboundUdp: [53] }]) {
   const n = calls.length;
   await edit(patch);
   await edit(patch);

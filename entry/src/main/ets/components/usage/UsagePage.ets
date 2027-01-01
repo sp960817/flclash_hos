@@ -173,6 +173,9 @@ export struct UsagePage {
   private cachedRanks: UsageRank[] = [];
   private rankPeak: number = 1;
   @State selectedBar: number = -1;
+  @State wide: boolean = false;
+  @State sortColumn: number = 3;
+  @State ascending: boolean = false;
   @State showAll: boolean = false;
   private store: AppStore = AppStore.get();
   private usage: UsageState = UsageState.ensure();
@@ -292,9 +295,9 @@ export struct UsagePage {
     const r: UsageRange = this.range();
     const dim: UsageDimension = this.dimension as UsageDimension;
     const key = this.revision.toString() + ':' + this.period + ':' + r.from().toString() + ':' +
-      dim + ':' + this.showAll.toString() + ':' + this.query;
+      dim + ':' + this.wide.toString() + ':' + this.showAll.toString() + ':' + this.query;
     if (this.rankKey !== key) {
-      this.cachedRanks = this.usage.ranking(dim, r.from(), r.to(), this.terms(), this.showAll ? 0 : 12);
+      this.cachedRanks = this.usage.ranking(dim, r.from(), r.to(), this.terms(), this.showAll || this.wide ? 0 : 12);
       this.rankPeak = this.largest(this.cachedRanks);
       this.rankKey = key;
     }
@@ -304,6 +307,42 @@ export struct UsagePage {
   private nameCount(): number {
     const r: UsageRange = this.range();
     return this.usage.nameCount(this.dimension as UsageDimension, r.from(), r.to());
+  }
+
+  private sortedRows(): UsageRank[] {
+    const column = this.sortColumn;
+    const sign = this.ascending ? 1 : -1;
+    return this.topRows().slice().sort((a: UsageRank, b: UsageRank) => {
+      const diff = column === 0 ? this.shownName(a.name).localeCompare(this.shownName(b.name)) :
+        column === 1 ? a.up - b.up : column === 2 ? a.down - b.down : a.total() - b.total();
+      return sign * diff || a.name.localeCompare(b.name);
+    });
+  }
+
+  @Builder
+  trafficTable() {
+    Row() {
+      ForEach(Strings.current() === 'zh' ? ['名称', '上传', '下载', '合计'] : ['Name', 'Upload', 'Download', 'Total'],
+        (label: string, i: number) => {
+          Button(label + (this.sortColumn === i ? (this.ascending ? ' ↑' : ' ↓') : ''))
+            .layoutWeight(i === 0 ? 2 : 1).fontSize(14).fontColor(this.theme.colors.primary)
+            .backgroundColor(Color.Transparent)
+            .onClick(() => {
+              this.ascending = this.sortColumn === i ? !this.ascending : i === 0;
+              this.sortColumn = i;
+            })
+        })
+    }.width('100%')
+    ForEach(this.sortedRows(), (rank: UsageRank) => {
+      Row() {
+        Text(this.shownName(rank.name)).layoutWeight(2).maxLines(2).fontColor(this.theme.colors.onSurface)
+        ForEach([rank.up, rank.down, rank.total()], (count: number) => {
+          Text(trafficText(count)).textAlign(TextAlign.Center).layoutWeight(1).fontSize(14)
+            .fontColor(this.theme.colors.onSurface)
+        }, (count: number, i: number) => i.toString() + ':' + count.toString())
+      }.width('100%').padding(12)
+      Divider().color(this.theme.colors.outlineVariant)
+    }, (rank: UsageRank) => JSON.stringify(rank))
   }
 
   private largest(rows: UsageRank[]): number {
@@ -810,12 +849,16 @@ export struct UsagePage {
             description: ''
           })
         } else {
+          if (this.wide) {
+            this.trafficTable()
+          } else {
           ForEach(this.topRows(), (row: UsageRank, index: number) => {
             this.rankRow(row, this.rankPeak)
           }, (row: UsageRank, index: number) => this.dimension + ':' + this.period + ':' +
             this.pageOffset.toString() + ':' + this.query + ':' + row.name + ':' +
             row.up.toString() + ':' + row.down.toString() + ':' + this.rankPeak.toString() + ':' + this.showAll.toString())
-          if (!this.showAll && this.terms().length === 0 && this.nameCount() > this.topRows().length) {
+          }
+          if (!this.wide && !this.showAll && this.terms().length === 0 && this.nameCount() > this.topRows().length) {
             Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5).margin({ left: 14, right: 14 })
             Button({ type: ButtonType.Normal }) {
               Row({ space: 8 }) {
@@ -847,6 +890,9 @@ export struct UsagePage {
           }
         }
       }
+      .onAreaChange((_old: Area, area: Area) => {
+        this.wide = Number(area.width) >= 620;
+      })
       .width('100%')
       .padding({ top: 2, bottom: 2 })
       .borderRadius(26)

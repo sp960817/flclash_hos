@@ -61,7 +61,7 @@ export struct ListRow {
       if (this.icon !== null) {
         Glyph({
           icon: this.icon,
-          iconSize: 22,
+          iconSize: 26,
           prefix: true,
           tone: this.tone,
           tint: this.leadingTint()

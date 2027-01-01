@@ -111,6 +111,7 @@ export class ProxiesState extends FeatureState {
   lastMessage: string = '';
 
   private nodeType: Map<string, string> = new Map<string, string>();
+  unavailable: Map<string, string> = new Map<string, string>();
   private nodeProvider: Map<string, string> = new Map<string, string>();
   /** Probe keys depend on group topology + defaultUrl, not delay results. */
   private probeCache: Map<string, Probe> = new Map<string, Probe>();
@@ -222,8 +223,12 @@ export class ProxiesState extends FeatureState {
     this.groups = visible;
     this.nodeType.clear();
     this.nodeProvider.clear();
+    this.unavailable.clear();
     for (const n of state.nodes) {
       this.nodeType.set(n.name, n.type);
+      if (n.unavailable) {
+        this.unavailable.set(n.name, n.unavailable);
+      }
       if (n.provider !== undefined && n.provider !== '') {
         this.nodeProvider.set(n.name, n.provider);
       }
@@ -433,7 +438,10 @@ export class ProxiesState extends FeatureState {
       if (q !== '' && n.name.toLowerCase().indexOf(q) < 0) {
         continue;
       }
-      if (!forTest && this.style.hideTimeoutProxies) {
+      if (forTest && this.unavailable.has(n.name)) {
+        continue;
+      }
+      if (!forTest && !this.unavailable.has(n.name) && this.style.hideTimeoutProxies) {
         const d: number | undefined = this.delays.get(this.probe(n.name, group.name).key);
         if (d !== undefined && d < 0) {
           continue;

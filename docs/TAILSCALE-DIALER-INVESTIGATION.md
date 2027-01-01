@@ -1,3 +1,5 @@
+> Historical record for v0.9.7. For v0.9.8-pre.1+2 and Concord `c6d556a`, see [migration notes](MIGRATION-0.9.8.md). Old pins, patches and device results below belong to the original audit.
+
 # Tailscale Direct front-proxy failure on HarmonyOS — investigation
 
 Status: root cause identified from code + device logs on **ACO-AL00** (HarmonyOS

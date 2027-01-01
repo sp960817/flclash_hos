@@ -6,6 +6,7 @@ export class ProxyCardSpec {
   key: string = '';
   name: string = '';
   nodeType: string = '';
+  unavailable: string = '';
   pinned: boolean = false;
   selected: boolean = false;
   delay: number = 0;
@@ -112,14 +113,15 @@ export class ProxyDisplayCache {
         const spec = new ProxyCardSpec();
         spec.name = node.name;
         spec.nodeType = node.type;
+        spec.unavailable = state.unavailable.get(node.name) ?? '';
         spec.pinned = info !== null && info.fixed === node.name;
         spec.selected = group.now === node.name;
         spec.delay = state.delayForKey(probeKey);
         spec.hasDelay = state.hasDelayForKey(probeKey);
         spec.testing = state.isTestingKey(probeKey);
-        spec.key = node.name + '\u0003' + node.type;
+        spec.key = node.name + '\u0003' + node.type + '\u0003' + spec.unavailable;
         row.cards.push(spec);
-        signature += spec.name + '\u0004' + spec.nodeType + '\u0004' +
+        signature += spec.unavailable + '\u0004' + spec.name + '\u0004' + spec.nodeType + '\u0004' +
           (spec.pinned ? '1' : '0') + (spec.selected ? '1' : '0') +
           (spec.hasDelay ? '1' : '0') + (spec.testing ? '1' : '0') +
           '\u0004' + spec.delay.toString() + '\u0005';

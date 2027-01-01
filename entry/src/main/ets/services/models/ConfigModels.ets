@@ -2,7 +2,7 @@
  * Config models + FlClash override key specs (WS2 Settings & config pages).
  *
  * Sources of truth:
- *  - concord pin 75f4014 `schema/api.json` → ConfigPatchParams (21 fields) and
+ *  - concord pin c6d556a `schema/api.json` → ConfigPatchParams (21 fields) and
  *    TunPatch (only enable / device / autoRoute are patchable).
  *  - FlClash v0.9.7 `lib/enum/enum.dart` (DnsOverrideKey / SnifferOverrideKey /
  *    NtpOverrideKey / TunOverrideKey / GeneralOverrideKey) and

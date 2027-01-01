@@ -1,3 +1,4 @@
+import { dnsServers, dnsExit, withExit, renameDns } from '../../services/ProfileDns';
 /**
  * Custom profile builder — port of FlClash v0.9.7 `views/profiles/custom/*`
  * (proxies, proxy groups, rules, providers, dialers) into one ArkUI page that
@@ -47,7 +48,7 @@ const PROXY_TYPES: string[] = ['ss', 'vmess', 'vless', 'trojan', 'socks5', 'http
 const PROVIDER_TYPES: string[] = ['http', 'file', 'inline'];
 const RULE_BEHAVIORS: string[] = ['classical', 'domain', 'ipcidr'];
 const RULE_FORMATS: string[] = ['yaml', 'text', 'mrs'];
-const STEP_KEYS: string[] = ['proxies', 'groups', 'rules', 'providers', 'dialers', 'preview'];
+const STEP_KEYS: string[] = ['proxies', 'groups', 'rules', 'providers', 'dns', 'dialers', 'preview'];
 
 @Component
 export struct CustomProfilePage {
@@ -162,6 +163,10 @@ export struct CustomProfilePage {
     const text: string = state.readProfileText(id);
     const parsed: CustomProfileDraft = text.trim() !== ''
       ? EditorApi.parseProfileYaml(text) : new CustomProfileDraft();
+    if (text.trim() === '') {
+      parsed.parseError = true;
+      this.message = Strings.current() === 'zh' ? '配置为空或无法读取' : 'Profile is empty or unreadable';
+    }
     parsed.id = id;
     parsed.name = item.name;
     return parsed;
@@ -176,6 +181,44 @@ export struct CustomProfilePage {
 
   private draftClone(): CustomProfileDraft {
     return this.draft.clone();
+  }
+
+  private reserved(name: string): boolean {
+    return ['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-IMG', 'REJECT-TINYGIF', 'PASS', 'COMPATIBLE', 'GLOBAL']
+      .includes(name.toUpperCase());
+  }
+
+  private renameExit(next: CustomProfileDraft, old: string, name: string): void {
+    if (old === name || old === '') {
+      return;
+    }
+    for (const group of next.groups) {
+      group.members = group.members.map((member: string) => member === old ? name : member);
+    }
+    for (const rule of next.rules) {
+      if (rule.target === old) {
+        rule.target = name;
+      }
+    }
+    for (const provider of next.proxyProviders.concat(next.ruleProviders)) {
+      if (provider.proxy === old) {
+        provider.proxy = name;
+      }
+    }
+    for (const proxy of next.proxies) {
+      if (proxy.getString('dialer-proxy') === old) {
+        proxy.set('dialer-proxy', name);
+      }
+    }
+    for (const dialer of next.dialers) {
+      if (dialer.proxy === old) {
+        dialer.proxy = name;
+      }
+      if (dialer.dialerProxy === old) {
+        dialer.dialerProxy = name;
+      }
+    }
+    renameDns(next.dns, old, name);
   }
 
   private proxyNames(skipIndex: number = -1): string[] {
@@ -390,7 +433,7 @@ export struct CustomProfilePage {
       this.formError = Strings.t(K.emptyTip, [Strings.t(K.nameKey)]);
       return;
     }
-    if (this.proxyNames(this.proxyIndex).indexOf(name) >= 0) {
+    if (this.reserved(name) || this.groupNames().includes(name) || this.proxyNames(this.proxyIndex).indexOf(name) >= 0) {
       this.formError = Strings.t(K.existsTip, [Strings.t(K.nameKey)]);
       return;
     }
@@ -418,6 +461,7 @@ export struct CustomProfilePage {
     const def: CustomProxyDef = this.buildProxyFromForm(this.proxyIndex);
     if (this.proxyIndex >= 0 && this.proxyIndex < next.proxies.length) {
       next.proxies[this.proxyIndex] = def;
+      this.renameExit(next, this.draft.proxies[this.proxyIndex].name(), name);
     } else {
       next.proxies.push(def);
     }
@@ -484,19 +528,25 @@ export struct CustomProfilePage {
         this.formError = 'No proxy recognised in those lines';
       } else {
         const next: CustomProfileDraft = this.draftClone();
-        for (let i = 0; i < defs.length; i++) {
-          const baseName: string = defs[i].name();
-          if (this.proxyNames().indexOf(baseName) >= 0) {
-            defs[i].set('name', baseName + '-' + (next.proxies.length + i + 1).toString());
+        const used = this.proxyNames().concat(this.groupNames());
+        for (const def of defs) {
+          const baseName = def.name().trim() || 'Proxy';
+          let name = baseName;
+          let suffix = 2;
+          while (this.reserved(name) || used.includes(name)) {
+            name = baseName + '-' + suffix.toString();
+            suffix++;
           }
-          next.proxies.push(defs[i]);
+          used.push(name);
+          def.set('name', name);
+          next.proxies.push(def);
         }
         this.setDraft(next);
         this.linkOpen = false;
         this.linkText = '';
       }
     } catch (err) {
-      this.formError = 'convert.decodeLinks unavailable (core not connected)';
+      this.formError = err instanceof Error ? err.message : 'Unable to decode share links';
     }
     this.busy = false;
   }
@@ -536,7 +586,7 @@ export struct CustomProfilePage {
       this.formError = Strings.t(K.emptyTip, [Strings.t(K.nameKey)]);
       return;
     }
-    if (this.groupNames(this.groupIndex).indexOf(name) >= 0) {
+    if (this.reserved(name) || this.proxyNames().includes(name) || this.groupNames(this.groupIndex).indexOf(name) >= 0) {
       this.formError = Strings.t(K.existsTip, [Strings.t(K.nameKey)]);
       return;
     }
@@ -559,6 +609,7 @@ export struct CustomProfilePage {
     g.interval = this.gInterval.trim() !== '' && isFinite(interval) && interval >= 0 ? Math.floor(interval) : 300;
     if (this.groupIndex >= 0 && this.groupIndex < next.groups.length) {
       next.groups[this.groupIndex] = g;
+      this.renameExit(next, this.draft.groups[this.groupIndex].name, name);
     } else {
       next.groups.push(g);
     }
@@ -742,6 +793,109 @@ export struct CustomProfilePage {
     }
     this.setDraft(next);
     this.dialerEditing = false;
+  }
+
+  @State dnsAddress: string = '';
+  @State dnsKind: string = 'nameserver';
+  @State dnsOutbound: string = '';
+  @State dnsIndex: number = -1;
+
+  private servers(kind: string): string[] {
+    if (kind === 'geosite:cn') {
+      const policy = this.draft.dns['nameserver-policy'] as Record<string, Object>;
+      return policy ? dnsServers(policy[kind]) : [];
+    }
+    return dnsServers(this.draft.dns[kind]);
+  }
+
+  private changeServer(index: number, server: string): void {
+    const next = this.draftClone();
+    const list = this.servers(this.dnsKind);
+    if (server === '') {
+      list.splice(index, 1);
+    } else if (index < 0) {
+      list.push(server);
+    } else {
+      list[index] = server;
+    }
+    if (this.dnsKind === 'geosite:cn') {
+      let policy: Record<string, Object> = next.dns['nameserver-policy'] as Record<string, Object> ?? {};
+      if (list.length) {
+        policy[this.dnsKind] = list;
+      } else {
+        const kept: Record<string, Object> = {};
+        for (const key of Object.keys(policy)) {
+          if (key !== this.dnsKind) {
+            kept[key] = policy[key];
+          }
+        }
+        policy = kept;
+      }
+      next.dns['nameserver-policy'] = policy;
+    } else {
+      next.dns[this.dnsKind] = list;
+    }
+    if (next.dns['enable'] === undefined) {
+      next.dns['enable'] = true;
+    }
+    this.setDraft(next);
+    this.dnsIndex = -1;
+    this.dnsAddress = '';
+    this.dnsOutbound = '';
+  }
+
+  @Builder
+  dnsStep() {
+    Column({ space: 14 }) {
+      Row() {
+        Text('DNS').layoutWeight(1).fontColor(this.theme.colors.onSurface)
+        Toggle({ type: ToggleType.Switch, isOn: this.draft.dns['enable'] === true })
+          .onChange((on: boolean) => {
+            const next = this.draftClone();
+            next.dns['enable'] = on;
+            this.setDraft(next);
+          })
+      }
+      Text(Strings.current() === 'zh' ? '中国域名使用 geosite:cn，其余域名使用 nameserver。' :
+        'Use geosite:cn for China and nameserver for other domains.')
+        .fontSize(14).fontColor(this.theme.colors.onSurfaceVariant)
+      Select([{ value: 'nameserver' }, { value: 'geosite:cn' }, { value: 'proxy-server-nameserver' },
+        { value: 'direct-nameserver' }, { value: 'fallback' }, { value: 'default-nameserver' }])
+        .value(this.dnsKind).onSelect((_i: number, kind: string) => {
+          this.dnsKind = kind;
+          this.dnsIndex = -1;
+          this.dnsAddress = '';
+          this.dnsOutbound = '';
+        })
+      ForEach(this.servers(this.dnsKind), (server: string, i: number) => {
+        Row({ space: 8 }) {
+          Text(server).layoutWeight(1).fontColor(this.theme.colors.onSurface)
+            .onClick(() => {
+              this.dnsIndex = i;
+              this.dnsAddress = server;
+              this.dnsOutbound = dnsExit(server);
+            })
+          Button('−').onClick(() => { this.changeServer(i, ''); })
+        }
+      }, (server: string, i: number) => this.dnsKind + ':' + i.toString() + server)
+      TextInput({ text: this.dnsAddress, placeholder: 'https://dns.example/dns-query' })
+        .onChange((value: string) => { this.dnsAddress = value; })
+      if (this.dnsKind !== 'default-nameserver') {
+        Select(['', 'DIRECT'].concat(this.groupNames(), this.proxyNames())
+          .filter((item: string) => !/[&=]/.test(item))
+          .map((item: string): SelectOption => { return { value: item || '—' }; }))
+          .value(this.dnsOutbound || '—')
+          .onSelect((i: number, value: string) => { this.dnsOutbound = i === 0 ? '' : value; })
+      }
+      Button(this.dnsIndex < 0 ? '+' : Strings.t(K.save)).enabled(this.dnsAddress.trim() !== '')
+        .onClick(() => {
+          try {
+            this.changeServer(this.dnsIndex, withExit(this.dnsAddress.trim(), this.dnsOutbound));
+          } catch (err) {
+            this.getUIContext().showAlertDialog({ message: String(err) });
+          }
+        })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
   }
 
   // ---- save -----------------------------------------------------------------
@@ -940,6 +1094,9 @@ export struct CustomProfilePage {
     }
     if (key === 'providers') {
       return Strings.t(K.providers);
+    }
+    if (key === 'dns') {
+      return 'DNS';
     }
     if (key === 'dialers') {
       return 'Dialers';
@@ -1953,6 +2110,8 @@ export struct CustomProfilePage {
                   this.providerList('rule', this.draft.ruleProviders)
                 }
                 .width('100%')
+              } else if (this.step === 'dns') {
+                this.dnsStep()
               } else if (this.step === 'dialers') {
                 this.dialersStep()
               } else {

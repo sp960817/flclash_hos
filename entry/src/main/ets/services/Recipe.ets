@@ -1,7 +1,7 @@
 /**
  * Recipe model — port of FlClash v0.9.7 `lib/common/recipe.dart` (P15 / F11, WS3).
  *
- * Wire shape (concord pin `crates/config/src/compose.rs`, `compose/entry.rs`):
+ * Wire shape (concord pin `crates/compose/src/recipe.rs`, `compose/entry.rs`):
  *   Recipe {
  *     source: { path, inbounds?: false, system?: false },
  *     script?: string,            // absolute path of the script file
@@ -12,8 +12,8 @@
  *                 value?: <json>,                    // absent for delete / fill
  *                 if?: { path, is: <json> | "is-not": <json> } } ]
  *   }
- * Sent as `config.apply { source: { compose: { compose: Recipe, selection, options,
- * tailscaleInbound, host? } } }` or `profile.preview { compose: Recipe, sections?, document? }`.
+ * Native profile workers use concord-compose for preview and application.
+ * Only the final path and SHA-256 go to config.apply source.whole.
  *
  * Pure module (no HarmonyOS imports).
  */

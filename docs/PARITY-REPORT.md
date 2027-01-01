@@ -1,3 +1,5 @@
+> Historical record for v0.9.7. For v0.9.8-pre.1+2 and Concord `c6d556a`, see [migration notes](MIGRATION-0.9.8.md). Old pins, patches and device results below belong to the original audit.
+
 # FlClash v0.9.7 → HarmonyOS NEXT — parity audit report
 
 Auditor: REV (thread #20) · Date: 2026-12-28 · Repo: /Users/siiloo/Documents/flclash_hos · main @ `ea688d0`

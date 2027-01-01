@@ -1,0 +1,129 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6fac0e7..9f38a76 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1509,12 +1509,15 @@ dependencies = [
+  "arc-swap",
+  "async-trait",
+  "concord-common",
++ "concord-compose",
++ "concord-config",
+  "concord-embed",
+  "concord-engine",
+  "concord-ffi",
+  "concord-platform",
+  "log",
+  "serde_json",
++ "sha2 0.11.1",
+  "tempfile",
+  "tokio",
+  "tracing",
+diff --git a/bins/ohos/Cargo.toml b/bins/ohos/Cargo.toml
+index cb957c7..a3674e5 100644
+--- a/bins/ohos/Cargo.toml
++++ b/bins/ohos/Cargo.toml
+@@ -16,6 +16,10 @@ crate-type = ["cdylib"]
+ doctest = false
+
+ [dependencies]
++concord-compose = { path = "../../crates/compose" }
++concord-config.workspace = true
++serde_json.workspace = true
++sha2.workspace = true
+ concord-common = { workspace = true, features = ["io"] }
+ concord-embed = { workspace = true }
+ concord-engine = { workspace = true, features = ["script"] }
+diff --git a/bins/ohos/src/lib.rs b/bins/ohos/src/lib.rs
+index a562c51..3a32043 100644
+--- a/bins/ohos/src/lib.rs
++++ b/bins/ohos/src/lib.rs
+@@ -9,6 +9,7 @@
+ )]
+
+ mod abi;
++mod profile;
+ mod hilog;
+ mod platform;
+
+diff --git a/bins/ohos/src/profile.rs b/bins/ohos/src/profile.rs
+new file mode 100644
+index 0000000..ce893c4
+--- /dev/null
++++ b/bins/ohos/src/profile.rs
+@@ -0,0 +1,76 @@
++//! Local host operations. No running engine or RPC session required.
++use std::{ffi::{CStr, CString, c_char}, fs, io, path::Path};
++use concord_compose::{Console, Host, Recipe, compose, project};
++use serde_json::{Value, json};
++use sha2::{Digest, Sha256};
++
++struct Files;
++impl Host for Files {
++    fn read(&self, path: &str) -> io::Result<Vec<u8>> { fs::read(path) }
++    fn kept(&self, _: &str) -> Option<Vec<u8>> { None }
++    fn keep(&self, _: &str, _: &str) {}
++    fn build(&self) -> &str { "c6d556a" }
++    fn console(&self, _: &str) -> Console { Box::new(|_, _| {}) }
++}
++
++fn digest(bytes: &[u8]) -> String {
++    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
++}
++
++fn process(input: &str) -> Result<Value, Box<dyn std::error::Error>> {
++    let p: Value = serde_json::from_str(input)?;
++    if let Some(path) = p["path"].as_str() {
++        let bytes = fs::read(path)?;
++        if let Some(key) = p["key"].as_str() {
++            concord_config::crypt::verify_secret_key(key)?;
++            let plain = concord_config::crypt::decrypt_bytes_bounded(&bytes, &[key], 64 << 20)?;
++            return Ok(json!({"text": std::str::from_utf8(&plain)?}));
++        }
++        if p["links"] == true {
++            return Ok(json!({"proxies":concord_config::share_link::decode_subscription_bytes(&bytes)?}));
++        }
++        let doc = concord_config::read_document(&bytes)?;
++        let view = project(&doc, &[]);
++        return Ok(json!({"config":doc.root,"proxies":view.proxies.len(),
++            "proxyGroups":view.proxy_groups.len(),"rules":view.rules,"matchRules":view.match_rules,
++            "digest":digest(&bytes)}));
++    }
++    let recipe = Recipe::from_value(p["compose"].clone())?;
++    let made = compose(&Files, &recipe)?;
++    let text = made.document.to_text();
++    let digest = digest(text.as_bytes());
++    if let Some(dir) = p["outputDir"].as_str() {
++        let path = Path::new(dir).join("flclash-effective.yaml");
++        let tmp = path.with_extension(format!("{}.{:?}.tmp", std::process::id(), std::thread::current().id()));
++        fs::write(&tmp, text)?;
++        fs::rename(tmp, &path)?;
++        return Ok(json!({"path":path,"sha256":digest}));
++    }
++    let view = project(&made.document, &["dns".into(),"general".into(),"tun".into(),"sniffer".into(),"ntp".into(),"profile".into(),"geox-url".into()]);
++    let mut sections = json!({});
++    for (key, section) in view.sections {
++        sections[key] = match section {
++            Ok(value) => json!({"value":value}),
++            Err(err) => json!({"error":{"message":err.to_string()}}),
++        };
++    }
++    let refs = |items: Vec<concord_config::ProfileOutbound>| items.into_iter()
++        .map(|v| json!({"name":v.name,"type":v.kind})).collect::<Vec<_>>();
++    Ok(json!({"proxies":refs(view.proxies),"proxyGroups":refs(view.proxy_groups),
++        "rules":view.rules,"matchRules":view.match_rules,"sections":sections,
++        "report":{"inbounds":made.inbounds},"digest":digest,
++        "document":if p["document"] == true { text } else { String::new() }}))
++}
++
++/// SAFETY: input is a live C string. Caller releases the result exactly once.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn flclash_profile(input: *const c_char) -> *mut c_char {
++    let input = unsafe { CStr::from_ptr(input) }.to_string_lossy();
++    let answer = process(&input).unwrap_or_else(|err| json!({"error":err.to_string()}));
++    CString::new(answer.to_string()).map_or(std::ptr::null_mut(), CString::into_raw)
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn flclash_profile_free(ptr: *mut c_char) {
++    drop(unsafe { CString::from_raw(ptr) });
++}

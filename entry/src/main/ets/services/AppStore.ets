@@ -116,6 +116,8 @@ export const NET_FLUSH_STALE_MS: number = 20000;
 
 /** Default network snapshot read from @ohos.net.connection. */
 interface NetStateInfo {
+  iface?: string;
+  gateway?: string;
   /** netId + interfaceName of the default network; '' when offline. */
   uplink: string;
   /** Socket addresses ("1.1.1.1:53" / "[::1]:53") of the system resolvers. */
@@ -1459,11 +1461,17 @@ export class AppStore {
     }, 300000);
     try {
       const screen = commonEventManager.createSubscriberSync({
-        events: [commonEventManager.Support.COMMON_EVENT_SCREEN_ON]
+        events: [commonEventManager.Support.COMMON_EVENT_SCREEN_ON, commonEventManager.Support.COMMON_EVENT_SCREEN_OFF]
       });
       this.screen = screen;
-      commonEventManager.subscribe(screen, (err: BusinessError) => {
+      commonEventManager.subscribe(screen, (err: BusinessError, event: commonEventManager.CommonEventData) => {
         if ((!err || err.code === 0) && this.screen === screen) {
+          if (event && event.event === commonEventManager.Support.COMMON_EVENT_SCREEN_OFF) {
+            if (this.core.isConnected()) {
+              this.core.request('network.closeIdle', null, NET_UPDATE_RPC_TIMEOUT_MS).catch(() => {});
+            }
+            return;
+          }
           this.onNetworkEvent();
         }
       });
@@ -1643,7 +1651,7 @@ export class AppStore {
       }
       this.resetPending = true;
       this.resetStartedAt = Date.now();
-      // Pin 75f4014: network.reset resets resolver connections only.
+      // network.reset resets resolver connections only.
       this.core.resetNetwork(AUDIT_NETWORK_RESET_TIMEOUT_MS).then(() => {
         this.resetPending = false;
       }, () => {
@@ -2085,6 +2093,13 @@ export class AppStore {
       if (handle === undefined || handle.netId === 0) {
         return { uplink: '', dns: [], dnsKey: '' };
       }
+      try {
+        if (connection.getNetCapabilitiesSync(handle).bearerTypes.includes(connection.NetBearType.BEARER_VPN)) {
+          return null;
+        }
+      } catch (err) {
+        // Some networks expose properties before their capabilities.
+      }
       const props: connection.ConnectionProperties = connection.getConnectionPropertiesSync(handle);
       const iface = props.interfaceName !== undefined ? props.interfaceName : '';
       const uplink = handle.netId.toString() + ':' + iface;
@@ -2098,7 +2113,16 @@ export class AppStore {
           }
         }
       }
-      return { uplink: uplink, dns: dns, dnsKey: dns.join(',') };
+      let gateway = '';
+      if (props.routes) {
+        for (const route of props.routes) {
+          if (route.isDefaultRoute && route.gateway && /^\d+\.\d+\.\d+\.\d+$/.test(route.gateway.address)) {
+            gateway = route.gateway.address;
+            break;
+          }
+        }
+      }
+      return { uplink: uplink, dns: dns, dnsKey: dns.join(','), iface: iface, gateway: gateway };
     } catch (err) {
       return null;
     }
@@ -2187,7 +2211,8 @@ export class AppStore {
     try {
       // interfaceChanged=true calls Engine.reset_network -> close_all_connections.
       // Preserve established tunnels even after a transient A/offline/A transition.
-      ok = await this.sendNetworkUpdate(payloadDns, this.role !== 'extension' && uplinkChanged);
+      ok = await this.sendNetworkUpdate(payloadDns, this.role !== 'extension' && uplinkChanged,
+        uplinkChanged ? state : null);
     } catch (err) {
       ok = false;
     }
@@ -2263,7 +2288,7 @@ export class AppStore {
    * interfaceChanged: boolean}). Guarded on the core connection; returns true
    * when the RPC was sent and accepted.
    */
-  async sendNetworkUpdate(dnsServers: string[] | null, interfaceChanged: boolean): Promise<boolean> {
+  async sendNetworkUpdate(dnsServers: string[] | null, interfaceChanged: boolean, link: NetStateInfo | null = null): Promise<boolean> {
     if (!this.core.isConnected()) {
       return false;
     }
@@ -2271,6 +2296,10 @@ export class AppStore {
       const p = new Params();
       if (dnsServers !== null && dnsServers.length > 0) {
         p.set('dnsServers', dnsServers);
+      }
+      if (link !== null) {
+        p.set('defaultInterface', link.iface ?? '');
+        p.set('gateway', link.gateway ?? '');
       }
       p.set('interfaceChanged', interfaceChanged);
       await this.core.request('network.update', p.build(), NET_UPDATE_RPC_TIMEOUT_MS);

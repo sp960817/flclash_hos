@@ -16,11 +16,13 @@ const code = [
   'class IconSetIcon {} export class Picker {', filter, '}',
   source('services/models/CoreModels'), source('services/models/EditorModels'),
   'const util = {generateRandomUUID: () => "id"};', api,
-  'export class Form { draftClone(){return this.draft.clone()} groupNames(){return []}',
+  source('services/ProfileDns'),
+  'export class Form { draftClone(){return this.draft.clone()} groupNames(){return []} proxyNames(){return []}',
+  page.slice(page.indexOf('  private reserved('), page.indexOf('  private proxyNames(')),
   'setDraft(next){this.draft=next}', form, saveForm, '}'
 ].join('\n');
 const js = stripTypeScriptTypes(code);
-const { EditorApi, Form, Picker, PROXY_GROUP_KINDS, CustomProfileDraft } =
+const { dnsExit, withExit, renameDns, EditorApi, Form, Picker, PROXY_GROUP_KINDS, CustomProfileDraft } =
   await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 
 const gallery = new Picker();
@@ -145,3 +147,16 @@ assert.equal(read(save(kept)).groups[0].extraFields.get('filter'), 'HK\n\n');
 kept.rules[0].target = 'DIRECT';
 assert.match(save(kept), /MATCH,DIRECT/);
 console.log('PASS: literal block icon-only edits, partial save guard, gallery search/deduplication/ranking, URL fragments, 5 group types add/edit/clear, clone, YAML round trip, advanced group/provider and root fields');
+
+const dnsDraft = new CustomProfileDraft();
+dnsDraft.dns = { enable: true, nameserver: ['https://dns.test/dns-query#h3=true&Tokyo%201'],
+  'nameserver-policy': { 'geosite:cn': ['223.5.5.5#DIRECT'] }, ipv6: true };
+const copy = dnsDraft.clone();
+renameDns(copy.dns, 'Tokyo 1', '日本 2');
+assert.equal(dnsExit(copy.dns.nameserver[0]), '日本 2');
+assert.equal(dnsExit(dnsDraft.dns.nameserver[0]), 'Tokyo 1');
+assert.equal(withExit('2001:db8::1','DIRECT'), '[2001:db8::1]#DIRECT');
+assert.equal(withExit(copy.dns.nameserver[0], ''), 'https://dns.test/dns-query#h3=true');
+const roundtrip = EditorApi.parseProfileYaml(EditorApi.buildProfileYaml(copy));
+assert.deepEqual(roundtrip.dns, copy.dns);
+console.log('PASS DNS form, policy, IPv6, escaping, rename and YAML round trip');

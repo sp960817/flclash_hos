@@ -118,6 +118,7 @@ export class SubscriptionInfo {
 export interface ProfileMetaJson {
   autoUpdate?: boolean;
   autoUpdateIntervalMinutes?: number;
+  useGlobalRules?: boolean;
   trustInbounds?: boolean;
   scriptPath?: string;
   providersPath?: string;
@@ -144,6 +145,7 @@ export class ProfileMeta {
   autoUpdate: boolean = true;
   autoUpdateIntervalMinutes: number = DEFAULT_AUTO_UPDATE_MINUTES;
   /** Only meaningful for remote subscriptions: allow the profile's own inbounds. */
+  useGlobalRules: boolean = true;
   trustInbounds: boolean = false;
   /** Absolute path of the bound script file ('' = none). */
   scriptPath: string = '';
@@ -178,6 +180,7 @@ export class ProfileMeta {
     const out: ProfileMetaJson = {
       autoUpdate: this.autoUpdate,
       autoUpdateIntervalMinutes: this.autoUpdateIntervalMinutes,
+      useGlobalRules: this.useGlobalRules,
       trustInbounds: this.trustInbounds,
       scriptPath: this.scriptPath,
       providersPath: this.providersPath,
@@ -201,6 +204,7 @@ export class ProfileMeta {
     meta.autoUpdate = json.autoUpdate !== undefined ? json.autoUpdate : true;
     meta.autoUpdateIntervalMinutes = json.autoUpdateIntervalMinutes !== undefined
       ? json.autoUpdateIntervalMinutes : DEFAULT_AUTO_UPDATE_MINUTES;
+    meta.useGlobalRules = json.useGlobalRules !== false;
     meta.trustInbounds = json.trustInbounds !== undefined ? json.trustInbounds : false;
     meta.scriptPath = json.scriptPath !== undefined ? json.scriptPath : '';
     meta.providersPath = json.providersPath !== undefined ? json.providersPath : '';
@@ -442,6 +446,7 @@ export function parseIconSet(content: string): IconSet | null {
 }
 
 export class ProfilesMetaFile {
+  globalRules: string[] = [];
   selectedId: string = '';
   order: string[] = [];
   items: Record<string, ProfileMetaJson> = {};
@@ -603,6 +608,7 @@ export function parseValidateIssues(result: Object | null): ConfigIssue[] {
 // ---- provider.list ----------------------------------------------------------
 
 export interface ProviderInfo {
+  loadError: string;
   name: string;
   /** 'proxy' | 'rule' */
   type: string;
@@ -641,6 +647,7 @@ export function parseProviderList(result: Object | null): ProviderInfo[] {
     out.push({
       name: recStr(p, 'name', ''),
       type: recStr(p, 'type', ''),
+      loadError: recOptStr(p, 'loadError') ?? '',
       vehicleType: recStr(p, 'vehicleType', ''),
       count: recNum(p, 'count', 0),
       path: recStr(p, 'path', ''),

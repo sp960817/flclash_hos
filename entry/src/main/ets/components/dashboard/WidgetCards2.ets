@@ -1,3 +1,5 @@
+import { MeshState } from '../../services/state/MeshState';
+import { ensureMitmState, MitmState } from '../../services/state/MitmState';
 /**
  * Dashboard widget cards, part 2 (WS6):
  *   ConnectionStatsCard  (connection_stats.dart: open / udp flows / nat slots)
@@ -543,6 +545,9 @@ export struct UsageTodayCard {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Toggle({ type: ToggleType.Switch, isOn: this.state(this.rev).statsOn })
+          .accessibilityText(Strings.t(K.trafficUsage))
+          .onChange((on: boolean) => { this.state(this.rev).setStatsOn(on); })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -1089,6 +1094,18 @@ export struct TailnetCard {
           .fontFamily(this.theme.fontFamily)
           .layoutWeight(1)
           .maxLines(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.rev >= 0 && MeshState.ensure().settings.enable })
+          .accessibilityText(Strings.t(K.tailscale))
+          .onChange((value: boolean) => {
+            const mesh = MeshState.ensure();
+            const next = mesh.settings.copy();
+            next.enable = value;
+            mesh.setSettings(next).then((ok: boolean) => {
+              if (!ok) {
+                this.getUIContext().showAlertDialog({ message: mesh.applyError || Strings.t(K.tailnetFailed) });
+              }
+            });
+          })
         if (this.status() !== null) {
           Row({ space: 6 }) {
             Circle()
@@ -1232,6 +1249,18 @@ export struct MitmCard {
     return cert.subject + '.crt';
   }
 
+  private mitm(_revision: number): MitmState {
+    return ensureMitmState();
+  }
+
+  private async switchMitm(capture: boolean, value: boolean): Promise<void> {
+    const m = this.mitm(this.rev);
+    const ok = capture ? await m.setOption('capture', value) : await m.setEnabled(value);
+    if (!ok) {
+      this.getUIContext().showAlertDialog({ message: m.message || Strings.t(K.mitm) });
+    }
+  }
+
   build() {
     Column({ space: 0 }) {
       Row({ space: 8 }) {
@@ -1255,6 +1284,30 @@ export struct MitmCard {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+
+      Row({ space: 8 }) {
+        Text(Strings.t(K.httpsDecryption)).layoutWeight(1).fontColor(this.theme.colors.onSurface).fontSize(14)
+        Button(this.mitm(this.rev).prefs.enable ? 'ON' : 'OFF')
+          .enabled(this.mitm(this.rev).busy === '')
+          .onClick(() => {
+            if (this.mitm(this.rev).prefs.enable) {
+              this.switchMitm(false, false);
+            } else {
+              this.getUIContext().showAlertDialog({
+                title: Strings.t(K.httpsDecryption),
+                message: Strings.t(K.mitmEnableTip),
+                primaryButton: { value: Strings.t(K.cancel), action: () => {} },
+                secondaryButton: { value: Strings.t(K.confirm), action: () => { this.switchMitm(false, true); } }
+              });
+            }
+          })
+      }.width('100%')
+      Row({ space: 8 }) {
+        Text(Strings.t(K.httpCapture)).layoutWeight(1).fontColor(this.theme.colors.onSurface).fontSize(14)
+        Toggle({ type: ToggleType.Switch, isOn: this.mitm(this.rev).prefs.capture })
+          .enabled(this.mitm(this.rev).busy === '')
+          .onChange((value: boolean) => { this.switchMitm(true, value); })
+      }.width('100%')
 
       if (this.errorText() === 'unsupported') {
         Text(Strings.t(K.mitmModulesTurnedOff))

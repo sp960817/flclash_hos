@@ -3,7 +3,7 @@
  *
  * Every method goes through ConcordCore.get().request(method, params) (the
  * WS0 extension point, docs/ARCHITECTURE.md §6.1). Methods used here
- * (concord @ 75f4014 schema/api.json):
+ * (concord @ c6d556a schema/api.json):
  *   connection.close {ids?[u64], all?}
  *   dns.query        {name, qtype?}      → DnsQueryResult (rcode int, questions, answers, ...)
  *   dns.flushFakeIp  {}
@@ -149,13 +149,14 @@ export class RequestsApi {
     facets: boolean = true): Promise<MitmQueryAnswer | null> {
     const p = new Params();
     if (!mitmFilterEmpty(filter)) {
-      p.set('filter', buildMitmFilter(filter));
+      const wire = new Params().set('text', filter.text).set('hosts', filter.hosts).build();
+      p.set('filter', wire);
     }
     if (before > 0) {
       p.set('before', before);
     }
     p.set('limit', limit > 64 ? 64 : (limit < 1 ? 1 : limit));
-    p.set('facets', facets);
+
     return parseMitmQueryAnswer(await ConcordCore.get().request('mitm.query', p.build(), 15000));
   }
 

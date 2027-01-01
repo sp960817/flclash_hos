@@ -1,7 +1,7 @@
 /**
  * WS5 Requests models + pure helpers (no HarmonyOS kit imports, no globals).
  *
- * Wire DTOs mirror concord @ 75f4014 schema/api.json:
+ * Wire DTOs mirror concord @ c6d556a schema/api.json:
  *   mitm.query      → MitmQueryAnswer {capturing, since, version, oldest, held, matched, exchanges, next?, unmatched?, facets?, rate?, median-duration?}
  *   mitm.exchange   → MitmExchangeResult {result: MitmExchange | null}
  *   mitm.exchanges  → MitmExchangesResult {result: {capturing, since?, exchanges, closed}}
@@ -697,6 +697,7 @@ export interface DnsRecord {
 }
 
 export interface DnsQueryResult {
+  rcodeName?: string;
   rcode: number;
   questions: DnsQuestion[];
   truncated: boolean;
@@ -810,6 +811,7 @@ export function parseDnsQueryResult(value: Object | null): DnsQueryResult | null
     return null;
   }
   return {
+    rcodeName: recStr(rec, 'rcodeName', ''),
     rcode: recNum(rec, 'rcode', 0),
     questions: parseDnsQuestions(rec['questions']),
     truncated: recBool(rec, 'truncated', false),

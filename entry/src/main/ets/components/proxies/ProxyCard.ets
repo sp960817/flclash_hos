@@ -47,6 +47,7 @@ export struct ProxyNodeCard {
   @StorageProp('theme') theme: ThemeSnapshot = ThemeManager.defaultSnapshot();
   @StorageProp('l10nRevision') l10nRevision: number = 0;
   @Prop name: string = '';
+  @Prop unavailable: string = '';
   @Prop nodeType: string = '';
   @Prop groupName: string = '';
   @Prop pinned: boolean = false;
@@ -132,7 +133,10 @@ export struct ProxyNodeCard {
   @Builder
   delaySlot() {
     Button({ type: ButtonType.Capsule }) {
-      if (this.testing) {
+      if (this.unavailable !== '') {
+        Text(Strings.current() === 'zh' ? '不可用 ⓘ' : 'Unavailable ⓘ')
+          .fontSize(12).fontColor(this.theme.colors.error).maxLines(1)
+      } else if (this.testing) {
         LoadingProgress()
           .width(13)
           .height(13)
@@ -155,8 +159,12 @@ export struct ProxyNodeCard {
     .constraintSize({ minWidth: 28, maxWidth: '72%' })
     .padding({ left: 4, right: 4 })
     .backgroundColor(Color.Transparent)
-    .accessibilityText(Strings.t(K.delayTest) + ' ' + this.name + ' ' + this.delayText())
+    .accessibilityText(this.unavailable !== '' ? this.unavailable : Strings.t(K.delayTest) + ' ' + this.name + ' ' + this.delayText())
     .onClick(() => {
+      if (this.unavailable !== '') {
+        this.getUIContext().showAlertDialog({ title: this.name, message: this.unavailable });
+        return;
+      }
       this.onTest(this.name);
     })
   }
@@ -221,6 +229,10 @@ export struct ProxyNodeCard {
     .backgroundColor(this.cardBg())
     .border({ width: 1, color: this.cardBorder() })
     .onClick(() => {
+      if (this.unavailable !== '') {
+        this.getUIContext().showAlertDialog({ title: this.name, message: this.unavailable });
+        return;
+      }
       this.onSelect(this.name);
     })
     .gesture(

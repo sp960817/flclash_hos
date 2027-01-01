@@ -960,6 +960,16 @@ export class RequestsState extends FeatureState {
 
   // ---- MITM aggregate (HTTP segment) -------------------------------------
 
+  private updateStatusCounts(): void {
+    const counts: Record<string, number> = {};
+    for (const row of this.mitmExchanges) {
+      if (row.statusClass !== '') {
+        counts[row.statusClass] = (counts[row.statusClass] ?? 0) + 1;
+      }
+    }
+    this.mitmStatusFacets = counts;
+  }
+
   private applyMitmPage(page: MitmQueryAnswer, replace: boolean): void {
     this.mitmCapturing = page.capturing;
     this.mitmHeld = page.held;
@@ -1015,6 +1025,7 @@ export class RequestsState extends FeatureState {
       }
       if (page !== null) {
         this.applyMitmPage(page, !this.mitmPaged);
+        this.updateStatusCounts();
         this.mitmLoaded = true;
         this.lastError = '';
       }
@@ -1043,6 +1054,7 @@ export class RequestsState extends FeatureState {
       }
       if (page !== null) {
         this.applyMitmPage(page, false);
+        this.updateStatusCounts();
         this.mitmPaged = true;
         this.lastError = '';
       }

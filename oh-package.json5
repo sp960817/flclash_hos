@@ -1,7 +1,7 @@
 {
   "modelVersion": "6.26.0",
   "name": "flclash_harmony",
-  "version": "0.9.7",
+  "version": "0.9.8-pre.1+2",
   "description": "FlClash for HarmonyOS NEXT — ArkTS/ArkUI port powered by the Concord core",
   "dependencies": {},
   "devDependencies": {}

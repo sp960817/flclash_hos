@@ -57,7 +57,6 @@ export struct TailscalePage {
   @State controlUrl: string = '';
   @State ephemeral: boolean = false;
   @State acceptRoutes: boolean = false;
-  @State exitNodeAllowLanAccess: boolean = false;
   @State tcpText: string = '';
   @State udpText: string = '';
   @State tcpError: string = '';
@@ -117,7 +116,6 @@ export struct TailscalePage {
     this.applyError = mesh.applyError;
     this.ephemeral = s.ephemeral;
     this.acceptRoutes = s.acceptRoutes;
-    this.exitNodeAllowLanAccess = s.exitNodeAllowLanAccess;
     if (!this.tcpDirty) {
       this.tcpText = formatPortList(s.inboundTcp);
     }
@@ -567,16 +565,6 @@ export struct TailscalePage {
                 onToggle: (value: boolean) => {
                   this.applyEdit((s: TailscaleSettings) => {
                     s.acceptRoutes = value;
-                  });
-                }
-              })
-              Divider().color(this.theme.colors.outlineVariant).strokeWidth(0.5)
-              SwitchRow({
-                title: Strings.t(K.exitNodeLanAccess),
-                isOn: this.exitNodeAllowLanAccess,
-                onToggle: (value: boolean) => {
-                  this.applyEdit((s: TailscaleSettings) => {
-                    s.exitNodeAllowLanAccess = value;
                   });
                 }
               })

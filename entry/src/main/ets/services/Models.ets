@@ -2,7 +2,7 @@
  * App-level model facade.
  *
  * The protocol DTOs and their pure parsers live in ./models/CoreModels
- * (WS0 — mirror of concord 75f4014 schema/api.json); this file re-exports
+ * (WS0 — mirror of concord c6d556a schema/api.json); this file re-exports
  * them for existing imports (`from '../services/Models'`) and keeps the
  * small formatting helpers + device-local settings shape.
  */

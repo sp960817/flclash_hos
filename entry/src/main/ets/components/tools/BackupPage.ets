@@ -13,7 +13,7 @@ import { common } from '@kit.AbilityKit';
 import { ThemeManager, ThemeSnapshot } from '../../services/ThemeManager';
 import { Strings, K } from '../../services/Strings';
 import { SettingsStore } from '../../services/SettingsStore';
-import { BackupApi } from '../../services/BackupApi';
+import { BackupApi, DavClient } from '../../services/BackupApi';
 import {
   DavConfig,
   DEFAULT_DAV_FILE,
@@ -45,6 +45,23 @@ export struct BackupPage {
   @State busyLabel: string = '';
   @State message: string = '';
   @State messageError: boolean = false;
+  @State archives: string[] = [];
+  @State showHistory: boolean = false;
+  private archive: string = '';
+
+  private async listArchives(): Promise<void> {
+    this.busy = true;
+    this.busyLabel = 'WebDAV';
+    try {
+      this.archives = await new DavClient(this.dav).archives();
+      this.showHistory = true;
+    } catch (err) {
+      this.getUIContext().showAlertDialog({ message: String(err) });
+    } finally {
+      this.busy = false;
+    }
+  }
+
   @State askRestore: boolean = false;
   @State askForDav: boolean = false;
   private filesDir: string = '';
@@ -189,7 +206,9 @@ export struct BackupPage {
     this.busyLabel = Strings.t(K.restore);
     let res: OpResult;
     if (this.askForDav) {
-      res = await BackupApi.webdavRestore(this.filesDir, this.dav, option);
+      const target = this.dav.clone();
+      target.fileName = this.archive;
+      res = await BackupApi.webdavRestore(this.filesDir, target, option);
     } else {
       const ctx: common.Context | undefined = this.hostContext();
       if (ctx === undefined) {
@@ -452,7 +471,7 @@ export struct BackupPage {
           showChevron: false,
           disabled: this.busy,
           onTap: () => {
-            this.askRestoreTarget(true);
+            this.listArchives();
           }
         })
       }
@@ -462,6 +481,27 @@ export struct BackupPage {
 
   build() {
     Stack() {
+      if (this.showHistory) {
+        Column() {
+          Button('‹ WebDAV').onClick(() => { this.showHistory = false; })
+          if (this.archives.length === 0) {
+            Text(Strings.current() === 'zh' ? '没有备份' : 'No backups').fontColor(this.theme.colors.onSurface)
+          }
+          List() {
+            ForEach(this.archives, (file: string) => {
+              ListItem() {
+                ListRow({
+                  title: file,
+                  onTap: () => {
+                    this.archive = file;
+                    this.askRestoreTarget(true);
+                  }
+                })
+              }
+            }, (file: string) => file)
+          }.layoutWeight(1)
+        }.padding(16).height('100%').width('100%')
+      } else {
       Scroll() {
         Column() {
           if (this.busy) {
@@ -531,6 +571,7 @@ export struct BackupPage {
       .scrollBar(BarState.Off)
       .align(Alignment.Top)
 
+      }
       this.restoreDialog()
     }
     .width('100%')

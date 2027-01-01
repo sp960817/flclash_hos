@@ -17,7 +17,7 @@ try {
   assert.equal(directory(root, ''), '');
   const a = directory(root, 'a');
   const b = directory(root, 'b');
-  assert.equal(a, join(root, 'profiles/providers/a'));
+  assert.equal(a, root + '/profiles/providers/a');
   assert.notEqual(a, b);
   for (const kind of ['proxies', 'rules']) {
     assert.ok(statSync(join(a, kind)).isDirectory());
@@ -26,7 +26,7 @@ try {
     assert.ok(!existsSync(join(b, kind, 'same-hash')));
     assert.equal(readFileSync(join(directory(root, 'a'), kind, 'same-hash'), 'utf8'), 'cached');
   }
-  assert.equal(directory(root, '../b'), join(root, 'profiles/providers/%2E%2E%2Fb'));
+  assert.equal(directory(root, '../b'), root + '/profiles/providers/%2E%2E%2Fb');
   assert.notEqual(directory(root, '../b'), directory(root, '%2E%2E%2Fb'));
 } finally {
   rmSync(root, { recursive: true, force: true });

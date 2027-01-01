@@ -1,7 +1,7 @@
 /**
  * Concord core protocol models + pure parsers (WS0).
  *
- * Every DTO here mirrors the Rust definitions of concord @ 75f4014
+ * Every DTO here mirrors the Rust definitions of concord @ c6d556a
  * (crates/proto/src/types/*.rs, regenerated into schema/api.json with
  * camelCase field names). All functions in this file are PURE: no HarmonyOS
  * kit imports, no globals. That lets `tools/protocol_check.mjs` copy this
@@ -314,6 +314,8 @@ export interface NodeInfo {
   name: string;
   type: string;
   provider?: string;
+  unavailable?: string;
+  dialerProxy?: string;
 }
 
 export interface ProxyGroups {
@@ -365,6 +367,8 @@ export function parseNodeInfo(rec: Record<string, Object>): NodeInfo {
     name: recStr(rec, 'name', ''),
     type: recStr(rec, 'type', '')
   };
+  n.unavailable = recOptStr(rec, 'unavailable');
+  n.dialerProxy = recOptStr(rec, 'dialerProxy');
   const provider = recOptStr(rec, 'provider');
   if (provider !== undefined) {
     n.provider = provider;
@@ -644,6 +648,7 @@ export function parseConnectionInfo(value: Object | null): ConnectionInfo | null
     return null;
   }
   const idRaw = recNum(rec, 'id', 0);
+  const decryption = asRecord(rec['decryption']);
   const info: ConnectionInfo = {
     id: String(idRaw),
     idNum: idRaw,
@@ -654,7 +659,7 @@ export function parseConnectionInfo(value: Object | null): ConnectionInfo | null
     destinationPort: recNum(rec, 'destinationPort', 0),
     inboundType: recStr(rec, 'inboundType', ''),
     mitm: recBool(rec, 'mitm', false),
-    mitmRefused: recBool(rec, 'mitmRefused', false),
+    mitmRefused: decryption !== null ? decryption['outcome'] === 'failed' : recBool(rec, 'mitmRefused', false),
     chains: recStrArray(rec, 'chains'),
     rule: recStr(rec, 'rule', ''),
     rulePayload: recStr(rec, 'rulePayload', ''),
@@ -1416,6 +1421,7 @@ export function toRuleItems(rules: RuleEntry[]): RuleItem[] {
 // ---------------------------------------------------------------------------
 
 export interface DnsEntry {
+  timedOut?: boolean;
   id: number;
   domain: string;
   type: string;
@@ -1444,6 +1450,7 @@ export function parseDnsEntry(value: Object | null): DnsEntry | null {
     answers: recStrArray(rec, 'answers'),
     rcode: recStr(rec, 'rcode', ''),
     error: recStr(rec, 'error', ''),
+    timedOut: rec['timedOut'] === true,
     delay: recNum(rec, 'delay', 0),
     time: recNum(rec, 'time', 0)
   };

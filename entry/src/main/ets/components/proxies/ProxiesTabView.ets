@@ -146,6 +146,7 @@ export struct ProxiesTabView {
         ProxyNodeCard({
           name: card.name,
           nodeType: card.nodeType,
+          unavailable: card.unavailable,
           groupName: row.groupName,
           pinned: card.pinned,
           selected: card.selected,

@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "0.9.7",
+  "version": "0.9.8-pre.1+2",
   "description": "FlClash HarmonyOS entry module (UI + VPN extension + Concord NAPI bridge)",
   "main": "",
   "author": "",

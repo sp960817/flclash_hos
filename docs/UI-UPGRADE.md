@@ -1,3 +1,5 @@
+> Historical record for v0.9.7. For v0.9.8-pre.1+2 and Concord `c6d556a`, see [migration notes](MIGRATION-0.9.8.md). Old pins, patches and device results below belong to the original audit.
+
 # HarmonyOS UI 加强说明（API 26）
 
 本次升级在保持 FlClash v0.9.7 信息架构、主题状态与业务逻辑不变的前提下，把壳层和公共控件的 UI 基础迁到 HarmonyOS 官方组件，并接入 API 26 的沉浸材质与浮岛导航能力。

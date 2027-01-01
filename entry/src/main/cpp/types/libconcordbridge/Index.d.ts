@@ -6,6 +6,7 @@
  * (FLCLASH_HAVE_CONCORD undefined) every call behaves as "core unavailable"
  * and lastError() explains why.
  */
+export const profile: (input: string) => Promise<string>;
 export const startCore: () => number;
 export const isCoreRunning: () => boolean;
 export const listenStart: (path: string, token: string) => number;

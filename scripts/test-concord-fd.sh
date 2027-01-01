@@ -23,14 +23,5 @@ run_sample() {
   FD_SAMPLE_MODE="$1" cargo test --locked -p concord-proxy --lib dgram::stream::tests::closed_stream_socket_count -- --exact --nocapture 2>&1 | tee "$tmp/result"
   grep -q "test result: ok. 1 passed" "$tmp/result"
 }
-case "${1:-}" in
-  --compare)
-    run_sample baseline
-    mv "$dir/stream.rs.bak" "$dir/stream.rs"
-    ;;
-  '') ;;
-  *) echo 'usage: test-concord-fd.sh [--compare]' >&2; exit 2 ;;
-esac
-git apply "$root/core/patches/stream-drain.patch"
-run_sample fixed
+run_sample pinned
 cargo test --locked -p concord-proxy --lib dgram::stream::tests -- --skip closed_stream_socket_count

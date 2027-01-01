@@ -1,3 +1,5 @@
+> Historical record for v0.9.7. For v0.9.8-pre.1+2 and Concord `c6d556a`, see [migration notes](MIGRATION-0.9.8.md). Old pins, patches and device results below belong to the original audit.
+
 # VPN 进程的 socket 所有权与回归
 
 2026-12-30（UTC+8）11:37:17，系统报告 VPN 进程 PID 17636 的

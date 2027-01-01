@@ -26,7 +26,6 @@ import {
   providerList,
   providerSideLoad,
   providerUpdate,
-  ruleSetCompile,
   ruleSetDump,
   ruleSetInspect,
   validateProfile
@@ -265,7 +264,7 @@ export struct ProfileResourcesPage {
     this.busy = p.name;
     this.status = p.name + '…';
     try {
-      await providerUpdate(p.name);
+      await providerUpdate(p.name, p.type);
       this.status = p.name + ': ' + Strings.t(K.update);
       this.providers = await providerList();
     } catch (err) {
@@ -287,23 +286,6 @@ export struct ProfileResourcesPage {
     }
   }
 
-  /** F16 / Gap 8: `ruleSet.compile {name}` from the rule-provider row. */
-  private async doProviderCompile(p: ProviderInfo): Promise<void> {
-    if (this.busy !== '') {
-      return;
-    }
-    this.busy = p.name;
-    this.status = p.name + ': ruleSet.compile…';
-    try {
-      const info: RuleSetInfo | null = await ruleSetCompile(p.name);
-      this.status = info === null ? (p.name + ': compiled')
-        : (p.name + ': compiled ' + info.behavior + ' / ' + info.format);
-    } catch (err) {
-      this.status = p.name + ': ' + errorText(err);
-    } finally {
-      this.busy = '';
-    }
-  }
 
   private async doProviderSideLoad(p: ProviderInfo): Promise<void> {
     if (this.sideLoadText.trim() === '') {
@@ -312,7 +294,7 @@ export struct ProfileResourcesPage {
     this.busy = p.name;
     this.status = p.name + ': provider.sideLoad…';
     try {
-      await providerSideLoad(p.name, this.sideLoadText);
+      await providerSideLoad(p.name, this.sideLoadText, p.type);
       this.sideLoadText = '';
       this.status = p.name + ': OK';
       this.providers = await providerList();
@@ -450,7 +432,14 @@ export struct ProfileResourcesPage {
                   }
                   .width('100%')
 
-                  if (this.expandedProvider === p.name) {
+                  if (p.loadError !== '') {
+                    Text(p.loadError).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .fontColor(this.theme.colors.error).fontSize(13)
+                      .onClick(() => {
+                        this.getUIContext().showAlertDialog({ title: p.name, message: p.loadError });
+                      })
+                  }
+                  if (this.expandedProvider === p.type + ':' + p.name) {
                     Row({ space: 8 }) {
                       ActionButton({
                         label: Strings.t(K.update),
@@ -467,14 +456,6 @@ export struct ProfileResourcesPage {
                           isEnabled: this.busy === '',
                           onTap: () => {
                             this.doProviderInspect(p);
-                          }
-                        })
-                        ActionButton({
-                          label: 'compile',
-                          variant: 'tonal',
-                          isEnabled: this.busy === '',
-                          onTap: () => {
-                            this.doProviderCompile(p);
                           }
                         })
                       }
@@ -517,10 +498,10 @@ export struct ProfileResourcesPage {
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
                 .onClick(() => {
-                  this.expandedProvider = this.expandedProvider === p.name ? '' : p.name;
+                  this.expandedProvider = this.expandedProvider === p.type + ':' + p.name ? '' : p.type + ':' + p.name;
                 })
               }
-            }, (p: ProviderInfo) => p.name + '|' + (this.expandedProvider === p.name ? '1' : '0'))
+            }, (p: ProviderInfo) => JSON.stringify(p) + '|' + this.expandedProvider)
           }
           .width('100%')
         }

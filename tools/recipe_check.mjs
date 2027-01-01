@@ -23,6 +23,11 @@ const state = {
   currentSelection: () => ({ group: 'node' }), recipeOptionsFor: () => opts
 };
 const calls = [];
+const recipes = [];
+async function localProfile({compose}) {
+  recipes.push(compose);
+  return {path: '/home/effective.yaml', sha256: 'abcd'};
+}
 const mock = {
   asRecord: value => value, asObjectArray: () => [], errorText: err => err.message, errorKind: () => '',
   ProfilesState: { ensure: () => state },
@@ -44,6 +49,11 @@ const opts = Object.assign(new RecipeOptions(), { scriptPath: '/script', provide
   addedRules: ['DOMAIN,example.com,DIRECT'], hostEffects: false });
 const prefs = { enable: true, capture: true, hostname: ['a'], modules: [] };
 MitmStore.loadPrefs = () => prefs;
+Core.prototype.localProfile = localProfile;
+const host = new Core();
+host.rpc = {call: mock.ConcordCore.get().request};
+host.request = host.rpc.call;
+mock.ConcordCore.get = () => host;
 installIntegrationHooks();
 const preview = buildRecipeForProfile(item, opts).toJson();
 const base = [{ op: 'replace', path: '/dns/enable', value: true },
@@ -65,12 +75,14 @@ function take(inbound, capture) {
   const [method, params, timeout] = calls.shift();
   assert.equal(method, 'config.apply');
   assert.equal(timeout, 180000);
-  assert.deepEqual(Object.keys(params.source), ['compose']);
-  const setup = params.source.compose;
+  assert.deepEqual(Object.keys(params.source), ['whole']);
+  const setup = params.source.whole;
+  assert.equal(setup.path, '/home/effective.yaml');
+  assert.equal(setup.sha256, 'abcd');
   assert.deepEqual(setup.selection, { group: 'node' });
   assert.deepEqual(setup.tailscaleInbound, inbound);
   assert.deepEqual(setup.options, { mitmCapture: capture });
-  return setup.compose;
+  return recipes.shift();
 }
 check(RecipeHooks.forApply(preview), true, ['a']);
 // Run the ordinary apply path once the companion ConcordCore hook wiring is present.
@@ -105,7 +117,7 @@ const switched = take(mesh.toInboundParams(), true);
 const dialer = recipe => recipe.patch.find(p => p.path === '/mesh').value.tailscale['dialer-proxy'];
 assert.equal(dialer(switched), 'node');
 assert.deepEqual(Object.keys(switched), Object.keys(preview));
-mock.ConcordCore.get = () => ({ request });
+mock.ConcordCore.get = () => host;
 await MeshApi.applyTailscaleInbound([], []);
 assert.equal(dialer(take({ tcp: [], udp: [] }, true)), 'group');
 await MitmApi.applyPrefs(prefs);

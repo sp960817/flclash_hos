@@ -1,3 +1,5 @@
+import { RuleDef } from '../../services/models/EditorModels';
+import { RuleFormSession } from '../../services/state/EditorState';
 /**
  * Per-profile Extend page (`profile_override`, FlClash v0.9.7 `ExtendView`):
  * bound script, provider cache, trustInbounds, the override patch currently
@@ -37,6 +39,7 @@ export struct ProfileExtendPage {
   @State label: string = '';
   @State isUrl: boolean = false;
   @State trustInbounds: boolean = false;
+  @State useGlobal: boolean = true;
   @State scriptPath: string = '';
   @State scriptId: string = '';
   @State scripts: ScriptEntry[] = [];
@@ -62,6 +65,7 @@ export struct ProfileExtendPage {
     const meta: ProfileMeta = this.state.metaOf(this.profileId);
     this.label = item.name;
     this.isUrl = item.type === 'url';
+    this.useGlobal = meta.useGlobalRules;
     this.trustInbounds = meta.trustInbounds;
     this.scriptPath = meta.scriptPath;
     this.scriptId = meta.scriptId;
@@ -128,7 +132,7 @@ export struct ProfileExtendPage {
 
   /** Fingerprint of the inputs ExtendView compares against the applied snapshot. */
   private signature(): string {
-    return [this.scriptId, this.scriptPath, this.trustInbounds ? '1' : '0',
+    return [this.useGlobal ? JSON.stringify(this.state.globalRules) : 'off', this.scriptId, this.scriptPath, this.trustInbounds ? '1' : '0',
       this.overrideCount.toString(), this.patchJson, this.recipeJson].join('|');
   }
 
@@ -153,6 +157,17 @@ export struct ProfileExtendPage {
     this.state.setScriptPath(this.profileId, path);
     this.status = picked.name;
     this.reload();
+  }
+
+  private editGlobalRules(): void {
+    RuleFormSession.open({
+      rules: this.state.globalRules.map((raw: string, i: number) => RuleDef.parse(raw, 'global-' + i.toString())),
+      onSave: (rules: RuleDef[]) => {
+        this.state.updateGlobalRules(this.profileId, this.useGlobal, rules.map((r: RuleDef) => r.rawValue()));
+        this.refreshRecipe();
+      }
+    });
+    ProfileNav.open('rule_form', '');
   }
 
   private async applyNow(): Promise<void> {
@@ -346,6 +361,24 @@ export struct ProfileExtendPage {
         .alignItems(VerticalAlign.Center)
         .padding({ left: 4, right: 0, top: 2, bottom: 2 })
 
+        Card({ inset: 12, cornerRadius: 16 }) {
+          Column({ space: 6 }) {
+            SwitchRow({
+              title: Strings.current() === 'zh' ? '使用全局规则' : 'Use global rules',
+              isOn: this.useGlobal,
+              onToggle: (enabled: boolean) => {
+                this.useGlobal = enabled;
+                this.state.updateGlobalRules(this.profileId, enabled, this.state.globalRules);
+                this.refreshRecipe();
+              }
+            })
+            ActionButton({
+              label: Strings.current() === 'zh' ? '编辑全局规则' : 'Edit global rules',
+              variant: 'tonal',
+              onTap: () => { this.editGlobalRules(); }
+            })
+          }
+        }
         SectionHeader({ title: Strings.t(K.script), inset: 4 })
         this.scriptLibraryRow()
         this.fileRow(Strings.t(K.file) + ' (' + Strings.t(K.extendScript) + ')', this.scriptPath, () => {

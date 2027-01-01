@@ -368,7 +368,7 @@ export class MeshState extends FeatureState {
     this.render();
     const generation = this.generation;
     try {
-      await MeshApi.login();
+      await MeshApi.login(this.settings.authKey.trim() !== '');
     } catch (err) {
       if (generation !== this.generation || !this.loginPending) {
         return;
@@ -417,12 +417,17 @@ export class MeshState extends FeatureState {
     this.render();
     const generation = this.generation;
     try {
-      await MeshApi.setExitNode(addr);
+      const previous = this.settings.exitNode;
+      this.settings.exitNode = addr;
+      this.settings.save();
+      if (!await this.applySettings()) {
+        this.settings.exitNode = previous;
+        this.settings.save();
+        throw new Error(this.applyError);
+      }
       if (generation !== this.generation) {
         return;
       }
-      this.settings.exitNode = addr;
-      this.settings.save();
       await this.refresh();
       if (generation !== this.generation) {
         return;

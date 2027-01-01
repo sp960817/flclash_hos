@@ -271,7 +271,15 @@ export class MitmApi {
   /** mitm.query {filter, before?, limit?, since?, facets?, rateFrom?} -> one page, newest first. */
   static async query(filter: MitmFilter, limit: number = 64, before: number = -1,
     since: number = -1, facets: boolean = true): Promise<MitmQueryAnswer> {
-    const p: Params = new Params().set('filter', filter.toJson());
+    const fields = filter.toJson();
+    const wire = new Params();
+    if (fields['hosts'] !== undefined) {
+      wire.set('hosts', fields['hosts']);
+    }
+    if (fields['text'] !== undefined) {
+      wire.set('text', fields['text']);
+    }
+    const p: Params = new Params().set('filter', wire.build());
     if (limit > 0) {
       p.set('limit', limit > 64 ? 64 : limit);
     }
@@ -281,9 +289,7 @@ export class MitmApi {
     if (since >= 0) {
       p.set('since', since);
     }
-    if (facets) {
-      p.set('facets', true);
-    }
+
     const res = await MitmApi.core().request('mitm.query', p.build());
     return parseMitmQueryAnswer(res);
   }
@@ -307,6 +313,9 @@ export class MitmApi {
   static mitmSectionOf(prefs: MitmPrefs): Record<string, Object> {
     const section: Record<string, Object> = {};
     section['enable'] = prefs.enable;
+    const limits: Record<string, Object> = {};
+    limits['capture-entries'] = prefs.captureEntries ?? 2000;
+    section['limits'] = limits;
     section['hostname'] = prefs.hostname.slice();
     section['skip-server-cert-verify'] = prefs.skipServerCertVerify;
     section['auto-quic-block'] = prefs.autoQuicBlock;
